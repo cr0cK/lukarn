@@ -57,3 +57,5 @@ Architectural trade-offs and rejected alternatives live alongside them in
 - [`SHR`](SHR.md) (`2026-08-24`): Token-based share links (albums, selections, single photos),
   identity/comment gates, revocation/expiry lifecycle, and privacy-preserving visit telemetry.
   Predates the process.
+- [`UIS`](UIS.md) (`2026-12-04`): Shared `shadcn/ui` design system, semantic dark/light and dynamic
+  brand tokens, Radix-based primitives, and composed UI patterns.
