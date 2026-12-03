@@ -42,8 +42,10 @@
         --color-primary: var(--color-accent);
         --color-primary-hover: var(--color-accent-dim);
         --color-primary-soft: var(--color-accent-soft);
-        --color-primary-foreground: var(--color-accent-ink);
+        --color-primary-foreground: #08080a;
+        --color-primary-hover-foreground: #ffffff;
         --color-ring: var(--color-accent);
+        --color-ring-fallback: var(--color-accent);
       }
 
       :root[data-theme='dark'] {
@@ -67,6 +69,7 @@
         --color-tint-strong: #ffffff1a;
 
         --color-destructive: #dc2626;
+        --color-destructive-hover: #b91c1c;
         --color-destructive-foreground: #ffffff;
         --color-destructive-soft: #ef444424;
         --color-destructive-text: #f87171;
@@ -75,9 +78,10 @@
         --color-warning-soft: #f59e0b24;
         --color-warning-text: #fbbf24;
 
-        --scrim: #050507cc;
-        --shadow-popover: 0 12px 32px -8px #00000099, 0 0 0 1px var(--color-border);
-        --shadow-dialog: 0 24px 64px -12px #000000cc, 0 0 0 1px var(--color-border);
+        --color-scrim: #000000b3;
+        --scrim: var(--color-scrim);
+        --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--color-border);
+        --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--color-border);
       }
 
       :root[data-theme='light'] {
@@ -101,17 +105,19 @@
         --color-tint-strong: #0000001a;
 
         --color-destructive: #dc2626;
+        --color-destructive-hover: #b91c1c;
         --color-destructive-foreground: #ffffff;
         --color-destructive-soft: #dc262614;
         --color-destructive-text: #b91c1c;
         --color-success-soft: #05966914;
         --color-success-text: #047857;
         --color-warning-soft: #d9770614;
-        --color-warning-text: #b45309;
+        --color-warning-text: #92400e;
 
-        --scrim: #14141a66;
-        --shadow-popover: 0 10px 28px -6px #14141a1f, 0 0 0 1px var(--color-border);
-        --shadow-dialog: 0 20px 48px -12px #14141a2e, 0 0 0 1px var(--color-border);
+        --color-scrim: #00000073;
+        --scrim: var(--color-scrim);
+        --shadow-popover: 0 12px 28px rgba(15, 23, 42, 0.12), 0 0 0 1px var(--color-border);
+        --shadow-dialog: 0 24px 64px rgba(15, 23, 42, 0.16), 0 0 0 1px var(--color-border);
       }
 
       /* 5% mobile type-scale bump below 47.99rem */
@@ -454,6 +460,7 @@
 
       .btn-primary:hover:not(:disabled) {
         background: var(--color-primary-hover);
+        color: var(--color-primary-hover-foreground);
       }
 
       .btn-secondary {
@@ -490,7 +497,7 @@
       }
 
       .btn-destructive:hover:not(:disabled) {
-        background: #b91c1c;
+        background: var(--color-destructive-hover);
       }
 
       .btn-link {
@@ -637,6 +644,15 @@
           border-color 140ms ease,
           background-color 140ms ease,
           box-shadow 140ms ease;
+      }
+
+      /* 16px+ editable input floor below md so iOS Safari never auto-zooms */
+      @media (max-width: 47.99rem) {
+        .input,
+        .textarea,
+        select {
+          font-size: var(--text-base);
+        }
       }
 
       .input,
@@ -1745,7 +1761,10 @@
                   <button
                     type="button"
                     class="btn btn-primary"
-                    style="background: var(--color-primary-hover)"
+                    style="
+                      background: var(--color-primary-hover);
+                      color: var(--color-primary-hover-foreground);
+                    "
                   >
                     Hover state
                   </button>
@@ -1764,9 +1783,9 @@
                   <input
                     id="brand-ring-preview"
                     class="input"
-                    value="Focused ring uses --color-primary"
+                    value="Focused ring uses --color-ring-fallback"
                     style="
-                      border-color: var(--color-ring);
+                      border-color: var(--color-ring-fallback);
                       box-shadow: 0 0 0 2px var(--color-primary-soft);
                     "
                   />
@@ -1788,16 +1807,24 @@
                   <code class="mono" id="readout-primary">#eb2020</code>
                 </div>
                 <div class="row-between text-xs">
+                  <code class="muted">--color-primary-foreground</code>
+                  <code class="mono" id="readout-fg">#08080a</code>
+                </div>
+                <div class="row-between text-xs">
                   <code class="muted">--color-primary-hover</code>
                   <code class="mono" id="readout-hover">#a91717</code>
+                </div>
+                <div class="row-between text-xs">
+                  <code class="muted">--color-primary-hover-foreground</code>
+                  <code class="mono" id="readout-hover-fg">#ffffff</code>
                 </div>
                 <div class="row-between text-xs">
                   <code class="muted">--color-primary-soft</code>
                   <code class="mono" id="readout-soft">#eb202029</code>
                 </div>
                 <div class="row-between text-xs">
-                  <code class="muted">--color-primary-foreground</code>
-                  <code class="mono" id="readout-fg">#ffffff</code>
+                  <code class="muted">--color-ring-fallback</code>
+                  <code class="mono" id="readout-ring">#eb2020</code>
                 </div>
               </div>
             </div>
@@ -1884,9 +1911,9 @@
                 <h2 class="card-title">Contrast Rungs &amp; Semantic Statuses</h2>
                 <p class="card-desc">
                   Foreground, muted-foreground, and status tokens meet &ge; 4.5:1 WCAG AA contrast
-                  on background and card; brand ink follows <code>derivePalette</code> (<code
-                    >INK_THRESHOLD = 0.3</code
-                  >).
+                  on background, card, and composited <code>-soft</code> fills; UIS primary &amp;
+                  hover foregrounds pick <code>#08080a</code> or <code>#ffffff</code> by higher WCAG
+                  contrast.
                 </p>
               </div>
             </div>
@@ -1906,14 +1933,17 @@
               <hr class="separator" />
               <div class="row">
                 <span class="badge badge-success"
-                  ><span class="badge-dot"></span>Success · Active</span
+                  ><span class="badge-dot"></span>Person (#34d399 / #047857)</span
                 >
                 <span class="badge badge-warning"
-                  ><span class="badge-dot"></span>Warning · Expiring</span
+                  ><span class="badge-dot"></span>Invited (#fbbf24 / #92400e)</span
                 >
                 <span class="badge badge-destructive"
-                  ><span class="badge-dot"></span>Destructive · Error</span
+                  ><span class="badge-dot"></span>No way in (#f87171 / #b91c1c)</span
                 >
+                <button type="button" class="btn btn-destructive btn-sm">
+                  Solid destructive (#ffffff)
+                </button>
               </div>
             </div>
           </section>
@@ -2235,9 +2265,11 @@
                   <button
                     type="button"
                     id="form-role"
+                    role="combobox"
                     class="select-trigger"
                     aria-haspopup="listbox"
                     aria-expanded="false"
+                    aria-controls="form-role-list"
                     data-select-btn
                   >
                     <span data-select-value>Google Drive (Service Account)</span>
@@ -2254,8 +2286,10 @@
                     </svg>
                   </button>
                   <div
+                    id="form-role-list"
                     class="floating-surface menu-list select-listbox"
                     role="listbox"
+                    aria-labelledby="form-role"
                     data-select-list
                     hidden
                   >
@@ -2389,24 +2423,68 @@ Autumn trip across Brittany coast — curated family selects.</textarea>
                     >Applied when creating new album links without a custom date.</span
                   >
                 </div>
-                <button
-                  type="button"
-                  class="select-trigger select-sm"
-                  aria-label="Default share expiry"
-                >
-                  <span>30 days</span>
-                  <svg
-                    viewBox="0 0 24 24"
-                    width="14"
-                    height="14"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    aria-hidden="true"
+                <div class="select-box">
+                  <button
+                    type="button"
+                    id="form-expiry"
+                    role="combobox"
+                    class="select-trigger select-sm"
+                    aria-label="Default share expiry"
+                    aria-haspopup="listbox"
+                    aria-expanded="false"
+                    aria-controls="form-expiry-list"
+                    data-select-btn
                   >
-                    <path d="m6 9 6 6 6-6" />
-                  </svg>
-                </button>
+                    <span data-select-value>30 days</span>
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="14"
+                      height="14"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      aria-hidden="true"
+                    >
+                      <path d="m6 9 6 6 6-6" />
+                    </svg>
+                  </button>
+                  <div
+                    id="form-expiry-list"
+                    class="floating-surface menu-list select-listbox"
+                    role="listbox"
+                    aria-label="Default share expiry"
+                    data-select-list
+                    hidden
+                  >
+                    <button
+                      type="button"
+                      class="menu-item"
+                      role="option"
+                      aria-selected="false"
+                      data-select-opt
+                    >
+                      7 days
+                    </button>
+                    <button
+                      type="button"
+                      class="menu-item"
+                      role="option"
+                      aria-selected="true"
+                      data-select-opt
+                    >
+                      30 days
+                    </button>
+                    <button
+                      type="button"
+                      class="menu-item"
+                      role="option"
+                      aria-selected="false"
+                      data-select-opt
+                    >
+                      Never
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </section>
@@ -2850,8 +2928,8 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                   <div>
                     <h3 id="adlg-title" class="dialog-title">Revoke share link?</h3>
                     <p id="adlg-desc" class="dialog-desc">
-                      Anyone holding this URL will immediately lose access to
-                      <strong>Brittany 2026</strong>. This cannot be undone.
+                      Visitors using this link for <strong>Brittany 2026</strong> will lose access
+                      immediately. An administrator can restore the link later.
                     </p>
                   </div>
                 </div>
@@ -3046,9 +3124,9 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                   role="tab"
                   class="tab-trigger"
                   aria-selected="false"
-                  data-filter-tab="active"
+                  data-filter-tab="person"
                 >
-                  Active (3)
+                  Person (2)
                 </button>
                 <button
                   type="button"
@@ -3059,6 +3137,15 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                 >
                   Invited (1)
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="tab-trigger"
+                  aria-selected="false"
+                  data-filter-tab="shared_key"
+                >
+                  Shared key (1)
+                </button>
               </div>
             </div>
             <span class="text-xs muted tabular" data-account-count>5 shown</span>
@@ -3068,15 +3155,17 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
             <table>
               <thead>
                 <tr>
-                  <th>Member</th>
-                  <th>Role</th>
-                  <th>Status</th>
-                  <th>Last active</th>
+                  <th>Account</th>
+                  <th>Permissions</th>
+                  <th>Credential state</th>
                   <th style="width: 56px; text-align: right">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                <tr data-status="active" data-search="alexis laurent alexis@lukarn.example">
+                <tr
+                  data-status="person"
+                  data-search="alexis laurent alexis@lukarn.example admin viewer commenter"
+                >
                   <td>
                     <div class="row">
                       <span class="avatar">AL</span>
@@ -3086,11 +3175,10 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                       </div>
                     </div>
                   </td>
-                  <td class="text-sm">Admin</td>
+                  <td class="text-sm">Admin · Viewer · Commenter</td>
                   <td>
-                    <span class="badge badge-success"><span class="badge-dot"></span>Active</span>
+                    <span class="badge badge-success"><span class="badge-dot"></span>Person</span>
                   </td>
-                  <td class="text-xs muted tabular">2 min ago</td>
                   <td style="text-align: right; position: relative">
                     <button
                       type="button"
@@ -3133,12 +3221,15 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                         role="menuitem"
                         data-goto="OVERLAYS-DIALOG-SHEET"
                       >
-                        Revoke access
+                        Delete account
                       </button>
                     </div>
                   </td>
                 </tr>
-                <tr data-status="active" data-search="claire moreau claire@studio.example">
+                <tr
+                  data-status="person"
+                  data-search="claire moreau claire@studio.example viewer commenter"
+                >
                   <td>
                     <div class="row">
                       <span class="avatar">CM</span>
@@ -3148,11 +3239,10 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                       </div>
                     </div>
                   </td>
-                  <td class="text-sm">Member</td>
+                  <td class="text-sm">Viewer · Commenter</td>
                   <td>
-                    <span class="badge badge-success"><span class="badge-dot"></span>Active</span>
+                    <span class="badge badge-success"><span class="badge-dot"></span>Person</span>
                   </td>
-                  <td class="text-xs muted tabular">Yesterday</td>
                   <td style="text-align: right; position: relative">
                     <button
                       type="button"
@@ -3195,12 +3285,12 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                         role="menuitem"
                         data-goto="OVERLAYS-DIALOG-SHEET"
                       >
-                        Revoke access
+                        Delete account
                       </button>
                     </div>
                   </td>
                 </tr>
-                <tr data-status="invited" data-search="thomas dupuis thomas@family.example">
+                <tr data-status="invited" data-search="thomas dupuis thomas@family.example viewer">
                   <td>
                     <div class="row">
                       <span class="avatar">TD</span>
@@ -3210,13 +3300,12 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                       </div>
                     </div>
                   </td>
-                  <td class="text-sm">Member</td>
+                  <td class="text-sm">Viewer</td>
                   <td>
                     <span class="badge badge-warning"
                       ><span class="badge-dot"></span>Invited · 5d</span
                     >
                   </td>
-                  <td class="text-xs muted tabular">—</td>
                   <td style="text-align: right; position: relative">
                     <button
                       type="button"
@@ -3251,7 +3340,7 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                         role="menuitem"
                         data-goto="PRIMITIVES-FORMS"
                       >
-                        Edit account
+                        Copy invite link
                       </button>
                       <button
                         type="button"
@@ -3259,31 +3348,30 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                         role="menuitem"
                         data-goto="OVERLAYS-DIALOG-SHEET"
                       >
-                        Revoke access
+                        Cancel invitation
                       </button>
                     </div>
                   </td>
                 </tr>
-                <tr data-status="active" data-search="sophie leroy sophie@archive.example">
+                <tr data-status="shared_key" data-search="living room tv family-tv viewer">
                   <td>
                     <div class="row">
-                      <span class="avatar">SL</span>
+                      <span class="avatar">TV</span>
                       <div>
-                        <div class="text-sm" style="font-weight: 500">Sophie Leroy</div>
-                        <div class="text-xs muted">sophie@archive.example</div>
+                        <div class="text-sm" style="font-weight: 500">Living Room TV</div>
+                        <div class="text-xs muted mono">family-tv</div>
                       </div>
                     </div>
                   </td>
                   <td class="text-sm">Viewer</td>
                   <td>
-                    <span class="badge badge-success"><span class="badge-dot"></span>Active</span>
+                    <span class="badge badge-secondary">Shared key</span>
                   </td>
-                  <td class="text-xs muted tabular">14 Nov 2026</td>
                   <td style="text-align: right">
                     <button
                       type="button"
                       class="btn btn-ghost btn-icon-sm"
-                      aria-label="Actions for Sophie Leroy"
+                      aria-label="Actions for Living Room TV"
                       data-goto="PRIMITIVES-FORMS"
                     >
                       <svg
@@ -3300,7 +3388,7 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                     </button>
                   </td>
                 </tr>
-                <tr data-status="revoked" data-search="nicolas bernard nicolas@guest.example">
+                <tr data-status="no_way_in" data-search="nicolas bernard nicolas@guest.example">
                   <td>
                     <div class="row">
                       <span class="avatar">NB</span>
@@ -3310,19 +3398,18 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                       </div>
                     </div>
                   </td>
-                  <td class="text-sm">Member</td>
+                  <td class="text-sm muted">None</td>
                   <td>
                     <span class="badge badge-destructive"
-                      ><span class="badge-dot"></span>Revoked</span
+                      ><span class="badge-dot"></span>No way in</span
                     >
                   </td>
-                  <td class="text-xs muted tabular">02 Oct 2026</td>
                   <td style="text-align: right">
                     <button
                       type="button"
                       class="btn btn-ghost btn-icon-sm"
                       aria-label="Actions for Nicolas Bernard"
-                      data-goto="OVERLAYS-DIALOG-SHEET"
+                      data-goto="PRIMITIVES-FORMS"
                     >
                       <svg
                         viewBox="0 0 24 24"
@@ -3339,7 +3426,7 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                   </td>
                 </tr>
                 <tr data-empty-row hidden>
-                  <td colspan="5" style="text-align: center; padding: 28px 16px" class="muted">
+                  <td colspan="4" style="text-align: center; padding: 28px 16px" class="muted">
                     No matching accounts. Try clearing the search filter.
                   </td>
                 </tr>
@@ -3350,8 +3437,8 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
           <div class="datatable-cards" aria-label="Accounts mobile card list">
             <div
               class="mobile-card"
-              data-status="active"
-              data-search="alexis laurent alexis@lukarn.example"
+              data-status="person"
+              data-search="alexis laurent alexis@lukarn.example admin viewer commenter"
             >
               <div class="row-between">
                 <div class="row">
@@ -3361,12 +3448,9 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                     <div class="text-xs muted">alexis@lukarn.example</div>
                   </div>
                 </div>
-                <span class="badge badge-success"><span class="badge-dot"></span>Active</span>
+                <span class="badge badge-success"><span class="badge-dot"></span>Person</span>
               </div>
-              <div class="row-between text-xs muted">
-                <span>Role: Admin</span>
-                <span class="tabular">2 min ago</span>
-              </div>
+              <div class="text-xs muted">Permissions: Admin · Viewer · Commenter</div>
               <button
                 type="button"
                 class="btn btn-outline btn-lg"
@@ -3378,8 +3462,8 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
             </div>
             <div
               class="mobile-card"
-              data-status="active"
-              data-search="claire moreau claire@studio.example"
+              data-status="person"
+              data-search="claire moreau claire@studio.example viewer commenter"
             >
               <div class="row-between">
                 <div class="row">
@@ -3389,12 +3473,9 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                     <div class="text-xs muted">claire@studio.example</div>
                   </div>
                 </div>
-                <span class="badge badge-success"><span class="badge-dot"></span>Active</span>
+                <span class="badge badge-success"><span class="badge-dot"></span>Person</span>
               </div>
-              <div class="row-between text-xs muted">
-                <span>Role: Member</span>
-                <span class="tabular">Yesterday</span>
-              </div>
+              <div class="text-xs muted">Permissions: Viewer · Commenter</div>
               <button
                 type="button"
                 class="btn btn-outline btn-lg"
@@ -3407,7 +3488,7 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
             <div
               class="mobile-card"
               data-status="invited"
-              data-search="thomas dupuis thomas@family.example"
+              data-search="thomas dupuis thomas@family.example viewer"
             >
               <div class="row-between">
                 <div class="row">
@@ -3419,10 +3500,7 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                 </div>
                 <span class="badge badge-warning"><span class="badge-dot"></span>Invited · 5d</span>
               </div>
-              <div class="row-between text-xs muted">
-                <span>Role: Member</span>
-                <span class="tabular">Invite pending</span>
-              </div>
+              <div class="text-xs muted">Permissions: Viewer</div>
               <button
                 type="button"
                 class="btn btn-outline btn-lg"
@@ -3434,23 +3512,20 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
             </div>
             <div
               class="mobile-card"
-              data-status="active"
-              data-search="sophie leroy sophie@archive.example"
+              data-status="shared_key"
+              data-search="living room tv family-tv viewer"
             >
               <div class="row-between">
                 <div class="row">
-                  <span class="avatar">SL</span>
+                  <span class="avatar">TV</span>
                   <div>
-                    <div class="text-sm" style="font-weight: 600">Sophie Leroy</div>
-                    <div class="text-xs muted">sophie@archive.example</div>
+                    <div class="text-sm" style="font-weight: 600">Living Room TV</div>
+                    <div class="text-xs muted mono">family-tv</div>
                   </div>
                 </div>
-                <span class="badge badge-success"><span class="badge-dot"></span>Active</span>
+                <span class="badge badge-secondary">Shared key</span>
               </div>
-              <div class="row-between text-xs muted">
-                <span>Role: Viewer</span>
-                <span class="tabular">14 Nov 2026</span>
-              </div>
+              <div class="text-xs muted">Permissions: Viewer</div>
               <button
                 type="button"
                 class="btn btn-outline btn-lg"
@@ -3462,7 +3537,7 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
             </div>
             <div
               class="mobile-card"
-              data-status="revoked"
+              data-status="no_way_in"
               data-search="nicolas bernard nicolas@guest.example"
             >
               <div class="row-between">
@@ -3473,19 +3548,18 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                     <div class="text-xs muted">nicolas@guest.example</div>
                   </div>
                 </div>
-                <span class="badge badge-destructive"><span class="badge-dot"></span>Revoked</span>
+                <span class="badge badge-destructive"
+                  ><span class="badge-dot"></span>No way in</span
+                >
               </div>
-              <div class="row-between text-xs muted">
-                <span>Role: Member</span>
-                <span class="tabular">02 Oct 2026</span>
-              </div>
+              <div class="text-xs muted">Permissions: None</div>
               <button
                 type="button"
                 class="btn btn-outline btn-lg"
                 style="width: 100%"
-                data-goto="OVERLAYS-DIALOG-SHEET"
+                data-goto="PRIMITIVES-FORMS"
               >
-                Restore or delete
+                Manage account
               </button>
             </div>
             <div
@@ -3741,12 +3815,9 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                     <div class="text-xs muted">alexis@lukarn.example</div>
                   </div>
                 </div>
-                <span class="badge badge-success"><span class="badge-dot"></span>Active</span>
+                <span class="badge badge-success"><span class="badge-dot"></span>Person</span>
               </div>
-              <div class="row-between text-xs muted">
-                <span>Role: Admin</span>
-                <span class="tabular">2 min ago</span>
-              </div>
+              <div class="text-xs muted">Permissions: Admin · Viewer · Commenter</div>
               <button
                 type="button"
                 class="btn btn-outline btn-lg"
@@ -3768,10 +3839,7 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                 </div>
                 <span class="badge badge-warning"><span class="badge-dot"></span>Invited · 5d</span>
               </div>
-              <div class="row-between text-xs muted">
-                <span>Role: Member</span>
-                <span class="tabular">Invite pending</span>
-              </div>
+              <div class="text-xs muted">Permissions: Viewer</div>
               <button
                 type="button"
                 class="btn btn-outline btn-lg"
@@ -3913,26 +3981,37 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
 
         function derivePalette(hex) {
           const clean = hex.replace('#', '');
-          const r = parseInt(clean.slice(0, 2), 16);
-          const g = parseInt(clean.slice(2, 4), 16);
-          const b = parseInt(clean.slice(4, 6), 16);
-          const dim = [r, g, b]
-            .map((v) =>
-              Math.round(v * 0.72)
-                .toString(16)
-                .padStart(2, '0'),
-            )
-            .join('');
-          const chan = (v) => {
-            const s = v / 255;
-            return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+          const rgb = [
+            parseInt(clean.slice(0, 2), 16),
+            parseInt(clean.slice(2, 4), 16),
+            parseInt(clean.slice(4, 6), 16),
+          ];
+          const dimRgb = rgb.map((v) => Math.round(v * 0.72));
+          const toHex = (arr) => arr.map((v) => v.toString(16).padStart(2, '0')).join('');
+          const lum = (arr) => {
+            const chan = (v) => {
+              const s = v / 255;
+              return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+            };
+            return 0.2126 * chan(arr[0]) + 0.7152 * chan(arr[1]) + 0.0722 * chan(arr[2]);
           };
-          const lum = 0.2126 * chan(r) + 0.7152 * chan(g) + 0.0722 * chan(b);
+          const contrast = (l1, l2) => (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          const bestInk = (l) =>
+            contrast(l, lum([8, 8, 10])) > contrast(l, 1) ? '#08080a' : '#ffffff';
+          const baseLum = lum(rgb);
+          const dimLum = lum(dimRgb);
+          const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+          const surfaceLum = isLight ? 1 : lum([18, 18, 21]);
+          const ringFallback =
+            contrast(baseLum, surfaceLum) < 3 ? (isLight ? '#14141a' : '#e8e8ee') : `#${clean}`;
           return {
             accent: `#${clean}`,
-            dim: `#${dim}`,
+            dim: `#${toHex(dimRgb)}`,
             soft: `#${clean}29`,
-            ink: lum > 0.3 ? '#08080a' : '#ffffff',
+            ink: baseLum > 0.3 ? '#08080a' : '#ffffff',
+            primaryFg: bestInk(baseLum),
+            hoverFg: bestInk(dimLum),
+            ringFallback,
           };
         }
 
@@ -3949,8 +4028,10 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
         s.setProperty('--color-primary', p.accent);
         s.setProperty('--color-primary-hover', p.dim);
         s.setProperty('--color-primary-soft', p.soft);
-        s.setProperty('--color-primary-foreground', p.ink);
+        s.setProperty('--color-primary-foreground', p.primaryFg);
+        s.setProperty('--color-primary-hover-foreground', p.hoverFg);
         s.setProperty('--color-ring', p.accent);
+        s.setProperty('--color-ring-fallback', p.ringFallback);
         document.querySelectorAll('[data-brand]').forEach((b) => {
           b.setAttribute('aria-pressed', String(b.dataset.brand === hex));
         });
@@ -3959,7 +4040,9 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
         const r1 = document.getElementById('readout-primary'); if (r1) r1.textContent = p.accent;
         const r2 = document.getElementById('readout-hover'); if (r2) r2.textContent = p.dim;
         const r3 = document.getElementById('readout-soft'); if (r3) r3.textContent = p.soft;
-        const r4 = document.getElementById('readout-fg'); if (r4) r4.textContent = p.ink;
+        const r4 = document.getElementById('readout-fg'); if (r4) r4.textContent = p.primaryFg;
+        const r5 = document.getElementById('readout-hover-fg'); if (r5) r5.textContent = p.hoverFg;
+        const r6 = document.getElementById('readout-ring'); if (r6) r6.textContent = p.ringFallback;
       }
       applyBrand(${JSON.stringify(initialBrand)}, ${JSON.stringify(initialName)});
 
@@ -4028,6 +4111,8 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
           if (list && next) {
             list.hidden = false;
             selBtn.setAttribute('aria-expanded', 'true');
+            const selected = list.querySelector('[aria-selected="true"]') || list.querySelector('[role="option"]');
+            selected?.focus();
           }
           return;
         }
@@ -4037,7 +4122,9 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
           box?.querySelectorAll('[data-select-opt]').forEach((o) => o.setAttribute('aria-selected', String(o === selOpt)));
           const val = box?.querySelector('[data-select-value]');
           if (val) val.textContent = selOpt.textContent.trim();
+          const trigger = box?.querySelector('[data-select-btn]');
           closeAllMenus();
+          trigger?.focus();
           return;
         }
         const chk = e.target.closest('[data-toggle-check]');
@@ -4144,7 +4231,9 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
       });
       document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
+          const openSelect = e.target.closest('.select-box')?.querySelector('[data-select-btn][aria-expanded="true"]');
           closeAllMenus();
+          if (openSelect) { openSelect.focus(); return; }
           const mobScrim = document.getElementById('mobile-sheet-scrim');
           if (mobScrim && !mobScrim.hidden) {
             mobScrim.hidden = true;
@@ -4167,6 +4256,36 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
           });
           return;
         }
+        const combo = e.target.closest('[role="combobox"]');
+        if (combo && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          const list = combo.parentElement?.querySelector('[data-select-list]');
+          if (list && list.hidden) {
+            closeAllMenus();
+            list.hidden = false;
+            combo.setAttribute('aria-expanded', 'true');
+            const opts = [...list.querySelectorAll('[role="option"]')];
+            const idx = opts.findIndex((o) => o.getAttribute('aria-selected') === 'true');
+            (opts[idx >= 0 ? idx : 0])?.focus();
+          }
+          return;
+        }
+        const listbox = e.target.closest('[role="listbox"]');
+        if (listbox) {
+          const opts = [...listbox.querySelectorAll('[role="option"]')];
+          const idx = opts.indexOf(document.activeElement);
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            const next = opts[(idx + (e.key === 'ArrowDown' ? 1 : opts.length - 1)) % opts.length];
+            next?.focus();
+            return;
+          }
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            document.activeElement?.click();
+            return;
+          }
+        }
         const tabFocus = e.target.closest('[role="tab"]');
         if (tabFocus && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
           e.preventDefault();
@@ -4186,7 +4305,7 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
           next?.focus();
           return;
         }
-        if (/^Arrow/.test(e.key) && !e.target.closest('input,textarea,select,[contenteditable],[role="tablist"],[role="menu"]')) {
+        if (/^Arrow/.test(e.key) && !e.target.closest('input,textarea,select,[contenteditable],[role="tablist"],[role="menu"],[role="combobox"],[role="listbox"]')) {
           e.preventDefault();
           parent.postMessage({ mockupKey: e.key }, '*');
         }
