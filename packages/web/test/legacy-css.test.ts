@@ -114,6 +114,18 @@ describe('stylesheet lowering', () => {
       '::placeholder{color:currentColor}@supports (color:color-mix(in lab,red,red)){::placeholder{color:color-mix(in oklab,currentcolor 50%,transparent)}}';
     assert.deepEqual(findUnloweredDeclarations(guarded), []);
   });
+
+  it('rejects color-mix() guarded by an OR condition, custom property check, or uppercase COLOR-MIX()', () => {
+    for (const bad of [
+      '@supports (color:color-mix(in lab,red,red)) or (display:grid){.a{color:color-mix(in srgb,var(--red),blue)}}',
+      '@supports (--custom:color-mix(in lab,red,red)){.a{color:color-mix(in srgb,var(--red),blue)}}',
+      '.a{color:COLOR-MIX(in srgb,var(--red),blue)}',
+    ]) {
+      const problems = findUnloweredDeclarations(bad);
+      assert.equal(problems.length, 1, `expected unguarded color-mix() error for: ${bad}`);
+      assert.match(problems[0]!, /unguarded color-mix\(\)/);
+    }
+  });
 });
 
 describe('independent transform properties', () => {

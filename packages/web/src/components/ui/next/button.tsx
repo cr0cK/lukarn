@@ -1,7 +1,7 @@
 import { Slot } from '@radix-ui/react-slot';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { Loader2 } from 'lucide-react';
-import { type ButtonHTMLAttributes, forwardRef, type ReactElement } from 'react';
+import { type ButtonHTMLAttributes, type HTMLAttributes, type ReactElement, type Ref } from 'react';
 import { cn } from '@/lib/cn';
 
 /** Visual and sizing variants for the UIS `Button` primitive. */
@@ -16,7 +16,7 @@ export const buttonVariants = cva(
         outline: 'border border-input-border bg-input text-foreground hover:bg-input-hover',
         ghost: 'bg-transparent text-foreground hover:bg-tint',
         destructive: 'bg-destructive text-destructive-foreground hover:bg-destructive-hover',
-        link: 'bg-transparent text-foreground underline decoration-primary underline-offset-4 hover:text-primary',
+        link: 'bg-transparent text-foreground underline decoration-ring underline-offset-4 hover:text-ring',
       },
       size: {
         sm: 'h-8 px-3 text-sm [&_svg]:size-3.5',
@@ -33,51 +33,64 @@ export const buttonVariants = cva(
   },
 );
 
-/** Props accepted by the UIS `Button` component. */
-export interface ButtonProps
+/** Props accepted by native `<button>` usage of `Button`. */
+export interface ButtonNativeProps
   extends ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {
-  /** Renders the button styles onto a single interactive child element via Radix `Slot`. */
-  asChild?: boolean;
+  /** Renders as a native `<button>`. */
+  asChild?: false;
   /** Displays an inline spinner while disabling interaction and setting `aria-busy="true"`. */
   loading?: boolean;
+  ref?: Ref<HTMLButtonElement>;
 }
 
+/** Props accepted by slotted `asChild` usage of `Button`. */
+export interface ButtonAsChildProps<T extends HTMLElement = HTMLElement>
+  extends HTMLAttributes<T>, VariantProps<typeof buttonVariants> {
+  /** Renders the button styles onto a single interactive child element via Radix `Slot`. */
+  asChild: true;
+  loading?: never;
+  ref?: Ref<T>;
+}
+
+/** Props accepted by the UIS `Button` component. */
+export type ButtonProps<T extends HTMLElement = HTMLButtonElement> =
+  ButtonNativeProps | ButtonAsChildProps<T>;
+
 /** Accessible action button with semantic brand/status variants, spinner loading state, and `asChild` support. */
-export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  {
-    className,
-    variant,
-    size,
-    asChild = false,
-    loading = false,
-    disabled,
-    type,
-    children,
-    ...props
-  },
+export function Button<T extends HTMLElement = HTMLButtonElement>({
+  className,
+  variant,
+  size,
+  asChild = false,
+  loading = false,
   ref,
-): ReactElement {
+  children,
+  ...props
+}: ButtonProps<T>): ReactElement {
   const classes = cn(buttonVariants({ variant, size }), className);
 
   if (asChild) {
     // Slotted usage delegates semantics to the single interactive child (e.g. `<a>` or `<Link>`)
     // without injecting native `<button>` attributes (`type`, `disabled`, or `loading`).
+    const { type: _type, disabled: _disabled, ...slotProps } = props as Record<string, unknown>;
     return (
-      <Slot ref={ref} data-slot="button" className={classes} {...props}>
+      <Slot ref={ref as Ref<HTMLElement>} data-slot="button" className={classes} {...slotProps}>
         {children}
       </Slot>
     );
   }
 
+  const { disabled, type, 'aria-busy': ariaBusy, ...nativeProps } = props as ButtonNativeProps;
+
   return (
     <button
-      ref={ref}
+      ref={ref as Ref<HTMLButtonElement>}
       type={type ?? 'button'}
       data-slot="button"
       disabled={Boolean(disabled || loading)}
-      aria-busy={loading ? true : undefined}
       className={classes}
-      {...props}
+      {...nativeProps}
+      aria-busy={loading ? true : ariaBusy}
     >
       {loading && (
         <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -85,4 +98,4 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       {children}
     </button>
   );
-});
+}

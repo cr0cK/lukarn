@@ -1,5 +1,11 @@
 export { Badge, badgeVariants, type BadgeProps } from './badge';
-export { Button, buttonVariants, type ButtonProps } from './button';
+export {
+  Button,
+  buttonVariants,
+  type ButtonAsChildProps,
+  type ButtonNativeProps,
+  type ButtonProps,
+} from './button';
 export {
   Card,
   CardAction,
@@ -38,6 +44,7 @@ export {
   SelectTrigger,
   SelectValue,
   type SelectContentProps,
+  type SelectItemProps,
   type SelectProps,
   type SelectTriggerProps,
 } from './select';

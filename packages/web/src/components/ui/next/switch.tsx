@@ -8,7 +8,10 @@ import {
 import { cn } from '@/lib/cn';
 
 /** Props accepted by the UIS `Switch` component. */
-export type SwitchProps = ComponentPropsWithoutRef<typeof SwitchPrimitive.Root>;
+export type SwitchProps = Omit<
+  ComponentPropsWithoutRef<typeof SwitchPrimitive.Root>,
+  'asChild' | 'children'
+>;
 
 /** Accessible toggle switch primitive built on `@radix-ui/react-switch` using `--color-primary` when checked. */
 export const Switch = forwardRef<ComponentRef<typeof SwitchPrimitive.Root>, SwitchProps>(
@@ -23,7 +26,7 @@ export const Switch = forwardRef<ComponentRef<typeof SwitchPrimitive.Root>, Swit
         )}
         {...props}
       >
-        <SwitchPrimitive.Thumb className="pointer-events-none block size-[18px] rounded-full bg-white shadow-xs transition-transform data-[state=checked]:translate-x-4 data-[state=unchecked]:translate-x-0" />
+        <SwitchPrimitive.Thumb className="pointer-events-none block size-[18px] rounded-full bg-white shadow-xs transition-transform data-[state=checked]:translate-x-4 data-[state=checked]:bg-primary-foreground data-[state=unchecked]:translate-x-0" />
       </SwitchPrimitive.Root>
     );
   },

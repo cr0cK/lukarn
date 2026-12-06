@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
-import { DEFAULT_PRIMARY_COLOR, derivePalette, deriveUisPalette } from '@lukarn/shared';
+import {
+  DEFAULT_PRIMARY_COLOR,
+  derivePalette,
+  deriveUisPalette,
+  paletteProperties,
+  uisPaletteProperties,
+} from '@lukarn/shared';
 import { renderManifest, renderShell } from '../src/shell.js';
 
 /**
@@ -72,12 +78,27 @@ describe('HTML shell', () => {
     // Vite bypasses the server entirely. They must be the ones this code would
     // have produced, or development and production would not look alike.
     const source = readFileSync(INDEX, 'utf8');
-    const palette = derivePalette(DEFAULT_PRIMARY_COLOR);
-    const uisPalette = deriveUisPalette(DEFAULT_PRIMARY_COLOR);
+    const style = /<html\b[^>]*\sstyle="([^"]*)"/.exec(source);
+    assert.ok(style, 'index.html no longer carries a style attribute on <html>');
 
-    for (const value of [...Object.values(palette), ...Object.values(uisPalette)]) {
-      assert.ok(source.includes(value), `index.html does not carry ${value}`);
-    }
+    const actual = Object.fromEntries(
+      style[1]!
+        .split(';')
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+        .map((entry) => {
+          const colon = entry.indexOf(':');
+          return [entry.slice(0, colon).trim(), entry.slice(colon + 1).trim()];
+        }),
+    );
+
+    const expected = {
+      ...paletteProperties(derivePalette(DEFAULT_PRIMARY_COLOR)),
+      ...uisPaletteProperties(deriveUisPalette(DEFAULT_PRIMARY_COLOR)),
+    };
+    assert.deepEqual(actual, expected);
+
+    const uisPalette = deriveUisPalette(DEFAULT_PRIMARY_COLOR);
     assert.equal(uisPalette.primaryInk, '#08080a');
     assert.equal(uisPalette.dimInk, '#ffffff');
     assert.equal(uisPalette.ringDark, '#eb2020');

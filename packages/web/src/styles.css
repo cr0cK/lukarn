@@ -288,7 +288,7 @@
       --text-xl: 1.3125rem;
     }
 
-    input:not([type='checkbox']):not([type='radio']):not([type='color']):not([type='file']),
+    input,
     textarea,
     select {
       font-size: var(--text-base);

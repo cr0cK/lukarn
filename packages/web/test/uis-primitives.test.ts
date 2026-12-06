@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
@@ -11,6 +11,8 @@ import {
 } from '@lukarn/shared';
 import { JSDOM } from 'jsdom';
 import { type CSSProperties, createElement as h, createRef } from 'react';
+import { compile as compileTailwind } from 'tailwindcss';
+import { findUnloweredDeclarations, lowerForLegacyEngines } from '../tools/legacy-css';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {
   url: 'http://localhost/',
@@ -132,28 +134,37 @@ describe('UIS Tier 1 Button', () => {
     assert.ok(btn.className.includes('hover:text-primary-hover-foreground'));
   });
 
-  it('shows inline spinner and sets disabled + aria-busy while loading', () => {
-    const { getByRole } = render(h(Button, { loading: true }, 'Saving'));
+  it('shows inline spinner and enforces disabled + aria-busy while loading', () => {
+    const { getByRole } = render(h(Button, { loading: true, 'aria-busy': false }, 'Saving'));
     const btn = getByRole('button', { name: 'Saving' }) as HTMLButtonElement;
     assert.equal(btn.disabled, true);
     assert.equal(btn.getAttribute('aria-busy'), 'true');
     assert.ok(btn.querySelector('svg'), 'loading button must render inline spinner svg');
   });
 
-  it('delegates to single interactive child with asChild without leaking button attributes', () => {
+  it('delegates to single interactive child with asChild and forwards typed anchor ref', () => {
+    const anchorRef = createRef<HTMLAnchorElement>();
     const { getByRole } = render(
       h(
         Button,
-        { asChild: true, loading: true, disabled: true, variant: 'outline' },
+        { asChild: true, ref: anchorRef, variant: 'outline' },
         h('a', { href: '/albums' }, 'Albums'),
       ),
     );
-    const link = getByRole('link', { name: 'Albums' });
+    const link = getByRole('link', { name: 'Albums' }) as HTMLAnchorElement;
+    assert.equal(anchorRef.current, link);
     assert.equal(link.getAttribute('href'), '/albums');
     assert.equal(link.hasAttribute('disabled'), false);
     assert.equal(link.hasAttribute('type'), false);
     assert.equal(link.hasAttribute('aria-busy'), false);
     assert.equal(link.getAttribute('data-slot'), 'button');
+  });
+
+  it('uses surface-safe --color-ring for link hover instead of raw primary', () => {
+    const { getByRole } = render(h(Button, { variant: 'link' }, 'Open'));
+    const btn = getByRole('button', { name: 'Open' });
+    assert.ok(btn.className.includes('hover:text-ring'));
+    assert.ok(btn.className.includes('decoration-ring'));
   });
 });
 
@@ -186,19 +197,51 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     assert.equal(getByRole('alert').textContent, 'Title is required');
   });
 
-  it('preserves caller-supplied id on control and links FieldLabel to it', () => {
-    const { getByLabelText } = render(
+  it('preserves caller-supplied IDs on FieldControl, FieldDescription, and FieldError', () => {
+    const { getByLabelText, getByRole } = render(
       h(
         Field,
-        null,
+        { error: 'Bad value' },
         h(FieldLabel, null, 'Notes'),
-        h(FieldControl, null, h(Textarea, { id: 'custom-notes' })),
+        h(FieldControl, { id: 'slot-id' }, h(Textarea)),
+        h(FieldDescription, { id: 'custom-desc' }, 'Hint text'),
+        h(FieldError, { id: 'custom-err' }),
       ),
     );
     const textarea = getByLabelText('Notes') as HTMLTextAreaElement;
-    assert.equal(textarea.id, 'custom-notes');
-    assert.equal(textarea.hasAttribute('aria-invalid'), false);
-    assert.equal(textarea.hasAttribute('aria-describedby'), false);
+    assert.equal(textarea.id, 'slot-id');
+    assert.equal(textarea.getAttribute('aria-describedby'), 'custom-err custom-desc');
+    assert.equal(getByRole('alert').id, 'custom-err');
+  });
+
+  it('forces enclosing Field error aria-invalid over child aria-invalid={false}', () => {
+    const { getByLabelText } = render(
+      h(
+        Field,
+        { error: 'Invalid input' },
+        h(FieldLabel, null, 'Email'),
+        h(FieldControl, null, h(Input, { 'aria-invalid': false })),
+        h(FieldError),
+      ),
+    );
+    const input = getByLabelText('Email') as HTMLInputElement;
+    assert.equal(input.getAttribute('aria-invalid'), 'true');
+  });
+
+  it('keeps keyboard focus outline on invalid inputs and uses local --color-accent-soft', () => {
+    const { getByLabelText, getByRole } = render(
+      h(
+        Field,
+        { error: 'Required' },
+        h(FieldLabel, null, 'Name'),
+        h(FieldControl, null, h(Input)),
+        h(FieldError),
+      ),
+    );
+    const input = getByLabelText('Name');
+    assert.equal(input.className.includes('focus:outline-none'), false);
+    assert.ok(input.className.includes('var(--color-accent-soft)'));
+    assert.equal(getByRole('alert').textContent, 'Required');
   });
 
   it('wires PasswordInput inner input and toggles visibility with localized label', () => {
@@ -253,13 +296,14 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     assert.equal(combobox.id, 'role-field');
     assert.equal(combobox.getAttribute('aria-invalid'), 'true');
     assert.equal(combobox.getAttribute('aria-describedby'), 'role-field-error');
+    assert.equal(combobox.className.includes('focus:outline-none'), false);
   });
 });
 
-describe('UIS Tier 1 Select sentinel and reset behavior', () => {
-  it('supports sentinel all-option mapping and controlled-empty reset via value={null}', () => {
+describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
+  it('supports sentinel all-option mapping, controlled-empty reset via value={null}, multiple options, and keyboard navigation', () => {
     let selected: string | null = 'a1';
-    const { getByRole, rerender } = render(
+    const { getByRole, getAllByRole, queryByRole, rerender } = render(
       h(
         Select,
         {
@@ -278,6 +322,7 @@ describe('UIS Tier 1 Select sentinel and reset behavior', () => {
           null,
           h(SelectItem, { value: '__all__' }, 'All albums'),
           h(SelectItem, { value: 'a1' }, 'Summer'),
+          h(SelectItem, { value: 'a2' }, 'Winter'),
         ),
       ),
     );
@@ -286,6 +331,19 @@ describe('UIS Tier 1 Select sentinel and reset behavior', () => {
     assert.match(trigger.textContent ?? '', /Summer/);
 
     fireEvent.click(trigger);
+    const listbox = getByRole('listbox');
+    const viewport = listbox.querySelector('[data-radix-select-viewport]') ?? listbox;
+    assert.equal(viewport.className.includes('h-[var(--radix-select-trigger-height)]'), false);
+    assert.equal(getAllByRole('option').length, 3);
+
+    // Escape closes the listbox and restores focus to the trigger.
+    fireEvent.keyDown(listbox, { key: 'Escape' });
+    assert.equal(queryByRole('listbox'), null);
+    assert.equal(document.activeElement, trigger);
+
+    // Reopen via keyboard ArrowDown and select an option.
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    assert.ok(getByRole('listbox'));
     fireEvent.click(getByRole('option', { name: 'All albums' }));
     assert.equal(selected, null);
 
@@ -307,6 +365,7 @@ describe('UIS Tier 1 Select sentinel and reset behavior', () => {
           null,
           h(SelectItem, { value: '__all__' }, 'All albums'),
           h(SelectItem, { value: 'a1' }, 'Summer'),
+          h(SelectItem, { value: 'a2' }, 'Winter'),
         ),
       ),
     );
@@ -358,6 +417,8 @@ describe('UIS Tier 1 display and toggle primitives', () => {
     assert.equal(checked, true);
 
     const sw = getByRole('switch', { name: 'Prewarm' });
+    const thumb = sw.querySelector('span');
+    assert.ok(thumb?.className.includes('data-[state=checked]:bg-primary-foreground'));
     fireEvent.click(sw);
     assert.equal(switched, true);
 
@@ -381,26 +442,78 @@ describe('UIS Tier 1 display and toggle primitives', () => {
   });
 });
 
-describe('IdentitySection-style nested accent and theme overrides', () => {
-  it('recomputes --color-primary* and --color-ring inside nested preview without leaking to outer theme', () => {
-    const stylesCss = readFileSync(join(WEB, 'src/styles.css'), 'utf8');
-    // Inject `.theme-dark` and `.theme-light` `--color-ring` rules plus `@theme inline`
-    // bindings into JSDOM so `getComputedStyle` evaluates cascade resolution directly.
-    const styleEl = document.createElement('style');
-    styleEl.textContent = `
-      :root {
-        --color-primary: var(--color-accent);
-        --color-primary-foreground: var(--color-accent-primary-ink);
+function resolveCssValue(element: Element, rawValue: string): string {
+  let current = rawValue.trim();
+  for (let i = 0; i < 6; i++) {
+    const match = /^var\((--[\w-]+)\)$/.exec(current);
+    if (!match) return current;
+    const propName = match[1]!;
+    let found = '';
+    let node: Element | null = element;
+    while (node) {
+      const candidate = getComputedStyle(node).getPropertyValue(propName).trim();
+      if (candidate) {
+        found = candidate;
+        break;
       }
-      .theme-dark { --color-ring: var(--color-accent-ring-dark); }
-      .theme-light { --color-ring: var(--color-accent-ring-light); }
-    `;
+      node = node.parentElement;
+    }
+    current = found;
+  }
+  return current;
+}
+
+describe('IdentitySection-style nested accent and theme overrides', () => {
+  it('recomputes --color-primary*, --color-accent-soft, and --color-ring inside nested preview using compiled lowered CSS', async () => {
+    const rawCss = readFileSync(join(WEB, 'src/styles.css'), 'utf8').replace(
+      /@import '@fontsource[^;]+;/g,
+      '',
+    );
+    const compiler = await compileTailwind(rawCss, {
+      loadStylesheet: async (id, base) => {
+        const filePath =
+          id === 'tailwindcss'
+            ? join(WEB, 'node_modules/tailwindcss/index.css')
+            : resolve(base || WEB, id);
+        return {
+          path: filePath,
+          base: dirname(filePath),
+          content: readFileSync(filePath, 'utf8'),
+        };
+      },
+    });
+    const compiled = compiler.build([
+      'bg-primary',
+      'text-primary-foreground',
+      'focus:shadow-[0_0_0_2px_var(--color-accent-soft)]',
+      'text-base',
+      'md:text-sm',
+      'text-xl',
+    ]);
+    const lowered = lowerForLegacyEngines(compiled);
+    assert.deepEqual(findUnloweredDeclarations(lowered), []);
+
+    // Verify `@theme inline` expanded brand utilities directly to `--color-accent*`
+    // and that mobile base input sizing stays behind `.text-xl` in flattened CSS.
+    assert.match(lowered, /\.bg-primary\{background-color:var\(--color-accent\)\}/);
+    assert.match(lowered, /\.text-primary-foreground\{color:var\(--color-accent-primary-ink\)\}/);
+    assert.ok(lowered.includes('var(--color-accent-soft)'));
+    assert.ok(
+      lowered.indexOf('input,textarea,select{font-size:var(--text-base)}') <
+        lowered.indexOf('.text-xl{'),
+    );
+
+    const ringDarkRule = /\.theme-dark\{[^}]*\}/.exec(lowered)?.[0];
+    const ringLightRule = /\.theme-light\{[^}]*\}/.exec(lowered)?.[0];
+    const bgPrimaryRule = /\.bg-primary\{[^}]*\}/.exec(lowered)?.[0];
+    const textPrimaryFgRule = /\.text-primary-foreground\{[^}]*\}/.exec(lowered)?.[0];
+    assert.ok(ringDarkRule && ringLightRule && bgPrimaryRule && textPrimaryFgRule);
+
+    const styleEl = document.createElement('style');
+    styleEl.textContent = [ringDarkRule, ringLightRule, bgPrimaryRule, textPrimaryFgRule].join('');
     document.head.appendChild(styleEl);
 
     try {
-      assert.ok(stylesCss.includes('--color-ring: var(--color-accent-ring-dark)'));
-      assert.ok(stylesCss.includes('--color-ring: var(--color-accent-ring-light)'));
-
       const outerPalette = {
         ...paletteProperties(derivePalette('#eb2020')),
         ...uisPaletteProperties(deriveUisPalette('#eb2020')),
@@ -412,7 +525,7 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
         ...uisPaletteProperties(deriveUisPalette('#121215')),
       } as CSSProperties;
 
-      const { getByTestId } = render(
+      const { getByTestId, getByLabelText, getByRole } = render(
         h(
           'div',
           { 'data-testid': 'outer', className: 'theme-light', style: outerPalette },
@@ -420,6 +533,8 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
             'div',
             { 'data-testid': 'preview-dark', className: 'theme-dark', style: previewPalette },
             h(Button, { variant: 'primary' }, 'Save'),
+            h('label', { htmlFor: 'preview-input' }, 'Preview input'),
+            h(Input, { id: 'preview-input' }),
           ),
           h(
             'div',
@@ -429,22 +544,27 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
         ),
       );
 
-      const outerStyle = getComputedStyle(getByTestId('outer'));
-      const darkPreviewStyle = getComputedStyle(getByTestId('preview-dark'));
-      const lightPreviewStyle = getComputedStyle(getByTestId('preview-light'));
+      const outerEl = getByTestId('outer');
+      const darkPreviewEl = getByTestId('preview-dark');
+      const lightPreviewEl = getByTestId('preview-light');
+      const previewBtn = getByRole('button', { name: 'Save' });
+      const previewInput = getByLabelText('Preview input');
 
-      assert.equal(outerStyle.getPropertyValue('--color-accent').trim(), '#eb2020');
-      assert.equal(outerStyle.getPropertyValue('--color-accent-primary-ink').trim(), '#08080a');
-      assert.equal(outerStyle.getPropertyValue('--color-ring').trim(), '#eb2020');
+      assert.equal(resolveCssValue(outerEl, 'var(--color-accent)'), '#eb2020');
+      assert.equal(resolveCssValue(outerEl, 'var(--color-accent-primary-ink)'), '#08080a');
+      assert.equal(resolveCssValue(outerEl, 'var(--color-ring)'), '#eb2020');
 
-      assert.equal(darkPreviewStyle.getPropertyValue('--color-accent').trim(), '#121215');
+      assert.equal(resolveCssValue(darkPreviewEl, 'var(--color-accent)'), '#121215');
+      assert.equal(resolveCssValue(darkPreviewEl, 'var(--color-accent-soft)'), '#12121529');
+      assert.equal(resolveCssValue(darkPreviewEl, 'var(--color-ring)'), '#e8e8ee');
       assert.equal(
-        darkPreviewStyle.getPropertyValue('--color-accent-primary-ink').trim(),
-        '#ffffff',
+        resolveCssValue(previewBtn, getComputedStyle(previewBtn).backgroundColor),
+        '#121215',
       );
-      assert.equal(darkPreviewStyle.getPropertyValue('--color-ring').trim(), '#e8e8ee');
+      assert.equal(resolveCssValue(previewBtn, getComputedStyle(previewBtn).color), '#ffffff');
+      assert.equal(resolveCssValue(previewInput, 'var(--color-accent-soft)'), '#12121529');
 
-      assert.equal(lightPreviewStyle.getPropertyValue('--color-ring').trim(), '#121215');
+      assert.equal(resolveCssValue(lightPreviewEl, 'var(--color-ring)'), '#121215');
     } finally {
       styleEl.remove();
     }

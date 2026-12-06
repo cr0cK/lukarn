@@ -300,6 +300,38 @@ export function flattenLayers(css: string): string {
   return sortie;
 }
 
+function unwrapParens(value: string): string {
+  let s = value.trim();
+  while (s.startsWith('(') && s.endsWith(')')) {
+    let depth = 0;
+    let wrapsWhole = true;
+    for (let i = 0; i < s.length - 1; i++) {
+      if (s[i] === '(') depth++;
+      else if (s[i] === ')' && --depth === 0) {
+        wrapsWhole = false;
+        break;
+      }
+    }
+    if (!wrapsWhole) break;
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function isColorMixSupportCondition(condition: string): boolean {
+  const inner = unwrapParens(condition);
+  const prefix = /^color\s*:\s*color-mix\s*\(/i.exec(inner);
+  if (!prefix) return false;
+  let depth = 0;
+  for (let i = prefix[0].length - 1; i < inner.length; i++) {
+    if (inner[i] === '(') depth++;
+    else if (inner[i] === ')' && --depth === 0) {
+      return i === inner.length - 1;
+    }
+  }
+  return false;
+}
+
 /**
  * Strips `@supports (...) { ... }` blocks whose condition checks `color-mix(`.
  *
@@ -323,7 +355,7 @@ function stripGuardedColorMixBlocks(css: string): string {
       break;
     }
     const condition = css.slice(idx + '@supports'.length, brace);
-    if (/color-mix\s*\(/i.test(condition) && !/\bnot\b/i.test(condition)) {
+    if (isColorMixSupportCondition(condition)) {
       out += css.slice(i, idx);
       i = accoladeFermante(css, brace) + 1;
       continue;
@@ -348,7 +380,7 @@ export function findUnloweredDeclarations(css: string): string[] {
   if (oklch) problems.push(`${oklch.length} oklch() call(s): ${oklch[0]}`);
 
   const unguarded = stripGuardedColorMixBlocks(css);
-  const colorMix = [...unguarded.matchAll(/color-mix\(/g)];
+  const colorMix = [...unguarded.matchAll(/color-mix\(/gi)];
   if (colorMix.length > 0) {
     const first = colorMix[0]!;
     problems.push(

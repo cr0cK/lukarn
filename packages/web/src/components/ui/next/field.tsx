@@ -1,6 +1,7 @@
 import { Slot } from '@radix-ui/react-slot';
 import {
   Children,
+  cloneElement,
   createContext,
   forwardRef,
   type HTMLAttributes,
@@ -22,9 +23,11 @@ interface FieldContextValue {
   errorId: string;
   error: string | null | undefined;
   hasError: boolean;
-  hasDescription: boolean;
-  setChildId: (id: string | undefined) => void;
-  setHasDescription: (present: boolean) => void;
+  activeDescriptionId: string | null;
+  activeErrorId: string | null;
+  setControlIdOverride: (id: string | undefined) => void;
+  setDescriptionIdOverride: (id: string | null) => void;
+  setErrorIdOverride: (id: string | null) => void;
   setHasInlineError: (present: boolean) => void;
 }
 
@@ -40,7 +43,7 @@ function useFieldContext(component: string): FieldContextValue {
 
 /** Props accepted by the UIS `Field` container. */
 export interface FieldProps extends HTMLAttributes<HTMLDivElement> {
-  /** Optional explicit control ID; overridden if the slotted control supplies its own `id`. */
+  /** Optional explicit control ID; overridden if the slotted control or `FieldControl` supplies its own `id`. */
   id?: string;
   /** Validation error message displayed by `<FieldError />` and wired to `aria-invalid`. */
   error?: string | null;
@@ -49,14 +52,17 @@ export interface FieldProps extends HTMLAttributes<HTMLDivElement> {
 /** Composable form field wrapper coordinating label association, hint/error descriptions, and invalid state. */
 export function Field({ id, error, className, children, ...props }: FieldProps): ReactElement {
   const generatedId = useId();
-  const [childId, setChildId] = useState<string | undefined>(undefined);
-  const [hasDescription, setHasDescription] = useState(false);
+  const [controlIdOverride, setControlIdOverride] = useState<string | undefined>(undefined);
+  const [descriptionIdOverride, setDescriptionIdOverride] = useState<string | null>(null);
+  const [errorIdOverride, setErrorIdOverride] = useState<string | null>(null);
   const [hasInlineError, setHasInlineError] = useState(false);
 
-  const controlId = childId ?? id ?? generatedId;
+  const controlId = controlIdOverride ?? id ?? generatedId;
   const descriptionId = `${controlId}-description`;
   const errorId = `${controlId}-error`;
   const hasError = Boolean(error) || hasInlineError;
+  const activeDescriptionId = descriptionIdOverride;
+  const activeErrorId = hasError ? (errorIdOverride ?? errorId) : null;
 
   const value = useMemo<FieldContextValue>(
     () => ({
@@ -65,12 +71,14 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
       errorId,
       error,
       hasError,
-      hasDescription,
-      setChildId,
-      setHasDescription,
+      activeDescriptionId,
+      activeErrorId,
+      setControlIdOverride,
+      setDescriptionIdOverride,
+      setErrorIdOverride,
       setHasInlineError,
     }),
-    [controlId, descriptionId, errorId, error, hasError, hasDescription],
+    [controlId, descriptionId, errorId, error, hasError, activeDescriptionId, activeErrorId],
   );
 
   return (
@@ -96,16 +104,16 @@ export const FieldLabel = forwardRef<HTMLLabelElement, FieldLabelProps>(function
 
 /** Props accepted by `FieldControl`. */
 export interface FieldControlProps extends HTMLAttributes<HTMLElement> {
-  children: ReactNode;
+  children?: ReactNode;
 }
 
 interface SlottableControlProps {
   id?: string;
   'aria-describedby'?: string;
-  'aria-invalid'?: boolean | 'true' | 'false';
+  'aria-invalid'?: HTMLAttributes<HTMLElement>['aria-invalid'];
 }
 
-function mergeDescribedBy(...values: Array<string | undefined>): string | undefined {
+function mergeDescribedBy(...values: Array<string | null | undefined>): string | undefined {
   const seen = new Set<string>();
   for (const entry of values) {
     if (!entry) continue;
@@ -121,7 +129,7 @@ function mergeDescribedBy(...values: Array<string | undefined>): string | undefi
  * focusable control element (`<input>`, `<textarea>`, `PasswordInput`, or `SelectTrigger`).
  */
 export const FieldControl = forwardRef<HTMLElement, FieldControlProps>(function FieldControl(
-  { children, 'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalidProp, ...props },
+  { children, id, 'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalidProp, ...props },
   ref,
 ): ReactElement {
   const ctx = useFieldContext('FieldControl');
@@ -129,21 +137,30 @@ export const FieldControl = forwardRef<HTMLElement, FieldControlProps>(function 
   const childProps = isValidElement<SlottableControlProps>(singleChild)
     ? singleChild.props
     : undefined;
-  const ownId = childProps?.id;
+  const ownId = id ?? childProps?.id;
 
   useLayoutEffect(() => {
-    ctx.setChildId(ownId);
-    return () => ctx.setChildId(undefined);
+    ctx.setControlIdOverride(ownId);
+    return () => ctx.setControlIdOverride(undefined);
   }, [ownId, ctx]);
 
   const controlId = ownId ?? ctx.controlId;
   const mergedDescribedBy = mergeDescribedBy(
     ariaDescribedBy,
     childProps?.['aria-describedby'],
-    ctx.hasError ? ctx.errorId : undefined,
-    ctx.hasDescription ? ctx.descriptionId : undefined,
+    ctx.activeErrorId,
+    ctx.activeDescriptionId,
   );
+  // Enclosing `Field` error always takes precedence over a child's `aria-invalid={false}`.
   const ariaInvalid = ctx.hasError ? true : (ariaInvalidProp ?? childProps?.['aria-invalid']);
+
+  const slottedChild = isValidElement<SlottableControlProps>(singleChild)
+    ? cloneElement(singleChild, {
+        id: controlId,
+        'aria-describedby': mergedDescribedBy,
+        'aria-invalid': ariaInvalid,
+      })
+    : singleChild;
 
   return (
     <Slot
@@ -153,7 +170,7 @@ export const FieldControl = forwardRef<HTMLElement, FieldControlProps>(function 
       aria-invalid={ariaInvalid}
       {...props}
     >
-      {singleChild}
+      {slottedChild}
     </Slot>
   );
 });
@@ -170,17 +187,18 @@ export function FieldDescription({
 }: FieldDescriptionProps): ReactElement | null {
   const ctx = useFieldContext('FieldDescription');
   const hasContent = children !== null && children !== undefined && children !== false;
+  const effectiveId = id ?? ctx.descriptionId;
 
   useLayoutEffect(() => {
-    ctx.setHasDescription(hasContent);
-    return () => ctx.setHasDescription(false);
-  }, [hasContent, ctx]);
+    ctx.setDescriptionIdOverride(hasContent ? effectiveId : null);
+    return () => ctx.setDescriptionIdOverride(null);
+  }, [hasContent, effectiveId, ctx]);
 
   if (!hasContent) return null;
 
   return (
     <p
-      id={id ?? ctx.descriptionId}
+      id={effectiveId}
       data-slot="field-description"
       className={cn('text-xs text-muted-foreground', className)}
       {...props}
@@ -203,18 +221,24 @@ export function FieldError({
   const ctx = useFieldContext('FieldError');
   const hasInlineChildren =
     children !== null && children !== undefined && children !== false && children !== '';
+  const content = hasInlineChildren ? children : ctx.error;
+  const hasContent = Boolean(content);
+  const effectiveId = id ?? ctx.errorId;
 
   useLayoutEffect(() => {
     ctx.setHasInlineError(hasInlineChildren);
-    return () => ctx.setHasInlineError(false);
-  }, [hasInlineChildren, ctx]);
+    ctx.setErrorIdOverride(hasContent ? effectiveId : null);
+    return () => {
+      ctx.setHasInlineError(false);
+      ctx.setErrorIdOverride(null);
+    };
+  }, [hasInlineChildren, hasContent, effectiveId, ctx]);
 
-  const content = hasInlineChildren ? children : ctx.error;
   if (!content) return null;
 
   return (
     <p
-      id={id ?? ctx.errorId}
+      id={effectiveId}
       role="alert"
       data-slot="field-error"
       className={cn('text-xs text-destructive-text', className)}

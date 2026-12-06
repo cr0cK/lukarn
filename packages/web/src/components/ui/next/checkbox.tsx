@@ -9,7 +9,10 @@ import {
 import { cn } from '@/lib/cn';
 
 /** Props accepted by the UIS `Checkbox` component. */
-export type CheckboxProps = ComponentPropsWithoutRef<typeof CheckboxPrimitive.Root>;
+export type CheckboxProps = Omit<
+  ComponentPropsWithoutRef<typeof CheckboxPrimitive.Root>,
+  'asChild' | 'children'
+>;
 
 /** Accessible checkbox primitive built on `@radix-ui/react-checkbox` with semantic brand tokens. */
 export const Checkbox = forwardRef<ComponentRef<typeof CheckboxPrimitive.Root>, CheckboxProps>(

@@ -30,7 +30,10 @@ export const SelectGroup = SelectPrimitive.Group;
 export const SelectValue = SelectPrimitive.Value;
 
 /** Props accepted by `SelectTrigger`. */
-export type SelectTriggerProps = ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>;
+export type SelectTriggerProps = Omit<
+  ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>,
+  'asChild'
+>;
 
 /** Combobox trigger button for `Select` styled with input and `--color-ring` focus tokens. */
 export const SelectTrigger = forwardRef<
@@ -42,7 +45,7 @@ export const SelectTrigger = forwardRef<
       ref={ref}
       data-slot="select-trigger"
       className={cn(
-        'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input-border bg-input px-3 py-1 text-left text-base text-foreground transition-colors hover:bg-input-hover focus:border-ring focus:shadow-[0_0_0_2px_var(--color-primary-soft)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-muted-foreground aria-[invalid=true]:border-destructive aria-[invalid=true]:shadow-[0_0_0_2px_var(--color-destructive-soft)] md:text-sm [&>span]:truncate',
+        'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input-border bg-input px-3 py-1 text-left text-base text-foreground transition-colors hover:bg-input-hover focus:border-ring focus:shadow-[0_0_0_2px_var(--color-accent-soft)] disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-muted-foreground aria-[invalid=true]:border-destructive aria-[invalid=true]:shadow-[0_0_0_2px_var(--color-destructive-soft)] md:text-sm [&>span]:truncate',
         className,
       )}
       {...props}
@@ -117,7 +120,7 @@ export const SelectContent = forwardRef<
         position={position}
         sideOffset={4}
         className={cn(
-          'relative z-50 max-h-80 min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-popover',
+          'relative z-50 max-h-[var(--radix-select-content-available-height)] min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-popover',
           className,
         )}
         {...props}
@@ -126,8 +129,7 @@ export const SelectContent = forwardRef<
         <SelectPrimitive.Viewport
           className={cn(
             'p-1',
-            position === 'popper' &&
-              'h-[var(--radix-select-trigger-height)] w-full min-w-[var(--radix-select-trigger-width)]',
+            position === 'popper' && 'w-full min-w-[var(--radix-select-trigger-width)]',
           )}
         >
           {children}
@@ -152,30 +154,35 @@ export const SelectLabel = forwardRef<
   );
 });
 
+/** Props accepted by `SelectItem`. */
+export type SelectItemProps = Omit<
+  ComponentPropsWithoutRef<typeof SelectPrimitive.Item>,
+  'asChild'
+>;
+
 /** Selectable option row inside `SelectContent`. */
-export const SelectItem = forwardRef<
-  ComponentRef<typeof SelectPrimitive.Item>,
-  ComponentPropsWithoutRef<typeof SelectPrimitive.Item>
->(function SelectItem({ className, children, ...props }, ref): ReactElement {
-  return (
-    <SelectPrimitive.Item
-      ref={ref}
-      data-slot="select-item"
-      className={cn(
-        'relative flex w-full cursor-pointer items-center rounded-sm py-1.5 pr-8 pl-2 text-sm text-popover-foreground outline-none select-none focus:bg-tint focus:text-popover-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
-        className,
-      )}
-      {...props}
-    >
-      <span className="absolute right-2 flex size-3.5 items-center justify-center">
-        <SelectPrimitive.ItemIndicator>
-          <Check className="size-4 text-primary" aria-hidden="true" />
-        </SelectPrimitive.ItemIndicator>
-      </span>
-      <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-    </SelectPrimitive.Item>
-  );
-});
+export const SelectItem = forwardRef<ComponentRef<typeof SelectPrimitive.Item>, SelectItemProps>(
+  function SelectItem({ className, children, ...props }, ref): ReactElement {
+    return (
+      <SelectPrimitive.Item
+        ref={ref}
+        data-slot="select-item"
+        className={cn(
+          'relative flex w-full cursor-pointer items-center rounded-sm py-1.5 pr-8 pl-2 text-sm text-popover-foreground outline-none select-none focus:bg-tint focus:text-popover-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+          className,
+        )}
+        {...props}
+      >
+        <span className="absolute right-2 flex size-3.5 items-center justify-center">
+          <SelectPrimitive.ItemIndicator>
+            <Check className="size-4 text-ring" aria-hidden="true" />
+          </SelectPrimitive.ItemIndicator>
+        </span>
+        <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+      </SelectPrimitive.Item>
+    );
+  },
+);
 
 /** Visual divider between `Select` option groups. */
 export const SelectSeparator = forwardRef<
