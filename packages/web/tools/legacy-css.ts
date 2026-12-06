@@ -313,26 +313,42 @@ function accoladeFermante(css: string, ouverture: number): number {
   return css.length;
 }
 
-function findLayerDelimiter(
+function findRuleDelimiter(
   css: string,
   from: number,
 ): { terminator: '{' | ';' | null; index: number } {
+  let parenDepth = 0;
+  let bracketDepth = 0;
   for (let i = from; i < css.length; i++) {
     const c = css[i];
     if (c === '\\') i++;
     else if (c === '/' && css[i + 1] === '*') {
       const close = css.indexOf('*/', i + 2);
       i = close < 0 ? css.length : close + 1;
-    } else if (c === '{' || c === ';') {
+    } else if (c === '"' || c === "'") i = finDeChaine(css, i);
+    else if (c === 'u' || c === 'U') {
+      const urlEnd = endOfUnquotedUrl(css, i);
+      if (urlEnd !== null) i = urlEnd;
+    } else if (c === '(') parenDepth++;
+    else if (c === ')') parenDepth = Math.max(0, parenDepth - 1);
+    else if (c === '[') bracketDepth++;
+    else if (c === ']') bracketDepth = Math.max(0, bracketDepth - 1);
+    else if (parenDepth === 0 && bracketDepth === 0 && (c === '{' || c === ';')) {
       return { terminator: c, index: i };
     }
   }
   return { terminator: null, index: css.length };
 }
 
-function scanAtLayerRules(
+function scanAtRules(
   css: string,
-  onLayer: (layerStart: number, terminator: '{' | ';' | null, delimIndex: number) => string | null,
+  atRule: string,
+  onRule: (
+    ruleStart: number,
+    terminator: '{' | ';' | null,
+    delimIndex: number,
+    closeBrace: number,
+  ) => string | null,
 ): string {
   let out = '';
   let i = 0;
@@ -399,30 +415,23 @@ function scanAtLayerRules(
       valueBraceDepth === 0 &&
       atStatementStart &&
       c === '@' &&
-      css.startsWith('@layer', i) &&
-      (css[i + 6] === '{' ||
-        css[i + 6] === ';' ||
-        /\s/.test(css[i + 6] ?? '') ||
-        css.startsWith('/*', i + 6))
+      css.startsWith(atRule, i) &&
+      (css[i + atRule.length] === '{' ||
+        css[i + atRule.length] === ';' ||
+        css[i + atRule.length] === '(' ||
+        /\s/.test(css[i + atRule.length] ?? '') ||
+        css.startsWith('/*', i + atRule.length))
     ) {
-      const { terminator, index } = findLayerDelimiter(css, i + 6);
-      const handled = onLayer(i, terminator, index);
+      const { terminator, index } = findRuleDelimiter(css, i + atRule.length);
+      const closeBrace = terminator === '{' ? accoladeFermante(css, index) : css.length;
+      const handled = onRule(i, terminator, index, closeBrace);
       if (handled !== null) {
         if (terminator === null) {
           out += css.slice(i);
           break;
         }
-        if (terminator === ';') {
-          out += handled;
-          i = index + 1;
-          atStatementStart = true;
-          inCustomPropDecl = false;
-          inCustomPropValue = false;
-          continue;
-        }
-        const closeBrace = accoladeFermante(css, index);
         out += handled;
-        i = closeBrace + 1;
+        i = terminator === ';' ? index + 1 : closeBrace + 1;
         atStatementStart = true;
         inCustomPropDecl = false;
         inCustomPropValue = false;
@@ -491,11 +500,10 @@ function scanAtLayerRules(
 export function flattenLayers(css: string): string {
   if (!css.includes('@layer')) return css;
 
-  return scanAtLayerRules(css, (_layerStart, terminator, delimIndex) => {
+  return scanAtRules(css, '@layer', (_layerStart, terminator, delimIndex, closeBrace) => {
     // `@layer a, b;` only orders layers: without them, nothing remains to say.
     if (terminator === ';') return '';
     if (terminator === null) return '';
-    const closeBrace = accoladeFermante(css, delimIndex);
     // Recurse because a layer may contain another, as Tailwind does.
     return flattenLayers(css.slice(delimIndex + 1, closeBrace));
   });
@@ -582,31 +590,17 @@ function blankCssStringsAndComments(css: string): string {
  * the property on Chromium 79 (D260809f).
  */
 function stripGuardedColorMixBlocks(css: string): string {
-  let out = '';
-  let i = 0;
-  while (i < css.length) {
-    const idx = css.indexOf('@supports', i);
-    if (idx < 0) {
-      out += css.slice(i);
-      break;
-    }
-    const brace = css.indexOf('{', idx);
-    if (brace < 0) {
-      out += css.slice(i);
-      break;
-    }
-    const condition = css.slice(idx + '@supports'.length, brace);
-    if (isColorMixSupportCondition(condition)) {
-      out += css.slice(i, idx);
-      i = accoladeFermante(css, brace) + 1;
-      continue;
-    }
+  if (!css.includes('@supports')) return css;
+
+  return scanAtRules(css, '@supports', (ruleStart, terminator, delimIndex, closeBrace) => {
+    if (terminator !== '{') return null;
+    const condition = css.slice(ruleStart + '@supports'.length, delimIndex);
+    if (isColorMixSupportCondition(condition)) return '';
     // Strip the `@supports` feature-query prelude so `color-mix()` in non-guard
     // queries (e.g. `@supports not (color: color-mix(...))`) is not misclassified as a declaration.
-    out += css.slice(i, idx) + '@supports (){';
-    i = brace + 1;
-  }
-  return out;
+    const body = css.slice(delimIndex + 1, closeBrace);
+    return `@supports (){${stripGuardedColorMixBlocks(body)}}`;
+  });
 }
 
 /**
@@ -634,7 +628,7 @@ export function findUnloweredDeclarations(css: string): string[] {
 
   if (tokenSafeCss.includes('@layer')) {
     const couches: string[] = [];
-    scanAtLayerRules(tokenSafeCss, (layerStart, terminator, delimIndex) => {
+    scanAtRules(tokenSafeCss, '@layer', (layerStart, terminator, delimIndex) => {
       if (terminator === null) return null;
       couches.push(tokenSafeCss.slice(layerStart, delimIndex + 1));
       return '';

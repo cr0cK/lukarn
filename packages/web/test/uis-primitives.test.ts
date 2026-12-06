@@ -233,7 +233,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
   });
 
   it('renders FieldError numeric zero consistently and treats boolean children as absent', () => {
-    const { getByLabelText, getByRole, rerender } = render(
+    const { getByLabelText, getByRole, queryByRole, rerender } = render(
       h(
         Field,
         { id: 'num-err' },
@@ -377,23 +377,33 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     assert.equal(document.getElementById('num-err-description')?.textContent, 'Callable hint');
     assert.equal(getByRole('alert').textContent, 'Callable error');
 
-    let currentHint = 'Old hint';
-    let cursorDone = false;
-    const reusableCursor = Object.assign(() => undefined, {
-      next(): IteratorResult<string> {
-        if (cursorDone) return { done: true, value: undefined };
-        cursorDone = true;
-        return { done: false, value: currentHint };
-      },
-    });
-    const reusableIterable: Iterable<string> = {
-      [Symbol.iterator]() {
-        cursorDone = false;
-        return reusableCursor;
-      },
+    let currentHint: string | null = 'Old hint';
+    let currentError: string | null = 'Name is required';
+    const makeReusable = (readValue: () => string | null): Iterable<string> => {
+      let done = false;
+      const cursor = Object.assign(() => undefined, {
+        next(): IteratorResult<string> {
+          const val = readValue();
+          if (done || val === null) {
+            done = true;
+            return { done: true, value: undefined };
+          }
+          done = true;
+          return { done: false, value: val };
+        },
+      });
+      return {
+        [Symbol.iterator]() {
+          done = false;
+          return cursor;
+        },
+      };
     };
-    const renderReusable = (hint: string) => {
+    const reusableDesc = makeReusable(() => currentHint);
+    const reusableErr = makeReusable(() => currentError);
+    const renderReusable = (hint: string | null, err: string | null) => {
       currentHint = hint;
+      currentError = err;
       rerender(
         h(
           StrictMode,
@@ -403,15 +413,25 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
             { id: 'num-err' },
             h(FieldLabel, null, 'Count'),
             h(FieldControl, null, h(Input)),
-            h(FieldDescription, null, reusableIterable),
+            h(FieldDescription, null, reusableDesc),
+            h(FieldError, null, reusableErr),
           ),
         ),
       );
     };
-    renderReusable('Old hint');
+    renderReusable('Old hint', 'Name is required');
+    const liveInput = getByLabelText('Count') as HTMLInputElement;
     assert.equal(document.getElementById('num-err-description')?.textContent, 'Old hint');
-    renderReusable('New hint');
+    assert.equal(getByRole('alert').textContent, 'Name is required');
+    assert.equal(liveInput.getAttribute('aria-invalid'), 'true');
+    renderReusable('New hint', 'Updated error');
     assert.equal(document.getElementById('num-err-description')?.textContent, 'New hint');
+    assert.equal(getByRole('alert').textContent, 'Updated error');
+    renderReusable(null, null);
+    assert.equal(document.getElementById('num-err-description'), null);
+    assert.equal(queryByRole('alert'), null);
+    assert.equal(liveInput.hasAttribute('aria-invalid'), false);
+    assert.equal(liveInput.hasAttribute('aria-describedby'), false);
   });
 
   it('keeps keyboard focus outline on invalid inputs and uses local --color-accent-soft', () => {

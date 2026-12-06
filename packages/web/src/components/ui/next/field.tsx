@@ -10,6 +10,7 @@ import {
   type ReactElement,
   type ReactNode,
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -18,11 +19,15 @@ import {
 import { cn } from '@/lib/cn';
 import { Label, type LabelProps } from './label';
 
-interface FieldStateValue {
+interface FieldMetaValue {
   controlId: string;
   descriptionId: string;
   errorId: string;
   error: string | null | undefined;
+}
+
+interface FieldControlValue {
+  controlId: string;
   hasError: boolean;
   activeDescriptionId: string | null;
   activeErrorId: string | null;
@@ -35,11 +40,20 @@ interface FieldActionsValue {
   setHasInlineError: (present: boolean) => void;
 }
 
-const FieldStateContext = createContext<FieldStateValue | null>(null);
+const FieldMetaContext = createContext<FieldMetaValue | null>(null);
+const FieldControlContext = createContext<FieldControlValue | null>(null);
 const FieldActionsContext = createContext<FieldActionsValue | null>(null);
 
-function useFieldState(component: string): FieldStateValue {
-  const ctx = useContext(FieldStateContext);
+function useFieldMeta(component: string): FieldMetaValue {
+  const ctx = useContext(FieldMetaContext);
+  if (!ctx) {
+    throw new Error(`${component} must be rendered inside <Field>`);
+  }
+  return ctx;
+}
+
+function useFieldControl(component: string): FieldControlValue {
+  const ctx = useContext(FieldControlContext);
   if (!ctx) {
     throw new Error(`${component} must be rendered inside <Field>`);
   }
@@ -77,21 +91,18 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
   const activeDescriptionId = descriptionIdOverride;
   const activeErrorId = hasError ? errorIdOverride : null;
 
-  const state = useMemo<FieldStateValue>(
-    () => ({
-      controlId,
-      descriptionId,
-      errorId,
-      error,
-      hasError,
-      activeDescriptionId,
-      activeErrorId,
-    }),
-    [controlId, descriptionId, errorId, error, hasError, activeDescriptionId, activeErrorId],
+  const meta = useMemo<FieldMetaValue>(
+    () => ({ controlId, descriptionId, errorId, error }),
+    [controlId, descriptionId, errorId, error],
+  );
+
+  const control = useMemo<FieldControlValue>(
+    () => ({ controlId, hasError, activeDescriptionId, activeErrorId }),
+    [controlId, hasError, activeDescriptionId, activeErrorId],
   );
 
   // Kept in a separate context with empty deps so child registration `useLayoutEffect`s
-  // never re-trigger cleanup when `FieldStateValue` updates.
+  // never re-trigger cleanup when field state updates.
   const actions = useMemo<FieldActionsValue>(
     () => ({
       setControlIdOverride,
@@ -104,11 +115,13 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
 
   return (
     <FieldActionsContext.Provider value={actions}>
-      <FieldStateContext.Provider value={state}>
-        <div data-slot="field" className={cn('grid gap-1.5', className)} {...props}>
-          {children}
-        </div>
-      </FieldStateContext.Provider>
+      <FieldMetaContext.Provider value={meta}>
+        <FieldControlContext.Provider value={control}>
+          <div data-slot="field" className={cn('grid gap-1.5', className)} {...props}>
+            {children}
+          </div>
+        </FieldControlContext.Provider>
+      </FieldMetaContext.Provider>
     </FieldActionsContext.Provider>
   );
 }
@@ -121,7 +134,7 @@ export const FieldLabel = forwardRef<HTMLLabelElement, FieldLabelProps>(function
   { htmlFor, ...props },
   ref,
 ): ReactElement {
-  const ctx = useFieldState('FieldLabel');
+  const ctx = useFieldMeta('FieldLabel');
   return <Label ref={ref} htmlFor={htmlFor ?? ctx.controlId} {...props} />;
 });
 
@@ -155,7 +168,7 @@ export const FieldControl = forwardRef<HTMLElement, FieldControlProps>(function 
   { children, id, 'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalidProp, ...props },
   ref,
 ): ReactElement {
-  const ctx = useFieldState('FieldControl');
+  const ctx = useFieldControl('FieldControl');
   const actions = useFieldActions('FieldControl');
   const singleChild = Children.only(children);
   const childProps = isValidElement<SlottableControlProps>(singleChild)
@@ -209,9 +222,10 @@ export function FieldDescription({
   children,
   ...props
 }: FieldDescriptionProps): ReactElement | null {
-  const ctx = useFieldState('FieldDescription');
+  const ctx = useFieldMeta('FieldDescription');
   const actions = useFieldActions('FieldDescription');
-  const normalized = normalizeRenderableNode(children);
+  const seenInFlight: object[] = [];
+  const normalized = normalizeRenderableNode(children, seenInFlight);
   const hasContent = normalized.hasContent;
   const effectiveId = id ?? ctx.descriptionId;
 
@@ -219,6 +233,12 @@ export function FieldDescription({
     actions.setDescriptionIdOverride(hasContent ? effectiveId : null);
     return () => actions.setDescriptionIdOverride(null);
   }, [hasContent, effectiveId, actions]);
+
+  useEffect(() => {
+    for (const key of seenInFlight) {
+      inFlightWrapperCache.delete(key);
+    }
+  });
 
   if (!hasContent) return null;
 
@@ -237,7 +257,8 @@ export function FieldDescription({
 /** Props accepted by `FieldError`. */
 export type FieldErrorProps = HTMLAttributes<HTMLParagraphElement>;
 
-const normalizedIteratorCache = new WeakMap<object, { hasContent: boolean; node: ReactNode }>();
+const oneShotSelfCache = new WeakMap<object, { hasContent: boolean; node: ReactNode }>();
+const inFlightWrapperCache = new WeakMap<object, { hasContent: boolean; node: ReactNode }>();
 
 function isIterableNode(value: unknown): value is Iterable<ReactNode> {
   return (
@@ -247,7 +268,10 @@ function isIterableNode(value: unknown): value is Iterable<ReactNode> {
   );
 }
 
-function normalizeRenderableNode(value: ReactNode | undefined): {
+function normalizeRenderableNode(
+  value: ReactNode | undefined,
+  seenNonSelfIterators: object[],
+): {
   hasContent: boolean;
   node: ReactNode;
 } {
@@ -255,14 +279,14 @@ function normalizeRenderableNode(value: ReactNode | undefined): {
     return { hasContent: false, node: null };
   }
   if (Array.isArray(value)) {
-    const items = value.map((item) => normalizeRenderableNode(item));
+    const items = value.map((item) => normalizeRenderableNode(item, seenNonSelfIterators));
     const hasContent = items.some((entry) => entry.hasContent);
     if (!hasContent) return { hasContent: false, node: null };
     return { hasContent: true, node: items.map((entry) => entry.node) };
   }
   if (isValidElement<{ children?: ReactNode }>(value)) {
     if (value.type !== Fragment) return { hasContent: true, node: value };
-    const normalized = normalizeRenderableNode(value.props.children);
+    const normalized = normalizeRenderableNode(value.props.children, seenNonSelfIterators);
     if (!normalized.hasContent) return { hasContent: false, node: null };
     return { hasContent: true, node: cloneElement(value, undefined, normalized.node) };
   }
@@ -276,13 +300,23 @@ function normalizeRenderableNode(value: ReactNode | undefined): {
       if (step.done) break;
       items.push(step.value);
     }
+    if (Object.is(iterator, value)) {
+      if (items.length === 0) {
+        const cached = oneShotSelfCache.get(iterator);
+        if (cached) return cached;
+      }
+      const result = normalizeRenderableNode(items, seenNonSelfIterators);
+      oneShotSelfCache.set(iterator, result);
+      return result;
+    }
     if (items.length === 0 && isCacheableKey) {
-      const cached = normalizedIteratorCache.get(iterator);
+      const cached = inFlightWrapperCache.get(iterator);
       if (cached) return cached;
     }
-    const result = normalizeRenderableNode(items);
+    const result = normalizeRenderableNode(items, seenNonSelfIterators);
     if (isCacheableKey) {
-      normalizedIteratorCache.set(iterator, result);
+      inFlightWrapperCache.set(iterator, result);
+      seenNonSelfIterators.push(iterator);
     }
     return result;
   }
@@ -296,11 +330,14 @@ export function FieldError({
   children,
   ...props
 }: FieldErrorProps): ReactElement | null {
-  const ctx = useFieldState('FieldError');
+  const ctx = useFieldMeta('FieldError');
   const actions = useFieldActions('FieldError');
-  const normalizedInline = normalizeRenderableNode(children);
+  const seenInFlight: object[] = [];
+  const normalizedInline = normalizeRenderableNode(children, seenInFlight);
   const hasInlineChildren = normalizedInline.hasContent;
-  const resolved = hasInlineChildren ? normalizedInline : normalizeRenderableNode(ctx.error);
+  const resolved = hasInlineChildren
+    ? normalizedInline
+    : normalizeRenderableNode(ctx.error, seenInFlight);
   const hasContent = resolved.hasContent;
   const effectiveId = id ?? ctx.errorId;
 
@@ -312,6 +349,12 @@ export function FieldError({
       actions.setErrorIdOverride(null);
     };
   }, [hasInlineChildren, hasContent, effectiveId, actions]);
+
+  useEffect(() => {
+    for (const key of seenInFlight) {
+      inFlightWrapperCache.delete(key);
+    }
+  });
 
   if (!hasContent) return null;
 

@@ -182,6 +182,16 @@ describe('stylesheet lowering', () => {
 
     const negatedSupportsQuery = '@supports not (color:color-mix(in srgb,red,blue)){.a{color:red}}';
     assert.deepEqual(findUnloweredDeclarations(negatedSupportsQuery), []);
+
+    const supportsInsideCustomProp =
+      '.a{--x:@supports;color:color-mix(in srgb,var(--red),blue)}.b{color:red}';
+    const supportsPropProblems = findUnloweredDeclarations(supportsInsideCustomProp);
+    assert.equal(supportsPropProblems.length, 1);
+    assert.match(supportsPropProblems[0]!, /unguarded color-mix\(\)/);
+
+    const braceInSupportsCondition =
+      '@supports not ((--x:{color-mix(in srgb,red,blue)})){.a{color:red}}';
+    assert.deepEqual(findUnloweredDeclarations(braceInSupportsCondition), []);
   });
 });
 
