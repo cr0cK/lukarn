@@ -1,0 +1,192 @@
+import * as SelectPrimitive from '@radix-ui/react-select';
+import { Check, ChevronDown, ChevronUp } from 'lucide-react';
+import {
+  type ComponentPropsWithoutRef,
+  type ComponentRef,
+  forwardRef,
+  type ReactElement,
+} from 'react';
+import { cn } from '@/lib/cn';
+
+/** Props accepted by the UIS `Select` root, allowing `null` to reset controlled-empty pickers. */
+export interface SelectProps extends Omit<
+  ComponentPropsWithoutRef<typeof SelectPrimitive.Root>,
+  'value'
+> {
+  /** Controlled selection; `null` resets back to placeholder while `undefined` stays uncontrolled. */
+  value?: string | null;
+}
+
+/** Keyboard-navigable select root supporting `value={null}` resets for controlled-empty pickers. */
+export function Select({ value, ...props }: SelectProps): ReactElement {
+  const rootValue = value === null ? '' : value;
+  return <SelectPrimitive.Root value={rootValue} {...props} />;
+}
+
+/** Logical option group within a `Select` menu. */
+export const SelectGroup = SelectPrimitive.Group;
+
+/** Displays the selected item's label or placeholder inside `SelectTrigger`. */
+export const SelectValue = SelectPrimitive.Value;
+
+/** Props accepted by `SelectTrigger`. */
+export type SelectTriggerProps = ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>;
+
+/** Combobox trigger button for `Select` styled with input and `--color-ring` focus tokens. */
+export const SelectTrigger = forwardRef<
+  ComponentRef<typeof SelectPrimitive.Trigger>,
+  SelectTriggerProps
+>(function SelectTrigger({ className, children, ...props }, ref): ReactElement {
+  return (
+    <SelectPrimitive.Trigger
+      ref={ref}
+      data-slot="select-trigger"
+      className={cn(
+        'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input-border bg-input px-3 py-1 text-left text-base text-foreground transition-colors hover:bg-input-hover focus:border-ring focus:shadow-[0_0_0_2px_var(--color-primary-soft)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-muted-foreground aria-[invalid=true]:border-destructive aria-[invalid=true]:shadow-[0_0_0_2px_var(--color-destructive-soft)] md:text-sm [&>span]:truncate',
+        className,
+      )}
+      {...props}
+    >
+      {children}
+      <SelectPrimitive.Icon asChild>
+        <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      </SelectPrimitive.Icon>
+    </SelectPrimitive.Trigger>
+  );
+});
+
+/** Upward scroll button rendered when a `SelectContent` listbox overflows vertically. */
+export const SelectScrollUpButton = forwardRef<
+  ComponentRef<typeof SelectPrimitive.ScrollUpButton>,
+  ComponentPropsWithoutRef<typeof SelectPrimitive.ScrollUpButton>
+>(function SelectScrollUpButton({ className, ...props }, ref): ReactElement {
+  return (
+    <SelectPrimitive.ScrollUpButton
+      ref={ref}
+      className={cn(
+        'flex cursor-default items-center justify-center py-1 text-muted-foreground',
+        className,
+      )}
+      {...props}
+    >
+      <ChevronUp className="size-4" aria-hidden="true" />
+    </SelectPrimitive.ScrollUpButton>
+  );
+});
+
+/** Downward scroll button rendered when a `SelectContent` listbox overflows vertically. */
+export const SelectScrollDownButton = forwardRef<
+  ComponentRef<typeof SelectPrimitive.ScrollDownButton>,
+  ComponentPropsWithoutRef<typeof SelectPrimitive.ScrollDownButton>
+>(function SelectScrollDownButton({ className, ...props }, ref): ReactElement {
+  return (
+    <SelectPrimitive.ScrollDownButton
+      ref={ref}
+      className={cn(
+        'flex cursor-default items-center justify-center py-1 text-muted-foreground',
+        className,
+      )}
+      {...props}
+    >
+      <ChevronDown className="size-4" aria-hidden="true" />
+    </SelectPrimitive.ScrollDownButton>
+  );
+});
+
+/** Props accepted by `SelectContent`. */
+export interface SelectContentProps extends ComponentPropsWithoutRef<
+  typeof SelectPrimitive.Content
+> {
+  /** Optional portal target element (e.g. a `.theme-dark` lightbox container). */
+  portalContainer?: HTMLElement | null;
+}
+
+/** Portaled `Select` listbox surface styled with popover semantic tokens. */
+export const SelectContent = forwardRef<
+  ComponentRef<typeof SelectPrimitive.Content>,
+  SelectContentProps
+>(function SelectContent(
+  { className, children, position = 'popper', portalContainer, ...props },
+  ref,
+): ReactElement {
+  return (
+    <SelectPrimitive.Portal container={portalContainer ?? undefined}>
+      <SelectPrimitive.Content
+        ref={ref}
+        data-slot="select-content"
+        position={position}
+        sideOffset={4}
+        className={cn(
+          'relative z-50 max-h-80 min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-popover',
+          className,
+        )}
+        {...props}
+      >
+        <SelectScrollUpButton />
+        <SelectPrimitive.Viewport
+          className={cn(
+            'p-1',
+            position === 'popper' &&
+              'h-[var(--radix-select-trigger-height)] w-full min-w-[var(--radix-select-trigger-width)]',
+          )}
+        >
+          {children}
+        </SelectPrimitive.Viewport>
+        <SelectScrollDownButton />
+      </SelectPrimitive.Content>
+    </SelectPrimitive.Portal>
+  );
+});
+
+/** Non-interactive section label inside a `Select` group. */
+export const SelectLabel = forwardRef<
+  ComponentRef<typeof SelectPrimitive.Label>,
+  ComponentPropsWithoutRef<typeof SelectPrimitive.Label>
+>(function SelectLabel({ className, ...props }, ref): ReactElement {
+  return (
+    <SelectPrimitive.Label
+      ref={ref}
+      className={cn('px-2 py-1.5 text-xs font-medium text-muted-foreground', className)}
+      {...props}
+    />
+  );
+});
+
+/** Selectable option row inside `SelectContent`. */
+export const SelectItem = forwardRef<
+  ComponentRef<typeof SelectPrimitive.Item>,
+  ComponentPropsWithoutRef<typeof SelectPrimitive.Item>
+>(function SelectItem({ className, children, ...props }, ref): ReactElement {
+  return (
+    <SelectPrimitive.Item
+      ref={ref}
+      data-slot="select-item"
+      className={cn(
+        'relative flex w-full cursor-pointer items-center rounded-sm py-1.5 pr-8 pl-2 text-sm text-popover-foreground outline-none select-none focus:bg-tint focus:text-popover-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+        className,
+      )}
+      {...props}
+    >
+      <span className="absolute right-2 flex size-3.5 items-center justify-center">
+        <SelectPrimitive.ItemIndicator>
+          <Check className="size-4 text-primary" aria-hidden="true" />
+        </SelectPrimitive.ItemIndicator>
+      </span>
+      <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+    </SelectPrimitive.Item>
+  );
+});
+
+/** Visual divider between `Select` option groups. */
+export const SelectSeparator = forwardRef<
+  ComponentRef<typeof SelectPrimitive.Separator>,
+  ComponentPropsWithoutRef<typeof SelectPrimitive.Separator>
+>(function SelectSeparator({ className, ...props }, ref): ReactElement {
+  return (
+    <SelectPrimitive.Separator
+      ref={ref}
+      className={cn('-mx-1 my-1 h-px bg-border', className)}
+      {...props}
+    />
+  );
+});

@@ -1,4 +1,9 @@
-import { derivePalette, paletteProperties } from '@lukarn/shared';
+import {
+  derivePalette,
+  deriveUisPalette,
+  paletteProperties,
+  uisPaletteProperties,
+} from '@lukarn/shared';
 import { useSyncExternalStore } from 'react';
 import { brandingUrl } from '../api/client';
 import { appName } from './appName';
@@ -24,7 +29,11 @@ import { appName } from './appName';
  */
 export function applyPalette(primary: string): void {
   const style = document.documentElement.style;
-  for (const [property, value] of Object.entries(paletteProperties(derivePalette(primary)))) {
+  const properties = {
+    ...paletteProperties(derivePalette(primary)),
+    ...uisPaletteProperties(deriveUisPalette(primary)),
+  };
+  for (const [property, value] of Object.entries(properties)) {
     style.setProperty(property, value);
   }
 }

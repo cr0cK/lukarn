@@ -1,4 +1,9 @@
-import { derivePalette, paletteProperties } from '@lukarn/shared';
+import {
+  derivePalette,
+  deriveUisPalette,
+  paletteProperties,
+  uisPaletteProperties,
+} from '@lukarn/shared';
 
 /**
  * Instance identity injected into the two files that carry it.
@@ -50,7 +55,11 @@ function echapper(texte: string): string {
  */
 export function renderShell(html: string, branding: Branding): string {
   const nom = echapper(branding.instanceName);
-  const palette = Object.entries(paletteProperties(derivePalette(branding.primaryColor)))
+  const paletteEntries = {
+    ...paletteProperties(derivePalette(branding.primaryColor)),
+    ...uisPaletteProperties(deriveUisPalette(branding.primaryColor)),
+  };
+  const palette = Object.entries(paletteEntries)
     .map(([property, value]) => `${property}: ${value}`)
     .join('; ');
 

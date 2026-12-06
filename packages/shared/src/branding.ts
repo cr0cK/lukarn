@@ -97,6 +97,27 @@ export interface Palette {
 /** Custom properties the palette fills, in the order the stylesheet declares them. */
 export type PaletteProperties = Record<`--color-accent${string}`, string>;
 
+/** UIS contrast-safe accent ink and focus ring tokens derived from the brand colour. */
+export interface UisPalette {
+  /** Highest-WCAG-contrast ink (`#08080a` or `#ffffff`) against base `--color-accent`. */
+  primaryInk: string;
+  /** Highest-WCAG-contrast ink (`#08080a` or `#ffffff`) against `--color-accent-dim`. */
+  dimInk: string;
+  /** Focus ring colour on dark surfaces (`--color-accent` when >= 3:1 against card/background, else `#e8e8ee`). */
+  ringDark: string;
+  /** Focus ring colour on light surfaces (`--color-accent` when >= 3:1 against card/background, else `#14141a`). */
+  ringLight: string;
+}
+
+/** Custom properties emitted by `uisPaletteProperties`. */
+export type UisPaletteProperties = Record<
+  | '--color-accent-primary-ink'
+  | '--color-accent-dim-ink'
+  | '--color-accent-ring-dark'
+  | '--color-accent-ring-light',
+  string
+>;
+
 /** Parsed `#rrggbb`, or `null` when the value is not one. */
 function parseHex(value: string): [number, number, number] | null {
   if (!HEX_COLOR_PATTERN.test(value)) return null;
@@ -201,5 +222,66 @@ export function paletteProperties(palette: Palette): PaletteProperties {
     '--color-accent-dim': palette.accentDim,
     '--color-accent-soft': palette.accentSoft,
     '--color-accent-ink': palette.accentInk,
+  };
+}
+
+function contrastRatio(lumA: number, lumB: number): number {
+  const lighter = Math.max(lumA, lumB);
+  const darker = Math.min(lumA, lumB);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+const LUM_INK_950 = luminance(parseHex(INK_950)!);
+const LUM_WHITE = luminance([255, 255, 255]);
+const LUM_DARK_CARD = luminance(parseHex('#121215')!);
+const LUM_DARK_BG = luminance(parseHex('#0b0b0d')!);
+const LUM_LIGHT_CARD = LUM_WHITE;
+const LUM_LIGHT_BG = luminance(parseHex('#f5f5f7')!);
+
+function bestContrastInk(backgroundLum: number): string {
+  return contrastRatio(backgroundLum, LUM_INK_950) >= contrastRatio(backgroundLum, LUM_WHITE)
+    ? INK_950
+    : '#ffffff';
+}
+
+/**
+ * Derives WCAG-checked UIS ink and focus-ring tokens from the instance primary colour.
+ *
+ * Kept separate from `derivePalette` so existing callers and tests retain the legacy
+ * four-property contract untouched while UIS consumers read contrast-verified inks and
+ * theme-safe focus rings.
+ */
+export function deriveUisPalette(primary: string): UisPalette {
+  const legacy = derivePalette(primary);
+  const accentRgb = parseHex(legacy.accent)!;
+  const dimRgb = parseHex(legacy.accentDim)!;
+  const accentLum = luminance(accentRgb);
+  const dimLum = luminance(dimRgb);
+
+  const ringDark =
+    contrastRatio(accentLum, LUM_DARK_CARD) >= 3 && contrastRatio(accentLum, LUM_DARK_BG) >= 3
+      ? legacy.accent
+      : '#e8e8ee';
+
+  const ringLight =
+    contrastRatio(accentLum, LUM_LIGHT_CARD) >= 3 && contrastRatio(accentLum, LUM_LIGHT_BG) >= 3
+      ? legacy.accent
+      : '#14141a';
+
+  return {
+    primaryInk: bestContrastInk(accentLum),
+    dimInk: bestContrastInk(dimLum),
+    ringDark,
+    ringLight,
+  };
+}
+
+/** Formats `UisPalette` tokens as `--color-accent-*` CSS custom properties. */
+export function uisPaletteProperties(palette: UisPalette): UisPaletteProperties {
+  return {
+    '--color-accent-primary-ink': palette.primaryInk,
+    '--color-accent-dim-ink': palette.dimInk,
+    '--color-accent-ring-dark': palette.ringDark,
+    '--color-accent-ring-light': palette.ringLight,
   };
 }

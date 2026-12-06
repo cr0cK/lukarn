@@ -301,6 +301,40 @@ export function flattenLayers(css: string): string {
 }
 
 /**
+ * Strips `@supports (...) { ... }` blocks whose condition checks `color-mix(`.
+ *
+ * Tailwind v4 emits progressive-enhancement `@supports (color:color-mix(...))`
+ * blocks around plain-hex fallbacks and Preflight `::placeholder`. Any
+ * `color-mix(` remaining outside those guarded blocks has no fallback and drops
+ * the property on Chromium 79 (D260809f).
+ */
+function stripGuardedColorMixBlocks(css: string): string {
+  let out = '';
+  let i = 0;
+  while (i < css.length) {
+    const idx = css.indexOf('@supports', i);
+    if (idx < 0) {
+      out += css.slice(i);
+      break;
+    }
+    const brace = css.indexOf('{', idx);
+    if (brace < 0) {
+      out += css.slice(i);
+      break;
+    }
+    const condition = css.slice(idx + '@supports'.length, brace);
+    if (/color-mix\s*\(/i.test(condition) && !/\bnot\b/i.test(condition)) {
+      out += css.slice(i, idx);
+      i = accoladeFermante(css, brace) + 1;
+      continue;
+    }
+    out += css.slice(i, brace + 1);
+    i = brace + 1;
+  }
+  return out;
+}
+
+/**
  * Checks that lowering missed nothing and reports what it finds.
  *
  * Without this check, a Tailwind change altering its output shape would be
@@ -312,6 +346,15 @@ export function findUnloweredDeclarations(css: string): string[] {
 
   const oklch = css.match(/oklch\([^)]*\)/g);
   if (oklch) problems.push(`${oklch.length} oklch() call(s): ${oklch[0]}`);
+
+  const unguarded = stripGuardedColorMixBlocks(css);
+  const colorMix = [...unguarded.matchAll(/color-mix\(/g)];
+  if (colorMix.length > 0) {
+    const first = colorMix[0]!;
+    problems.push(
+      `${colorMix.length} unguarded color-mix() call(s): ${unguarded.slice(first.index, first.index + 60)}`,
+    );
+  }
 
   const couches = css.match(/@layer[^{;]*[{;]/g);
   if (couches) problems.push(`${couches.length} unflattened @layer block(s): ${couches[0]}`);

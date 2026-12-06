@@ -92,6 +92,28 @@ describe('stylesheet lowering', () => {
     assert.equal(problems.length, 1);
     assert.match(problems[0]!, /oklch/);
   });
+
+  it('reports an unguarded color-mix() call', () => {
+    const problems = findUnloweredDeclarations(
+      '.a{background-color:color-mix(in oklab,var(--color-accent) 90%,transparent)}',
+    );
+    assert.equal(problems.length, 1);
+    assert.match(problems[0]!, /unguarded color-mix\(\)/);
+  });
+
+  it('reports color-mix() inside an unrelated @supports block', () => {
+    const problems = findUnloweredDeclarations(
+      '@supports (display:grid){.a{color:color-mix(in oklab,red 50%,blue)}}',
+    );
+    assert.equal(problems.length, 1);
+    assert.match(problems[0]!, /unguarded color-mix\(\)/);
+  });
+
+  it('allows color-mix() guarded by @supports (color:color-mix(...))', () => {
+    const guarded =
+      '::placeholder{color:currentColor}@supports (color:color-mix(in lab,red,red)){::placeholder{color:color-mix(in oklab,currentcolor 50%,transparent)}}';
+    assert.deepEqual(findUnloweredDeclarations(guarded), []);
+  });
 });
 
 describe('independent transform properties', () => {
