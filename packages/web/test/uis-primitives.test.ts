@@ -15,6 +15,7 @@ import {
   createElement as h,
   createRef,
   Fragment,
+  startTransition,
   StrictMode,
   Suspense,
   useState,
@@ -917,6 +918,108 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       suspSwapView.rerender(wrapTree(h('section', { key: 'fresh-new' }, suspSwapFieldEl)));
       assert.equal(document.getElementById('susp-swap-description')?.textContent, 'Fresh hint');
       assert.equal(suspSwapView.getByRole('alert').textContent, 'Fresh error');
+
+      // A suspended startTransition updating FieldDescription with a new generator must never
+      // corrupt the committed FieldDescription cache when an urgent child id update commits.
+      cleanup();
+      let setTransitionState!: (next: {
+        suspendSibling: boolean;
+        hintNode: Iterable<string>;
+      }) => void;
+      let setUrgentId!: (next: string) => void;
+      const committedGen = textGenerator('Committed hint');
+      const speculativeGen = textGenerator('Speculative hint');
+      const UrgentControl = () => {
+        const [controlId, setControlId] = useState('first');
+        setUrgentId = setControlId;
+        return h(FieldControl, null, h(Input, { id: controlId }));
+      };
+      const TransitionHarness = () => {
+        const [{ suspendSibling, hintNode }, setState] = useState<{
+          suspendSibling: boolean;
+          hintNode: Iterable<string>;
+        }>(() => ({ suspendSibling: false, hintNode: committedGen }));
+        setTransitionState = setState;
+        return h(
+          Field,
+          null,
+          h(FieldLabel, null, 'Transition field'),
+          h(UrgentControl),
+          h(FieldDescription, null, hintNode),
+          suspendSibling ? h(Suspender) : null,
+        );
+      };
+      const transitionView = render(
+        wrapTree(h(Suspense, { fallback: h('div', null, 'Waiting') }, h(TransitionHarness))),
+      );
+      assert.equal(document.getElementById('first-description')?.textContent, 'Committed hint');
+      await act(async () => {
+        startTransition(() => {
+          setTransitionState({ suspendSibling: true, hintNode: speculativeGen });
+        });
+      });
+      await act(async () => {
+        setUrgentId('renamed');
+      });
+      const renamedInput = transitionView.getByLabelText('Transition field');
+      assert.equal(document.getElementById('renamed-description')?.textContent, 'Committed hint');
+      assert.equal(renamedInput.getAttribute('aria-describedby'), 'renamed-description');
+
+      // Composite child components inside FieldError and FieldDescription that initially return
+      // null, later render text via internal state, and clear back to null must keep ARIA state synced.
+      cleanup();
+      let setInlineErrState!: (msg: string | null) => void;
+      let setInlineHintState!: (msg: string | null) => void;
+      const InlineErr = () => {
+        const [msg, setMsg] = useState<string | null>(null);
+        setInlineErrState = setMsg;
+        return msg;
+      };
+      const InlineHint = () => {
+        const [msg, setMsg] = useState<string | null>(null);
+        setInlineHintState = setMsg;
+        return msg;
+      };
+      const inlineView = render(
+        wrapTree(
+          h(
+            Field,
+            { id: 'inline-comp' },
+            h(FieldLabel, null, 'Inline field'),
+            h(FieldControl, null, h(Input)),
+            h(FieldDescription, null, h(InlineHint)),
+            h(FieldError, null, h(InlineErr)),
+          ),
+        ),
+      );
+      const inlineInput = inlineView.getByLabelText('Inline field');
+      assert.equal(inlineView.queryByRole('alert')?.outerHTML ?? null, null);
+      assert.equal(document.getElementById('inline-comp-error')?.outerHTML ?? null, null);
+      assert.equal(document.getElementById('inline-comp-description')?.outerHTML ?? null, null);
+      assert.equal(inlineInput.hasAttribute('aria-invalid'), false);
+      assert.equal(inlineInput.hasAttribute('aria-describedby'), false);
+
+      await act(async () => {
+        setInlineHintState('Live hint');
+        setInlineErrState('Live error');
+      });
+      assert.equal(inlineView.getByRole('alert').textContent, 'Live error');
+      assert.equal(document.getElementById('inline-comp-description')?.textContent, 'Live hint');
+      assert.equal(inlineInput.getAttribute('aria-invalid'), 'true');
+      assert.equal(
+        inlineInput.getAttribute('aria-describedby'),
+        'inline-comp-error inline-comp-description',
+      );
+
+      await act(async () => {
+        setInlineHintState(null);
+        setInlineErrState(null);
+      });
+      assert.equal(inlineView.queryByRole('alert')?.outerHTML ?? null, null);
+      assert.equal(document.getElementById('inline-comp-error')?.outerHTML ?? null, null);
+      assert.equal(document.getElementById('inline-comp-description')?.outerHTML ?? null, null);
+      assert.equal(inlineInput.hasAttribute('aria-invalid'), false);
+      assert.equal(inlineInput.hasAttribute('aria-describedby'), false);
     }
   });
 

@@ -224,13 +224,53 @@ export const FieldControl = forwardRef<HTMLElement, FieldControlProps>(function 
 /** Props accepted by `FieldDescription`. */
 export type FieldDescriptionProps = HTMLAttributes<HTMLParagraphElement>;
 
+function useRenderedElementPresence(
+  active: boolean,
+  hasElement: boolean,
+): {
+  present: boolean;
+  ref: (node: HTMLSpanElement | null) => void;
+  nodeRef: { current: HTMLSpanElement | null };
+} {
+  const nodeRef = useRef<HTMLSpanElement | null>(null);
+  const [domPresent, setDomPresent] = useState(false);
+
+  const measure = () => {
+    const el = nodeRef.current;
+    if (!el) return;
+    const next = el.firstElementChild !== null || (el.textContent?.trim().length ?? 0) > 0;
+    setDomPresent((prev) => (prev === next ? prev : next));
+  };
+
+  useLayoutEffect(() => {
+    if (!active || !hasElement) return;
+    const el = nodeRef.current;
+    if (!el) return;
+    measure();
+    const observer = new MutationObserver(measure);
+    observer.observe(el, { childList: true, characterData: true, subtree: true });
+    return () => observer.disconnect();
+  });
+
+  return {
+    present: active && (!hasElement || domPresent),
+    ref: (node) => {
+      nodeRef.current = node;
+    },
+    nodeRef,
+  };
+}
+
 /** Helper description linked to the field control via `aria-describedby`. */
 export function FieldDescription(allProps: FieldDescriptionProps): ReactElement | null {
   const { id, className, children: _children, ...props } = allProps;
   const ctx = useFieldMeta('FieldDescription');
   const actions = useFieldActions('FieldDescription');
   const normalized = useNormalizedChildren(allProps, ctx.renderToken);
-  const hasContent = normalized.hasContent;
+  const hasStaticContent = normalized.hasContent;
+  const hasElement = hasStaticContent && containsElementNode(normalized.node);
+  const elementPresence = useRenderedElementPresence(hasStaticContent, hasElement);
+  const hasContent = elementPresence.present;
   const effectiveId = id ?? ctx.descriptionId;
 
   useLayoutEffect(() => {
@@ -238,16 +278,23 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
     return () => actions.setDescriptionIdOverride(null);
   }, [hasContent, effectiveId, actions]);
 
-  if (!hasContent) return null;
+  if (!hasStaticContent) return null;
 
   return (
     <p
-      id={effectiveId}
+      id={hasContent ? effectiveId : undefined}
+      hidden={!hasContent}
       data-slot="field-description"
       className={cn('text-xs text-muted-foreground', className)}
       {...props}
     >
-      {normalized.node}
+      {hasElement ? (
+        <span ref={elementPresence.ref} className="contents">
+          {normalized.node}
+        </span>
+      ) : (
+        normalized.node
+      )}
     </p>
   );
 }
@@ -260,19 +307,59 @@ interface NormalizedNode {
   node: ReactNode;
 }
 
+function containsElementNode(value: ReactNode): boolean {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'boolean' ||
+    typeof value === 'string' ||
+    typeof value === 'number'
+  ) {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.some(containsElementNode);
+  }
+  if (isValidElement<{ children?: ReactNode }>(value)) {
+    if (value.type === Fragment) return containsElementNode(value.props.children);
+    return true;
+  }
+  return false;
+}
+
 function useNormalizedChildren(
   allProps: { children?: ReactNode },
   renderToken: object,
 ): NormalizedNode {
-  const cacheRef = useRef<
+  const committedRef = useRef<
     { props: object; renderToken: object; entry: NormalizedNode } | undefined
   >(undefined);
-  if (cacheRef.current?.props === allProps && cacheRef.current.renderToken === renderToken) {
-    return cacheRef.current.entry;
+  const mountScratchRef = useRef<
+    { props: object; renderToken: object; entry: NormalizedNode } | undefined
+  >(undefined);
+
+  let resolved: NormalizedNode;
+  if (
+    committedRef.current?.props === allProps &&
+    committedRef.current.renderToken === renderToken
+  ) {
+    resolved = committedRef.current.entry;
+  } else if (
+    mountScratchRef.current?.props === allProps &&
+    mountScratchRef.current.renderToken === renderToken
+  ) {
+    resolved = mountScratchRef.current.entry;
+  } else {
+    resolved = normalizeRenderableNode(allProps.children);
+    mountScratchRef.current = { props: allProps, renderToken, entry: resolved };
   }
-  const entry = normalizeRenderableNode(allProps.children);
-  cacheRef.current = { props: allProps, renderToken, entry };
-  return entry;
+
+  useLayoutEffect(() => {
+    committedRef.current = { props: allProps, renderToken, entry: resolved };
+    mountScratchRef.current = undefined;
+  });
+
+  return resolved;
 }
 
 function isIterableNode(value: unknown): value is Iterable<ReactNode> {
@@ -331,9 +418,12 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
   const ctx = useFieldMeta('FieldError');
   const actions = useFieldActions('FieldError');
   const normalizedInline = useNormalizedChildren(allProps, ctx.renderToken);
-  const hasInlineChildren = normalizedInline.hasContent;
-  const resolved = hasInlineChildren ? normalizedInline : normalizeRenderableNode(ctx.error);
-  const hasContent = resolved.hasContent;
+  const hasStaticInline = normalizedInline.hasContent;
+  const hasElement = hasStaticInline && containsElementNode(normalizedInline.node);
+  const inlinePresence = useRenderedElementPresence(hasStaticInline, hasElement);
+  const hasInlineChildren = inlinePresence.present;
+  const fallback = normalizeRenderableNode(ctx.error);
+  const hasContent = hasInlineChildren || fallback.hasContent;
   const effectiveId = id ?? ctx.errorId;
 
   useLayoutEffect(() => {
@@ -345,17 +435,29 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
     };
   }, [hasInlineChildren, hasContent, effectiveId, actions]);
 
-  if (!hasContent) return null;
+  if (!hasStaticInline && !fallback.hasContent) return null;
 
   return (
     <p
-      id={effectiveId}
-      role="alert"
+      id={hasContent ? effectiveId : undefined}
+      role={hasContent ? 'alert' : undefined}
+      hidden={!hasContent}
       data-slot="field-error"
       className={cn('text-xs text-destructive-text', className)}
       {...props}
     >
-      {resolved.node}
+      {hasElement ? (
+        <>
+          <span ref={inlinePresence.ref} className="contents">
+            {normalizedInline.node}
+          </span>
+          {!hasInlineChildren ? fallback.node : null}
+        </>
+      ) : hasInlineChildren ? (
+        normalizedInline.node
+      ) : (
+        fallback.node
+      )}
     </p>
   );
 }

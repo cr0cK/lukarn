@@ -570,8 +570,55 @@ function containsDeferredSubstitutionFunction(css: string): boolean {
   return false;
 }
 
+function splitTopLevelSupportKeyword(condition: string, keyword: 'and' | 'or'): string[] | null {
+  const parts: string[] = [];
+  let depth = 0;
+  let lastSplit = 0;
+  let i = 0;
+  const len = keyword.length;
+  while (i < condition.length) {
+    const ch = condition[i]!;
+    if (ch === '"' || ch === "'") {
+      i = finDeChaine(condition, i) + 1;
+      continue;
+    }
+    if (ch === '/' && condition[i + 1] === '*') {
+      const close = condition.indexOf('*/', i + 2);
+      i = close < 0 ? condition.length : close + 2;
+      continue;
+    }
+    if (ch === '(') {
+      depth++;
+    } else if (ch === ')') {
+      if (depth > 0) depth--;
+    } else if (
+      depth === 0 &&
+      condition.slice(i, i + len).toLowerCase() === keyword &&
+      (i === 0 || /[\s)]/.test(condition[i - 1]!)) &&
+      (i + len === condition.length || /[\s(]/.test(condition[i + len]!))
+    ) {
+      parts.push(condition.slice(lastSplit, i));
+      lastSplit = i + len;
+      i += len;
+      continue;
+    }
+    i++;
+  }
+  if (parts.length === 0) return null;
+  parts.push(condition.slice(lastSplit));
+  return parts;
+}
+
 function isColorMixSupportCondition(condition: string): boolean {
   const inner = unwrapParens(condition);
+  if (/^not(?:\s|\()/i.test(inner)) return false;
+
+  const orTerms = splitTopLevelSupportKeyword(inner, 'or');
+  if (orTerms) return orTerms.every((term) => isColorMixSupportCondition(term));
+
+  const andTerms = splitTopLevelSupportKeyword(inner, 'and');
+  if (andTerms) return andTerms.some((term) => isColorMixSupportCondition(term));
+
   // `var()` and `env()` defer CSS grammar validation until computed-value time,
   // so legacy engines can accept the query even when `color-mix()` is unsupported.
   if (containsDeferredSubstitutionFunction(inner)) return false;
