@@ -83,28 +83,37 @@ export interface FieldProps extends HTMLAttributes<HTMLDivElement> {
 export function Field(allProps: FieldProps): ReactElement {
   const { id, error, className, children, ...props } = allProps;
   const generatedId = useId();
-  const retiredRef = useRef<{ token: object; entry: TokenCacheEntry } | undefined>(undefined);
+  const retiredRef = useRef<{ token: object; id: string; entry: TokenCacheEntry } | undefined>(
+    undefined,
+  );
   const [controlIdOverride, setControlIdOverride] = useState<string | undefined>(undefined);
   const [descriptionIdOverride, setDescriptionIdOverride] = useState<string | null>(null);
   const [errorIdOverride, setErrorIdOverride] = useState<string | null>(null);
   const [hasInlineError, setHasInlineError] = useState(false);
 
-  // Evict on real unmount or props update (clearing reused Field elements), while
-  // tagging the committed instanceId so synchronous keyed remounts cannot reuse it
-  // and restoring immediately on StrictMode's simulated cleanup-then-remount cycle.
+  // Register commit ownership on mount even before descendants render feedback,
+  // evict only entries owned by this instance on unmount/update (protecting synchronous
+  // keyed replacements), and restore immediately on StrictMode's simulated remount.
   useEffect(() => {
-    if (retiredRef.current && retiredRef.current.token === allProps) {
+    if (
+      retiredRef.current &&
+      retiredRef.current.token === allProps &&
+      retiredRef.current.id === generatedId
+    ) {
       propsRenderCache.set(allProps, retiredRef.current.entry);
     }
     retiredRef.current = undefined;
-    const activeEntry = propsRenderCache.get(allProps);
-    if (activeEntry) {
-      activeEntry.committedById = generatedId;
+    let activeEntry = propsRenderCache.get(allProps);
+    if (!activeEntry) {
+      activeEntry = { ownerId: generatedId, committed: true, children: new WeakMap() };
+      propsRenderCache.set(allProps, activeEntry);
+    } else if (activeEntry.ownerId === generatedId) {
+      activeEntry.committed = true;
     }
     return () => {
       const entry = propsRenderCache.get(allProps);
-      if (entry) {
-        retiredRef.current = { token: allProps, entry };
+      if (entry && entry.ownerId === generatedId) {
+        retiredRef.current = { token: allProps, id: generatedId, entry };
         propsRenderCache.delete(allProps);
       }
     };
@@ -285,7 +294,8 @@ interface NormalizedNode {
 }
 
 interface TokenCacheEntry {
-  committedById: string | null;
+  ownerId: string;
+  committed: boolean;
   children: WeakMap<object, NormalizedNode>;
 }
 
@@ -297,12 +307,11 @@ function useNormalizedChildren(
   renderToken: object,
 ): NormalizedNode {
   let tokenEntry = propsRenderCache.get(renderToken);
-  if (
-    !tokenEntry ||
-    (tokenEntry.committedById !== null && tokenEntry.committedById !== instanceId)
-  ) {
-    tokenEntry = { committedById: null, children: new WeakMap() };
+  if (!tokenEntry || (tokenEntry.committed && tokenEntry.ownerId !== instanceId)) {
+    tokenEntry = { ownerId: instanceId, committed: false, children: new WeakMap() };
     propsRenderCache.set(renderToken, tokenEntry);
+  } else {
+    tokenEntry.ownerId = instanceId;
   }
   let entry = tokenEntry.children.get(allProps);
   if (!entry) {

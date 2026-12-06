@@ -119,6 +119,7 @@ describe('stylesheet lowering', () => {
     for (const bad of [
       '@supports (color:color-mix(in lab,red,red)) or (display:grid){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@supports (--custom:color-mix(in lab,red,red)){.a{color:color-mix(in srgb,var(--red),blue)}}',
+      '@supports (color:color-mix(in srgb,var(--tone),blue)){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '.x{content:"@supports (color:color-mix(in lab,red,red)){"} .a{color:color-mix(in srgb,var(--red),blue)}',
       '.\\"{color:red}.a{color:color-mix(in srgb,var(--red),blue)}',
       '@supports (color:color-mix(in lab,red,red)){.x\\{y{color:color-mix(in oklab,red 5%,#0000)}}.a{color:color-mix(in srgb,var(--red),blue)}',

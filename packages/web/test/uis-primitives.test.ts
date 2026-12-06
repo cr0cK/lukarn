@@ -17,6 +17,7 @@ import {
   Fragment,
   StrictMode,
   Suspense,
+  useState,
 } from 'react';
 import { compile as compileTailwind } from 'tailwindcss';
 import { findUnloweredDeclarations, lowerForLegacyEngines } from '../tools/legacy-css';
@@ -649,22 +650,58 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       keyedErr.set('Keyed error');
       const keyedFieldEl = h(
         Field,
-        { id: 'keyed-field' },
+        { id: 'ignored-keyed' },
         h(FieldLabel, null, 'Keyed field'),
-        h(FieldControl, null, h(Input)),
+        h(FieldControl, null, h(Input, { id: 'keyed-field' })),
         h(FieldDescription, null, keyedHint.iterable),
         h(FieldError, null, keyedErr.iterable),
       );
       const swapView = render(wrapTree(h('section', { key: 'old' }, keyedFieldEl)));
       assert.equal(document.getElementById('keyed-field-description')?.textContent, 'Keyed hint');
-      keyedHint.set(null);
-      keyedErr.set(null);
+      assert.equal(swapView.getByRole('alert').textContent, 'Keyed error');
+      keyedHint.set('Fresh keyed hint');
+      keyedErr.set('Fresh keyed error');
       swapView.rerender(wrapTree(h('section', { key: 'new' }, keyedFieldEl)));
       const swapInput = swapView.getByLabelText('Keyed field');
-      assert.equal(document.getElementById('keyed-field-description')?.outerHTML ?? null, null);
-      assert.equal(swapView.queryByRole('alert')?.outerHTML ?? null, null);
-      assert.equal(swapInput.hasAttribute('aria-invalid'), false);
-      assert.equal(swapInput.hasAttribute('aria-describedby'), false);
+      assert.equal(
+        document.getElementById('keyed-field-description')?.textContent,
+        'Fresh keyed hint',
+      );
+      assert.equal(swapView.getByRole('alert').textContent, 'Fresh keyed error');
+      assert.equal(swapInput.getAttribute('aria-invalid'), 'true');
+      assert.equal(
+        swapInput.getAttribute('aria-describedby'),
+        'keyed-field-error keyed-field-description',
+      );
+
+      // Late-mounted feedback revealed after Field commits must still clear on keyed remount.
+      cleanup();
+      let revealFeedback!: (show: boolean) => void;
+      const lateHint = makeOncePerUpdateCursor();
+      const LateDesc = () => {
+        const [shown, setShown] = useState(false);
+        revealFeedback = setShown;
+        return shown ? h(FieldDescription, null, lateHint.iterable) : null;
+      };
+      const lateFieldEl = h(
+        Field,
+        { id: 'late-field' },
+        h(FieldLabel, null, 'Late field'),
+        h(FieldControl, null, h(Input)),
+        h(LateDesc),
+      );
+      const lateView = render(wrapTree(h('section', { key: 'old' }, lateFieldEl)));
+      assert.equal(document.getElementById('late-field-description')?.outerHTML ?? null, null);
+      lateHint.set('Late hint');
+      await act(async () => {
+        revealFeedback(true);
+      });
+      assert.equal(document.getElementById('late-field-description')?.textContent, 'Late hint');
+      lateHint.set(null);
+      lateView.rerender(wrapTree(h('section', { key: 'new' }, lateFieldEl)));
+      const lateInput = lateView.getByLabelText('Late field');
+      assert.equal(document.getElementById('late-field-description')?.outerHTML ?? null, null);
+      assert.equal(lateInput.hasAttribute('aria-describedby'), false);
 
       cleanup();
       const selfHintState = { val: 'Self hint' as string | null, done: false };

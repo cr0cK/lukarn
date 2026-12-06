@@ -529,6 +529,9 @@ function unwrapParens(value: string): string {
 
 function isColorMixSupportCondition(condition: string): boolean {
   const inner = unwrapParens(condition);
+  // A `var()` call defers CSS grammar validation until computed-value time, so
+  // legacy engines can accept the query even when `color-mix()` is unsupported.
+  if (/(?:^|[^a-zA-Z0-9_-])var\s*\(/i.test(inner)) return false;
   const prefix = /^color\s*:\s*color-mix\s*\(/i.exec(inner);
   if (!prefix) return false;
   let depth = 0;
