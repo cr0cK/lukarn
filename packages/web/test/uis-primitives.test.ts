@@ -229,6 +229,22 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     assert.equal(input.hasAttribute('aria-describedby'), false);
   });
 
+  it('renders FieldError numeric zero consistently with aria-invalid and aria-describedby', () => {
+    const { getByLabelText, getByRole } = render(
+      h(
+        Field,
+        { id: 'num-err' },
+        h(FieldLabel, null, 'Count'),
+        h(FieldControl, null, h(Input)),
+        h(FieldError, null, 0),
+      ),
+    );
+    const input = getByLabelText('Count') as HTMLInputElement;
+    assert.equal(input.getAttribute('aria-invalid'), 'true');
+    assert.equal(input.getAttribute('aria-describedby'), 'num-err-error');
+    assert.equal(getByRole('alert').textContent, '0');
+  });
+
   it('keeps keyboard focus outline on invalid inputs and uses local --color-accent-soft', () => {
     const { getByLabelText, getByRole } = render(
       h(
@@ -351,7 +367,7 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     const summerOption = getByRole('option', { name: 'Summer' });
     const winterOption = getByRole('option', { name: 'Winter' });
     assert.equal(allOption.className.includes('outline-none'), false);
-    assert.ok(allOption.className.includes('focus-visible:outline-ring'));
+    assert.ok(allOption.className.includes('focus-visible:outline-popover-foreground'));
     assert.ok(
       document.activeElement === summerOption,
       `expected initial focus on Summer, got ${document.activeElement?.textContent}`,
@@ -451,12 +467,39 @@ describe('UIS Tier 1 display and toggle primitives', () => {
     fireEvent.click(cb);
     assert.equal(checked, true);
 
+    const { getByRole: getIndeterminateRole } = render(
+      h(Checkbox, { 'aria-label': 'Mixed', checked: 'indeterminate' }),
+    );
+    const mixedCb = getIndeterminateRole('checkbox', { name: 'Mixed' });
+    assert.equal(mixedCb.getAttribute('aria-checked'), 'mixed');
+    assert.ok(mixedCb.className.includes('data-[state=indeterminate]:bg-primary'));
+    assert.ok(mixedCb.querySelector('[data-icon="minus"]'));
+    assert.ok(mixedCb.querySelector('[data-icon="check"]'));
+
     const sw = getByRole('switch', { name: 'Prewarm' });
     const thumb = sw.querySelector('span');
     assert.ok(thumb?.className.includes('data-[state=checked]:bg-primary-foreground'));
     fireEvent.click(sw);
     assert.equal(switched, true);
 
+    // Also verify SelectContent ignores runtime `asChild` spreads cleanly without throwing.
+    const { getByRole: getSpreadRole } = render(
+      h(
+        Select,
+        { open: true },
+        h(
+          SelectTrigger,
+          { 'aria-label': 'Spread select' },
+          h(SelectValue, { placeholder: 'Pick' }),
+        ),
+        h(
+          SelectContent,
+          { ...({ asChild: true } as Record<string, unknown>) },
+          h(SelectItem, { value: 'one' }, 'One'),
+        ),
+      ),
+    );
+    assert.ok(getSpreadRole('option', { name: 'One' }));
     assert.ok(container.querySelector('[data-slot="separator"]'));
     assert.ok(container.querySelector('[data-slot="skeleton"]'));
   });

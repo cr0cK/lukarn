@@ -235,6 +235,10 @@ export function FieldDescription({
 /** Props accepted by `FieldError`. */
 export type FieldErrorProps = HTMLAttributes<HTMLParagraphElement>;
 
+function hasRenderableContent(value: ReactNode | undefined): boolean {
+  return value !== null && value !== undefined && value !== false && value !== '';
+}
+
 /** Validation error message linked via `aria-describedby` and rendered in `--color-destructive-text`. */
 export function FieldError({
   id,
@@ -244,10 +248,9 @@ export function FieldError({
 }: FieldErrorProps): ReactElement | null {
   const ctx = useFieldState('FieldError');
   const actions = useFieldActions('FieldError');
-  const hasInlineChildren =
-    children !== null && children !== undefined && children !== false && children !== '';
+  const hasInlineChildren = hasRenderableContent(children);
   const content = hasInlineChildren ? children : ctx.error;
-  const hasContent = Boolean(content);
+  const hasContent = hasRenderableContent(content);
   const effectiveId = id ?? ctx.errorId;
 
   useLayoutEffect(() => {
@@ -259,7 +262,7 @@ export function FieldError({
     };
   }, [hasInlineChildren, hasContent, effectiveId, actions]);
 
-  if (!content) return null;
+  if (!hasContent) return null;
 
   return (
     <p

@@ -115,14 +115,17 @@ describe('stylesheet lowering', () => {
     assert.deepEqual(findUnloweredDeclarations(guarded), []);
   });
 
-  it('rejects color-mix() guarded by an OR condition, custom property check, quoted string spoof, or uppercase COLOR-MIX()', () => {
+  it('rejects color-mix() guarded by an OR condition, custom property check, quoted string spoof, CSS escapes/comments, or uppercase COLOR-MIX()', () => {
     for (const bad of [
       '@supports (color:color-mix(in lab,red,red)) or (display:grid){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@supports (--custom:color-mix(in lab,red,red)){.a{color:color-mix(in srgb,var(--red),blue)}}',
-      '.x{content:"@supports (color:color-mix(in lab,red,red)){"};.a{color:color-mix(in srgb,var(--red),blue)}',
+      '.x{content:"@supports (color:color-mix(in lab,red,red)){"} .a{color:color-mix(in srgb,var(--red),blue)}',
+      '.\\"{color:red}.a{color:color-mix(in srgb,var(--red),blue)}',
+      '/*! @supports (color:color-mix(in lab,red,red)){ */.a{color:color-mix(in srgb,var(--red),blue)}',
       '.a{color:COLOR-MIX(in srgb,var(--red),blue)}',
     ]) {
-      const problems = findUnloweredDeclarations(bad);
+      const lowered = lowerForLegacyEngines(bad);
+      const problems = findUnloweredDeclarations(lowered);
       assert.equal(problems.length, 1, `expected unguarded color-mix() error for: ${bad}`);
       assert.match(problems[0]!, /unguarded color-mix\(\)/);
     }

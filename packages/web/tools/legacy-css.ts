@@ -332,20 +332,34 @@ function isColorMixSupportCondition(condition: string): boolean {
   return false;
 }
 
-/** Replaces quoted CSS string literal bodies with empty quotes so string contents cannot spoof tokens. */
-function blankCssStrings(css: string): string {
+/**
+ * Replaces quoted CSS strings and comments so escaped characters, comment text,
+ * or string contents cannot spoof `@supports` guards or hide `color-mix()`/`oklch()`.
+ */
+function blankCssStringsAndComments(css: string): string {
   let out = '';
   let i = 0;
   while (i < css.length) {
-    const c = css[i];
+    const c = css[i]!;
+    if (c === '\\') {
+      out += c + (css[i + 1] ?? '');
+      i += 2;
+      continue;
+    }
+    if (c === '/' && css[i + 1] === '*') {
+      const close = css.indexOf('*/', i + 2);
+      out += ' ';
+      i = close < 0 ? css.length : close + 2;
+      continue;
+    }
     if (c === '"' || c === "'") {
       const end = finDeChaine(css, i);
       out += `${c}${c}`;
       i = end + 1;
-    } else {
-      out += c;
-      i++;
+      continue;
     }
+    out += c;
+    i++;
   }
   return out;
 }
@@ -393,7 +407,7 @@ function stripGuardedColorMixBlocks(css: string): string {
  */
 export function findUnloweredDeclarations(css: string): string[] {
   const problems: string[] = [];
-  const tokenSafeCss = blankCssStrings(css);
+  const tokenSafeCss = blankCssStringsAndComments(css);
 
   const oklch = tokenSafeCss.match(/oklch\([^)]*\)/g);
   if (oklch) problems.push(`${oklch.length} oklch() call(s): ${oklch[0]}`);

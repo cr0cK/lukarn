@@ -63,8 +63,10 @@ export const SelectTrigger = forwardRef<
 /** Upward scroll button rendered when a `SelectContent` listbox overflows vertically. */
 export const SelectScrollUpButton = forwardRef<
   ComponentRef<typeof SelectPrimitive.ScrollUpButton>,
-  ComponentPropsWithoutRef<typeof SelectPrimitive.ScrollUpButton>
->(function SelectScrollUpButton({ className, ...props }, ref): ReactElement {
+  Omit<ComponentPropsWithoutRef<typeof SelectPrimitive.ScrollUpButton>, 'asChild'> & {
+    asChild?: never;
+  }
+>(function SelectScrollUpButton({ className, asChild: _asChild, ...props }, ref): ReactElement {
   return (
     <SelectPrimitive.ScrollUpButton
       ref={ref}
@@ -82,8 +84,10 @@ export const SelectScrollUpButton = forwardRef<
 /** Downward scroll button rendered when a `SelectContent` listbox overflows vertically. */
 export const SelectScrollDownButton = forwardRef<
   ComponentRef<typeof SelectPrimitive.ScrollDownButton>,
-  ComponentPropsWithoutRef<typeof SelectPrimitive.ScrollDownButton>
->(function SelectScrollDownButton({ className, ...props }, ref): ReactElement {
+  Omit<ComponentPropsWithoutRef<typeof SelectPrimitive.ScrollDownButton>, 'asChild'> & {
+    asChild?: never;
+  }
+>(function SelectScrollDownButton({ className, asChild: _asChild, ...props }, ref): ReactElement {
   return (
     <SelectPrimitive.ScrollDownButton
       ref={ref}
@@ -99,9 +103,11 @@ export const SelectScrollDownButton = forwardRef<
 });
 
 /** Props accepted by `SelectContent`. */
-export interface SelectContentProps extends ComponentPropsWithoutRef<
-  typeof SelectPrimitive.Content
+export interface SelectContentProps extends Omit<
+  ComponentPropsWithoutRef<typeof SelectPrimitive.Content>,
+  'asChild'
 > {
+  asChild?: never;
   /** Optional portal target element (e.g. a `.theme-dark` lightbox container). */
   portalContainer?: HTMLElement | null;
 }
@@ -111,7 +117,7 @@ export const SelectContent = forwardRef<
   ComponentRef<typeof SelectPrimitive.Content>,
   SelectContentProps
 >(function SelectContent(
-  { className, children, position = 'popper', portalContainer, ...props },
+  { className, children, position = 'popper', portalContainer, asChild: _asChild, ...props },
   ref,
 ): ReactElement {
   return (
@@ -172,7 +178,7 @@ export const SelectItem = forwardRef<ComponentRef<typeof SelectPrimitive.Item>, 
         ref={ref}
         data-slot="select-item"
         className={cn(
-          'relative flex w-full cursor-pointer items-center rounded-sm py-1.5 pr-8 pl-2 text-sm text-popover-foreground -outline-offset-2 select-none focus:bg-tint focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+          'relative flex w-full cursor-pointer items-center rounded-sm py-1.5 pr-8 pl-2 text-sm text-popover-foreground select-none focus:bg-tint focus:-outline-offset-2 focus:outline-popover-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-popover-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
           className,
         )}
         {...props}
