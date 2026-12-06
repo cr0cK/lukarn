@@ -140,6 +140,10 @@ describe('stylesheet lowering', () => {
 
     const flat = flattenLayers('@layer utilities{.a{background:url(/x{y)}}.b{color:blue}');
     assert.equal(flat, '.a{background:url(/x{y)}.b{color:blue}');
+
+    const urlWithAtLayer = '.a{background:url(/image@layer.png;a)}.b{color:red}';
+    assert.equal(flattenLayers(urlWithAtLayer), urlWithAtLayer);
+    assert.deepEqual(findUnloweredDeclarations(urlWithAtLayer), []);
   });
 });
 

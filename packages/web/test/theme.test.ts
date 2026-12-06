@@ -178,7 +178,7 @@ describe('the ramps in styles.css', () => {
       css,
       /:focus\s*\{\s*outline:\s*2px solid var\(--color-ring\);\s*outline-offset:\s*2px;/,
     );
-    assert.match(css, /:not\(:focus-visible\)\s*\{\s*outline:\s*none;/);
+    assert.match(css, /:not\(:focus-visible\)\s*\{\s*outline:\s*none;\s*outline-offset:\s*0;/);
     assert.doesNotMatch(css, /:focus:not\(:focus-visible\)/);
     assert.match(
       css,
@@ -252,6 +252,16 @@ describe('the ramps in styles.css', () => {
           `${block} --color-destructive-foreground over ${fillToken} < 4.5 (${ratio.toFixed(2)})`,
         );
       }
+
+      // SelectItem focus outline (--color-ring) against focused option surface (bg-tint over bg-popover).
+      const [tr, tg, tb] = compositeOver(get('--color-tint'), get('--color-popover'));
+      const focusedOptionBg =
+        '#' + [tr, tg, tb].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+      const defaultRingContrast = wcagContrast('#eb2020', focusedOptionBg);
+      assert.ok(
+        defaultRingContrast >= 3.0,
+        `${block} default --color-ring over bg-tint on bg-popover < 3.0 (${defaultRingContrast.toFixed(2)})`,
+      );
     }
   });
 

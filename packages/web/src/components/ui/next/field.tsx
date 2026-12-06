@@ -236,6 +236,14 @@ export function FieldDescription({
 /** Props accepted by `FieldError`. */
 export type FieldErrorProps = HTMLAttributes<HTMLParagraphElement>;
 
+function isIterableNode(value: unknown): value is Iterable<ReactNode> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { [Symbol.iterator]?: unknown })[Symbol.iterator] === 'function'
+  );
+}
+
 function hasRenderableContent(value: ReactNode | undefined): boolean {
   if (value === null || value === undefined || typeof value === 'boolean' || value === '') {
     return false;
@@ -243,8 +251,14 @@ function hasRenderableContent(value: ReactNode | undefined): boolean {
   if (Array.isArray(value)) {
     return value.some((item) => hasRenderableContent(item));
   }
-  if (isValidElement<{ children?: ReactNode }>(value) && value.type === Fragment) {
-    return hasRenderableContent(value.props.children);
+  if (isValidElement<{ children?: ReactNode }>(value)) {
+    return value.type === Fragment ? hasRenderableContent(value.props.children) : true;
+  }
+  if (typeof value !== 'string' && isIterableNode(value)) {
+    for (const item of value) {
+      if (hasRenderableContent(item)) return true;
+    }
+    return false;
   }
   return true;
 }

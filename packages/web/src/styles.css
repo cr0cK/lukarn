@@ -109,6 +109,14 @@
   --font-mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, monospace;
 }
 
+@utility shadow-popover {
+  box-shadow: var(--shadow-popover);
+}
+
+@utility shadow-dialog {
+  box-shadow: var(--shadow-dialog);
+}
+
 @theme inline {
   --color-primary: var(--color-accent);
   --color-primary-hover: var(--color-accent-dim);
@@ -362,6 +370,7 @@
 
   :not(:focus-visible) {
     outline: none;
+    outline-offset: 0;
   }
 
   :focus-visible {

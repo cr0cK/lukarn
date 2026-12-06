@@ -281,6 +281,19 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       ),
     );
     assert.equal(getByRole('alert').textContent, '0');
+
+    rerender(
+      h(
+        Field,
+        { id: 'num-err', error: 'Fallback error' },
+        h(FieldLabel, null, 'Count'),
+        h(FieldControl, null, h(Input)),
+        h(FieldDescription, null, new Set()),
+        h(FieldError, null, new Set()),
+      ),
+    );
+    assert.equal(getByRole('alert').textContent, 'Fallback error');
+    assert.equal(document.getElementById('num-err-description'), null);
   });
 
   it('keeps keyboard focus outline on invalid inputs and uses local --color-accent-soft', () => {
@@ -405,7 +418,8 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     const summerOption = getByRole('option', { name: 'Summer' });
     const winterOption = getByRole('option', { name: 'Winter' });
     assert.equal(allOption.className.includes('outline-none'), false);
-    assert.ok(allOption.className.includes('focus-visible:outline-popover-foreground'));
+    assert.ok(allOption.className.includes('focus-visible:outline-ring'));
+    assert.ok(allOption.className.includes('focus:outline-ring'));
     assert.ok(
       document.activeElement === summerOption,
       `expected initial focus on Summer, got ${document.activeElement?.textContent}`,
@@ -609,13 +623,16 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
       'outline-2',
       'outline-offset-2',
       'outline-accent',
+      'shadow-popover',
+      'shadow-dialog',
     ]);
     const lowered = lowerForLegacyEngines(compiled);
     assert.deepEqual(findUnloweredDeclarations(lowered), []);
 
     // Verify `@theme inline` expanded brand utilities directly to `--color-accent*`,
-    // mobile base input sizing stays behind `.text-xl`, and pointer-focus outline reset
-    // stays at (0, 1, 0) before `.outline` / `.outline-accent` utilities.
+    // mobile base input sizing stays behind `.text-xl`, pointer-focus outline reset
+    // stays at (0, 1, 0) before `.outline` / `.outline-accent` utilities, and
+    // shadow utilities defer to theme-scoped `--shadow-*` variables.
     assert.match(lowered, /\.bg-primary\{background-color:var\(--color-accent\)\}/);
     assert.match(lowered, /\.text-primary-foreground\{color:var\(--color-accent-primary-ink\)\}/);
     assert.ok(lowered.includes('var(--color-accent-soft)'));
@@ -624,19 +641,32 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
         lowered.indexOf('.text-xl{'),
     );
     assert.doesNotMatch(lowered, /:focus:not\(:focus-visible\)/);
-    assert.ok(
-      lowered.indexOf(':not(:focus-visible){outline:none}') >= 0 &&
-        lowered.indexOf(':not(:focus-visible){outline:none}') < lowered.indexOf('.outline{'),
-    );
+    const resetIdx = lowered.indexOf(':not(:focus-visible){outline-offset:0;outline:none}');
+    assert.ok(resetIdx >= 0 && resetIdx < lowered.indexOf('.outline{'));
+    assert.match(lowered, /\.shadow-popover\{box-shadow:var\(--shadow-popover\)\}/);
+    assert.match(lowered, /\.shadow-dialog\{box-shadow:var\(--shadow-dialog\)\}/);
 
     const ringDarkRule = /\.theme-dark\{[^}]*\}/.exec(lowered)?.[0];
     const ringLightRule = /\.theme-light\{[^}]*\}/.exec(lowered)?.[0];
     const bgPrimaryRule = /\.bg-primary\{[^}]*\}/.exec(lowered)?.[0];
     const textPrimaryFgRule = /\.text-primary-foreground\{[^}]*\}/.exec(lowered)?.[0];
-    assert.ok(ringDarkRule && ringLightRule && bgPrimaryRule && textPrimaryFgRule);
+    const shadowPopoverRules = lowered.match(/\.shadow-popover\{[^}]*\}/g) ?? [];
+    assert.ok(
+      ringDarkRule &&
+        ringLightRule &&
+        bgPrimaryRule &&
+        textPrimaryFgRule &&
+        shadowPopoverRules.length > 0,
+    );
 
     const styleEl = document.createElement('style');
-    styleEl.textContent = [ringDarkRule, ringLightRule, bgPrimaryRule, textPrimaryFgRule].join('');
+    styleEl.textContent = [
+      ringDarkRule,
+      ringLightRule,
+      bgPrimaryRule,
+      textPrimaryFgRule,
+      ...shadowPopoverRules,
+    ].join('');
     document.head.appendChild(styleEl);
 
     try {
@@ -691,6 +721,14 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
       assert.equal(resolveCssValue(previewInput, 'var(--color-accent-soft)'), '#12121529');
 
       assert.equal(resolveCssValue(lightPreviewEl, 'var(--color-ring)'), '#121215');
+      assert.equal(
+        resolveCssValue(darkPreviewEl, 'var(--shadow-popover)'),
+        '0 12px 32px #00000073',
+      );
+      assert.equal(
+        resolveCssValue(lightPreviewEl, 'var(--shadow-popover)'),
+        '0 12px 28px #0f172a1f',
+      );
     } finally {
       styleEl.remove();
     }

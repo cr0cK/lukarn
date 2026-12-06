@@ -236,14 +236,14 @@ function finDeChaine(css: string, debut: number): number {
 }
 
 /**
- * If `debut` begins an unquoted CSS `url(...)` token, returns the index of its
+ * If `start` begins an unquoted CSS `url(...)` token, returns the index of its
  * closing `)` (or `css.length` if unterminated). Quoted `url("...")` calls return
  * `null` so the caller lets `finDeChaine` handle the string.
  */
-function finUrlNonGuillemetee(css: string, debut: number): number | null {
-  if (debut > 0 && /[a-zA-Z0-9_-]/.test(css[debut - 1]!)) return null;
-  if (css.slice(debut, debut + 4).toLowerCase() !== 'url(') return null;
-  let i = debut + 4;
+function endOfUnquotedUrl(css: string, start: number): number | null {
+  if (start > 0 && /[a-zA-Z0-9_-]/.test(css[start - 1]!)) return null;
+  if (css.slice(start, start + 4).toLowerCase() !== 'url(') return null;
+  let i = start + 4;
   while (i < css.length && /\s/.test(css[i]!)) i++;
   if (i >= css.length || css[i] === '"' || css[i] === "'") return null;
   for (; i < css.length; i++) {
@@ -269,12 +269,29 @@ function accoladeFermante(css: string, ouverture: number): number {
       i = close < 0 ? css.length : close + 1;
     } else if (c === '"' || c === "'") i = finDeChaine(css, i);
     else if (c === 'u' || c === 'U') {
-      const urlEnd = finUrlNonGuillemetee(css, i);
+      const urlEnd = endOfUnquotedUrl(css, i);
       if (urlEnd !== null) i = urlEnd;
     } else if (c === '{') profondeur++;
     else if (c === '}' && --profondeur === 0) return i;
   }
   return css.length;
+}
+
+function findLayerDelimiter(
+  css: string,
+  from: number,
+): { terminator: '{' | ';' | null; index: number } {
+  for (let i = from; i < css.length; i++) {
+    const c = css[i];
+    if (c === '\\') i++;
+    else if (c === '/' && css[i + 1] === '*') {
+      const close = css.indexOf('*/', i + 2);
+      i = close < 0 ? css.length : close + 1;
+    } else if (c === '{' || c === ';') {
+      return { terminator: c, index: i };
+    }
+  }
+  return { terminator: null, index: css.length };
 }
 
 /**
@@ -298,29 +315,62 @@ export function flattenLayers(css: string): string {
   let sortie = '';
   let i = 0;
   while (i < css.length) {
-    const debut = css.indexOf('@layer', i);
-    if (debut < 0) {
-      sortie += css.slice(i);
-      break;
-    }
-    sortie += css.slice(i, debut);
-
-    const accolade = css.indexOf('{', debut);
-    const pointVirgule = css.indexOf(';', debut);
-    // `@layer a, b;` only orders layers: without them, nothing remains to say.
-    if (pointVirgule >= 0 && (accolade < 0 || pointVirgule < accolade)) {
-      i = pointVirgule + 1;
+    const c = css[i]!;
+    if (c === '\\') {
+      sortie += c + (css[i + 1] ?? '');
+      i += 2;
       continue;
     }
-    if (accolade < 0) {
-      sortie += css.slice(debut);
-      break;
+    if (c === '/' && css[i + 1] === '*') {
+      const close = css.indexOf('*/', i + 2);
+      const end = close < 0 ? css.length : close + 2;
+      sortie += css.slice(i, end);
+      i = end;
+      continue;
     }
-
-    const fin = accoladeFermante(css, accolade);
-    // Recurse because a layer may contain another, as Tailwind does.
-    sortie += flattenLayers(css.slice(accolade + 1, fin));
-    i = fin + 1;
+    if (c === '"' || c === "'") {
+      const end = finDeChaine(css, i);
+      const sliceEnd = Math.min(css.length, end + 1);
+      sortie += css.slice(i, sliceEnd);
+      i = sliceEnd;
+      continue;
+    }
+    if (c === 'u' || c === 'U') {
+      const urlEnd = endOfUnquotedUrl(css, i);
+      if (urlEnd !== null) {
+        const sliceEnd = Math.min(css.length, urlEnd + 1);
+        sortie += css.slice(i, sliceEnd);
+        i = sliceEnd;
+        continue;
+      }
+    }
+    if (
+      c === '@' &&
+      css.startsWith('@layer', i) &&
+      (i === 0 || !/[a-zA-Z0-9_-]/.test(css[i - 1]!)) &&
+      (css[i + 6] === '{' ||
+        css[i + 6] === ';' ||
+        /\s/.test(css[i + 6] ?? '') ||
+        css.startsWith('/*', i + 6))
+    ) {
+      const { terminator, index } = findLayerDelimiter(css, i + 6);
+      // `@layer a, b;` only orders layers: without them, nothing remains to say.
+      if (terminator === ';') {
+        i = index + 1;
+        continue;
+      }
+      if (terminator === null) {
+        sortie += css.slice(i);
+        break;
+      }
+      const fin = accoladeFermante(css, index);
+      // Recurse because a layer may contain another, as Tailwind does.
+      sortie += flattenLayers(css.slice(index + 1, fin));
+      i = fin + 1;
+      continue;
+    }
+    sortie += c;
+    i++;
   }
   return sortie;
 }
@@ -384,7 +434,7 @@ function blankCssStringsAndComments(css: string): string {
       continue;
     }
     if (c === 'u' || c === 'U') {
-      const urlEnd = finUrlNonGuillemetee(css, i);
+      const urlEnd = endOfUnquotedUrl(css, i);
       if (urlEnd !== null) {
         out += 'url()';
         i = urlEnd + 1;
@@ -454,7 +504,7 @@ export function findUnloweredDeclarations(css: string): string[] {
     );
   }
 
-  const couches = css.match(/@layer[^{;]*[{;]/g);
+  const couches = tokenSafeCss.match(/(?:^|[^a-zA-Z0-9_-])@layer(?=[\s{;]|\/\*)[^{;]*[{;]/g);
   if (couches) problems.push(`${couches.length} unflattened @layer block(s): ${couches[0]}`);
 
   const independent = css.match(TRANSFORM_DECLARATION);

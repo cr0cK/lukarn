@@ -178,7 +178,7 @@ export const SelectItem = forwardRef<ComponentRef<typeof SelectPrimitive.Item>, 
         ref={ref}
         data-slot="select-item"
         className={cn(
-          'relative flex w-full cursor-pointer items-center rounded-sm py-1.5 pr-8 pl-2 text-sm text-popover-foreground select-none focus:bg-tint focus:-outline-offset-2 focus:outline-popover-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-popover-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+          'relative flex w-full cursor-pointer items-center rounded-sm py-1.5 pr-8 pl-2 text-sm text-popover-foreground select-none focus:bg-tint focus:-outline-offset-2 focus:outline-ring focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
           className,
         )}
         {...props}
