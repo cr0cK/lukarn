@@ -28,30 +28,40 @@ overlay wrappers with one accessible, theme-aware, composable component layer.
   `derivePalette` and `paletteProperties` remain unchanged for legacy callers and tests.
 - Alongside them, `packages/shared/src/branding.ts` exports `deriveUisPalette(primary)` and
   `uisPaletteProperties(palette)` returning four UIS dynamic custom properties:
-  - `--color-accent-primary-ink`: chooses `#08080a` or `#ffffff` by highest WCAG contrast against
-    base `--color-accent` (`#08080a` for `#eb2020`).
-  - `--color-accent-dim-ink`: chooses `#08080a` or `#ffffff` by highest WCAG contrast against
+  - `--color-accent-primary-ink`: selects `#08080a` vs `#ffffff` by highest WCAG contrast against
+    base `--color-accent` without mutating `--color-accent` itself (achieving >= 4.5:1 for all
+    brand colours outside the narrow mid-grey band around `#777777`, where maximum sRGB contrast
+    against white is 4.478:1; `#08080a` for `#eb2020`).
+  - `--color-accent-dim-ink`: selects `#08080a` vs `#ffffff` by highest WCAG contrast against
     `--color-accent-dim` (`#ffffff` for `#a91717`).
   - `--color-accent-ring-dark`: `--color-accent` when its WCAG contrast against both dark
     `--color-card` (`#121215`) and `--color-background` (`#0b0b0d`) is >= 3:1, otherwise `#e8e8ee`.
   - `--color-accent-ring-light`: `--color-accent` when its WCAG contrast against both light
     `--color-card` (`#ffffff`) and `--color-background` (`#f5f5f7`) is >= 3:1, otherwise `#14141a`.
 - `packages/server/src/shell.ts` (and `packages/server/test/shell.test.ts`), `packages/web/index.html`
-  (with defaults matching `DEFAULT_PRIMARY_COLOR`), `packages/web/src/lib/branding.ts`
-  (`applyPalette`), and `IdentitySection`'s nested preview `<div>` emit both `paletteProperties` and
-  `uisPaletteProperties`.
-- Because `IdentitySection` previews candidate brand colours on a nested `<div>` overriding those
-  custom properties, semantic brand utilities bind inside `@theme inline` (`--color-primary:
-var(--color-accent)`, `--color-primary-hover: var(--color-accent-dim)`, `--color-primary-soft:
-var(--color-accent-soft)`, `--color-primary-foreground: var(--color-accent-primary-ink)`,
-  `--color-primary-hover-foreground: var(--color-accent-dim-ink)`, `--color-ring:
-var(--color-ring-fallback)`), ensuring Tailwind emits runtime `var(...)` references that inherit
-  nested overrides cleanly. `--color-ring-fallback` resolves to `var(--color-accent-ring-dark)` in
-  `@theme` and `.theme-dark`, and `var(--color-accent-ring-light)` in `.theme-light` (keeping
-  `.theme-dark` lightbox islands accurate even when the page uses `.theme-light`). All focus rings
-  (`:focus-visible`, `Button`, `Input`, `Select`, `Switch`, `Checkbox`) bind to `--color-ring`.
-  Existing `--color-accent` remains reserved for the instance brand colour and is never repurposed
-  for neutral hover fills.
+  (with defaults matching `DEFAULT_PRIMARY_COLOR`), and `packages/web/src/lib/branding.ts`
+  (`applyPalette`) emit both `paletteProperties` and `uisPaletteProperties`.
+- To avoid stale inherited custom-property computation across nested `IdentitySection` previews and
+  `.theme-dark` lightbox islands on `.theme-light` pages:
+  - `@theme` declares `--color-ring: #eb2020` (static default so Tailwind generates `--color-ring`
+    utilities), while `@theme inline` binds the brand utilities directly to `--color-accent*`
+    inputs (`--color-primary: var(--color-accent)`, `--color-primary-hover:
+var(--color-accent-dim)`, `--color-primary-soft: var(--color-accent-soft)`,
+    `--color-primary-foreground: var(--color-accent-primary-ink)`, `--color-primary-hover-foreground:
+var(--color-accent-dim-ink)`).
+  - `.theme-dark` (on `<html>` and on Lightbox's dark island) declares `--color-ring:
+var(--color-accent-ring-dark)`, and `.theme-light` declares `--color-ring:
+var(--color-accent-ring-light)`.
+  - `IdentitySection`'s nested preview `<div>` applies the active theme class (`.theme-dark` or
+    `.theme-light`) alongside `paletteProperties` + `uisPaletteProperties`, causing `--color-ring`
+    and all `--color-primary*` utilities inside the preview to recompute from the candidate colour
+    without leaking or falling back to `<html>`'s saved palette.
+  - All focus rings (`:focus-visible`, `:focus` fallback, `Button`, `Input`, `Select`, `Switch`,
+    `Checkbox`) bind to `--color-ring`. Existing `--color-accent` remains reserved for the instance
+    brand colour and is never repurposed for neutral hover fills.
+- Because Chromium 79 ignores `:focus-visible` (added in Chromium 86), `packages/web/src/styles.css`
+  declares a `:focus` outline fallback using `--color-ring` alongside `:focus:not(:focus-visible)`
+  suppression for modern pointer interactions, verified by unit/CSS checks (`D260809f`).
 - Static colour tokens are declared in `@theme` (dark defaults) and mirrored across `.theme-dark`
   and `.theme-light` in `packages/web/src/styles.css`:
   - **Surfaces and foregrounds**: `--color-background` (`#0b0b0d` dark / `#f5f5f7` light, equal to
@@ -75,13 +85,18 @@ var(--color-ring-fallback)`), ensuring Tailwind emits runtime `var(...)` referen
     `#b91c1c`), `--color-success-soft` (`#10b98124` / `#05966914`), `--color-success-text`
     (`#34d399` / `#047857`), `--color-warning-soft` (`#f59e0b24` / `#d9770614`), and
     `--color-warning-text` (`#fbbf24` / `#92400e`).
-- Contrast pairs guarantee >= 4.5:1 WCAG AA legibility: `--color-foreground`, `--color-card-foreground`,
-  `--color-popover-foreground`, `--color-muted-foreground`, `--color-destructive-text`,
-  `--color-success-text`, and `--color-warning-text` over `--color-background`, `--color-card`, and
-  composited status `-soft` fills on both `--color-background` and `--color-card`; and
-  `--color-destructive-foreground` over `--color-destructive` and `--color-destructive-hover`.
-  `--color-destructive` is a solid fill paired only with `--color-destructive-foreground`, never
-  used as body text.
+- Explicit contrast pairs guaranteed >= 4.5:1 WCAG AA in both themes:
+  - `--color-foreground`, `--color-card-foreground`, `--color-muted-foreground`,
+    `--color-destructive-text`, `--color-success-text`, and `--color-warning-text` over both
+    `--color-background` and `--color-card`.
+  - `--color-popover-foreground` over `--color-popover`.
+  - Each semantic status text token over its **matching** `-soft` fill composited onto
+    `--color-background` and `--color-card` (`--color-destructive-text` over
+    `--color-destructive-soft`, `--color-success-text` over `--color-success-soft`,
+    `--color-warning-text` over `--color-warning-soft`).
+  - `--color-destructive-foreground` over `--color-destructive` and `--color-destructive-hover`.
+  - `--color-destructive` is a solid fill paired only with `--color-destructive-foreground`, never
+    used as body text.
 - Every literal colour custom property in `packages/web/src/styles.css` uses plain 6-digit or
   8-digit hex values (never `color-mix()` or `oklch()`), and UIS components under
   `packages/web/src/components/ui/` never use Tailwind slash-opacity modifiers (`bg-primary/90`,
@@ -94,8 +109,8 @@ var(--color-ring-fallback)`), ensuring Tailwind emits runtime `var(...)` referen
   and `.theme-light`, verifies `@theme inline` alias declarations and default `--color-accent-*`
   values in `@theme`, verifies `--color-background` matches `--color-ink-900` and `<meta
 name="theme-color">`, checks `--color-ink-*` ordering, and asserts numerical WCAG contrast >= 4.5:1
-  across all named semantic text/surface pairs. Existing `--color-ink-*` tokens remain declared
-  until every gallery and viewer caller migrates.
+  across all enumerated semantic pairs above. Existing `--color-ink-*` tokens remain declared until
+  every gallery and viewer caller migrates.
 - Components under `packages/web/src/components/ui/` never hardcode `zinc-*` or `light:*` colour
   overrides: dark and light appearances derive solely from semantic tokens.
 
@@ -115,8 +130,9 @@ name="theme-color">`, checks `--color-ink-*` ordering, and asserts numerical WCA
   buttons and form inputs, `32px` (`h-8`, `text-sm font-medium`) for compact buttons, `36x36px`
   (`size-9`) and `32x32px` (`size-8`) for icon buttons, and at least `40px` (`h-10`) on mobile
   full-width or stacked sheet actions. Minimum UI text size is `12px` (`text-xs`).
-- Overlay, sheet, popover, and toast animations honor `@media (prefers-reduced-motion: reduce)` with
-  instant transitions.
+- Overlay, sheet, popover, toast, and retained gesture `Sheet.tsx` stop animations honor
+  `@media (prefers-reduced-motion: reduce)` with instant transitions (completing stop changes with
+  zero transition delay).
 
 ## Core form and display primitives (`PRIMITIVES-BUTTONS`, `PRIMITIVES-FORMS`, `PRIMITIVES-FORMS-ERROR`)
 
@@ -174,9 +190,13 @@ name="theme-color">`, checks `--color-ink-*` ordering, and asserts numerical WCA
     `AlertDialogFooter`, `AlertDialogAction`, `AlertDialogCancel`) plus a composed `ConfirmDialog`
     (`open`, `onOpenChange`, `title`, `description?`, `children?`, `confirmLabel`, `cancelLabel?`,
     `variant?: 'destructive' | 'primary'`, `pending?`, `busyLabel?`, `confirmDisabled?`, `error?`,
-    `onConfirm`). Both place initial focus on Cancel, disable backdrop click dismissal, prevent
-    `Escape` and duplicate confirm submissions while `pending` is true, keep inline `error`
-    visible on failure, and close only when controlled `open` transitions to `false` on success.
+    `onConfirm`). `ConfirmDialog` uses `e.preventDefault()` on `AlertDialogAction` so async
+    `onConfirm()` never auto-closes before settling, sets initial focus on Cancel, disables
+    backdrop click dismissal, disables both Cancel and `Escape` while `pending` is true (allowing
+    Cancel and `Escape` when idle), keeps inline `error` visible for retry/cancel on failure (and
+    updates `StorageSection`, `AlbumsSection`, `SharesSection`, and `UsersSection` destructive
+    dialogs in `UIS-P3` to surface inline failure errors cleanly), and closes only when controlled
+    `open` transitions to `false` on success.
   - `Sheet`: single-stop modal drawer anchored to the right on desktop (`>= md`) and anchored to
     the bottom with safe-area padding on phone (`< md`).
   - `DropdownMenu`: keyboard-navigable menu (`role="menu"` / `role="menuitem"`) replacing
@@ -192,21 +212,25 @@ name="theme-color">`, checks `--color-ink-*` ordering, and asserts numerical WCA
   - Portaled overlay primitives (`TooltipContent`, `DropdownMenuContent`, `PopoverContent`, and
     `IconButton`) accept `portalContainer?: HTMLElement | null` so overlays inside `Lightbox`'s
     `.theme-dark` island portal into the dark container (never `document.body` under
-    `.theme-light`). Active `DropdownMenuContent` and `PopoverContent` call `e.stopPropagation()` on
-    `Escape`, navigation keys (`Arrow*`, `Home`, `End`, `Enter`, `' '`), and single-letter lightbox
-    shortcuts so `Lightbox`'s `window` keydown listener never navigates or closes the viewer while an
-    overlay is open (`GAL`).
+    `.theme-light`). To enforce `GAL`'s exact `Escape` precedence (`open menu` -> `expanded sheet`
+    -> `viewer`), `Sheet.tsx`'s capture-phase `Escape` handler yields whenever an open floating
+    menu/popover (`[role="menu"]`, `[role="listbox"]`, or open Radix popper) is active, and open
+    `DropdownMenuContent` / `PopoverContent` call `e.stopPropagation()` on `Escape`, navigation
+    keys (`Arrow*`, `Home`, `End`, `Enter`, `' '`), and single-letter lightbox shortcuts so
+    `Lightbox`'s `window` keydown listener never navigates or closes the viewer underneath (`GAL`).
   - `Tabs`: horizontal tab list with clear active state and keyboard arrow navigation.
   - `Table` (`Table`, `TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell`): uniform
     `54px` minimum row heights, `--color-border` hairlines, and `--color-tint` row hover.
   - `Toaster` and `toast`: `@radix-ui/react-toast` notification stack styled strictly with
     Tailwind semantic tokens (zero external runtime stylesheet injection so `legacyCss` processes all
-    CSS). Exports `toast({ title, description?, tone?: 'success' | 'error', duration? })` plus
-    `toast.success(title, opts?)` and `toast.error(title, opts?)` shorthands (`duration` defaults to
-    `5000ms`), renders `tone: 'error'` with `role="alert"` (`aria-live="assertive"`) and
-    `tone: 'success'` with `role="status"` (`aria-live="polite"`), and anchors `Toast.Viewport` at
-    `fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-50 md:inset-x-auto
-md:right-6 md:bottom-6` so toasts clear `BottomTabs` on phones (`< md`).
+    CSS). Localizes `Toast.Provider` and `Toast.Viewport` `label` props via `messages-en.ts` /
+    `messages-fr.ts`, exports `toast({ title, description?, tone?: 'success' | 'error', duration? })`
+    plus `toast.success(title, opts?)` and `toast.error(title, opts?)` shorthands (`duration`
+    defaults to `5000ms`), and maps `tone: 'error'` to Radix `type="foreground"` (assertive) and
+    `tone: 'success'` to `type="background"` (polite) so Radix's single built-in announcer announces
+    each toast once without adding duplicate `aria-live` roles. Anchors `Toast.Viewport` at `fixed
+inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-50 md:inset-x-auto md:right-6
+md:bottom-6` so toasts clear `BottomTabs` on phones (`< md`).
 - Tier 3 Lukarn composed patterns built solely from Tier 1 and Tier 2 primitives (except
   `AccountMenu` mobile, which retains `components/Sheet.tsx` below `md`):
   - `PageHeader`: page/section heading with `title`, optional `description`, right-aligned `action`
@@ -224,12 +248,15 @@ md:right-6 md:bottom-6` so toasts clear `BottomTabs` on phones (`< md`).
     identity header, navigation/sign-out actions, and version footer required by `GAL` and E2E tests.
   - `SettingRow`: accepts `title`, `description?`, `children`, plus optional disclosure props
     (`value?: string`, `phoneOnly?: boolean` defaulting to `true`, `invalid?: boolean`,
-    `autoFocus?: boolean`, `defaultOpen?: boolean`). When `value` is given and disclosure applies
-    (`< md` when `phoneOnly` is true, or all viewports when `phoneOnly={false}`), renders a
-    `<button aria-expanded>` trigger showing `value || t('admin.notSet')`, keeps collapsed children
-    unmounted while opening (`open = true`) when `value === ''` on mount, `defaultOpen`,
-    `autoFocus`, or `invalid` becomes true, and participates in parent `<form>` submission. Without
-    `value`, renders an always-visible row stacking cleanly below `md`.
+    `autoFocus?: boolean`, `defaultOpen?: boolean`). When `value` is omitted, renders an
+    always-visible horizontal row (`title` + `description` left, `children` right, stacking cleanly
+    below `md`). When `value` is given: below `md` (or all viewports when `phoneOnly={false}`),
+    renders a `<button aria-expanded>` trigger showing `value || t('admin.notSet')`; at `>= md`
+    when `phoneOnly` is true, renders `children` directly (passthrough for `sm:grid-cols-2` `<Field>`
+    grids, with `<FieldLabel className="sr-only md:not-sr-only">` avoiding duplicate labels on
+    phone). Callers manage field values and validation in React state (collapsed controls stay
+    unmounted); `open` auto-opens and locks open while `invalid` is true, and opens on mount when
+    `value === ''`, `defaultOpen`, or `autoFocus` is set.
   - `DataTableShell<T>`: generic data-list pattern (`items: readonly T[]`, `getKey: (item: T) =>
 string`, `columns`, `renderMobileCard: (item: T) => ReactNode`, `toolbar?: ReactNode`,
     `loading?: boolean`, `loadingRows?: number`, `emptyState?: ReactNode`) rendering CSS-switched
@@ -241,12 +268,14 @@ string`, `columns`, `renderMobileCard: (item: T) => ReactNode`, `toolbar?: React
 - Adopting `UIS` preserves all existing routes, `ADMIN_TABS` order and slugs, server API
   contracts, authentication and sharing behavior, and bilingual catalogues (`D260812c`).
 - All user-facing strings introduced or surfaced by `UIS` primitives (such as close-dialog
-  `aria-label`s and password visibility toggles) come from `packages/web/src/lib/i18n/messages-en.ts`
-  and `packages/web/src/lib/i18n/messages-fr.ts`, with zero hardcoded UI strings.
+  `aria-label`s, toast region labels, and password visibility toggles) come from
+  `packages/web/src/lib/i18n/messages-en.ts` and `packages/web/src/lib/i18n/messages-fr.ts`, with
+  zero hardcoded UI strings.
 - `packages/web/src/components/Sheet.tsx` is explicitly **retained** (scoped to touch gesture
   sheets) for `Lightbox.tsx` (nonmodal caption stop with interactive photo, modal backdrop + focus
   trap at expanded info/comments stop), `BottomTabs.tsx` (Search sheet), and `AccountMenu.tsx`
-  below `md`, preserving `GAL` touch physics, `Close` grip, and `dragDown` assertions.
+  below `md`, preserving `GAL` touch physics, `Close` grip, `dragDown` assertions, and
+  `prefers-reduced-motion` instant stop commitment.
 - All `SelectField` and `<select>` callers (`SettingsPage`, `AlbumForm`, `InviteMemberModal`,
   `UserForm`, `UsersSection`, `StorageForm`, `CommentsSection`, `SharesSection`, `ShareModal`)
   migrate to Radix `Select`, and their Playwright E2E selectors (`desktop.spec.ts`,
@@ -256,8 +285,8 @@ string`, `columns`, `renderMobileCard: (item: T) => ReactNode`, `toolbar?: React
   and `Lightbox.tsx` header menus and `SheetActions` overflow menu) migrate to UIS `DropdownMenu`
   preserving `role="menuitem"` (`share.spec.ts`). `Lightbox` header menus/tooltips portal into
   `Lightbox`'s `.theme-dark` `portalContainer`, while `SheetActions`'s overflow menu (rendered inside
-  light-themed `Sheet.tsx`) portals to `document.body` while stopping `Escape`/navigation keys before
-  `Lightbox`.
+  light-themed `Sheet.tsx`) portals to `document.body` while respecting the 3-step `Escape` order
+  (`menu -> sheet -> viewer`).
 - In `UIS-P3`, `/admin` sections keep their existing `ROW_CLASS` list layouts and `AdminNav` /
   `AdminMenu` navigation shell intact while replacing `Section` with UIS `Card` and swapping all
   inner controls (`Button`, `Input`, `Textarea`, `Select`, `Checkbox`, `Switch`, `Badge`,
@@ -294,9 +323,10 @@ string`, `columns`, `renderMobileCard: (item: T) => ReactNode`, `toolbar?: React
 - **Scope**: Configure `shadcn/ui` (`components.json`, `@/` path alias, `cn`), install
   `lucide-react`, `class-variance-authority`, `clsx`, `tailwind-merge`, Tier 1 Radix packages, and
   DOM test dependencies (`jsdom` + `@testing-library/react`) in `packages/web`. Declare semantic
-  dark/light (`@theme`, `.theme-dark`, `.theme-light`), `@theme inline` brand aliases, status/scrim
-  tokens, and iOS `>= 16px` mobile editable input sizing in `packages/web/src/styles.css`. Add
-  `deriveUisPalette` and `uisPaletteProperties` in `packages/shared/src/branding.ts` (keeping
+  dark/light (`@theme`, `.theme-dark`, `.theme-light` with `--color-ring`), `:focus` Chromium 79
+  outline fallback, `@theme inline` brand aliases, status/scrim tokens, and iOS `>= 16px` mobile
+  editable input sizing in `packages/web/src/styles.css`. Add `deriveUisPalette` and
+  `uisPaletteProperties` in `packages/shared/src/branding.ts` (keeping
   `derivePalette`/`paletteProperties` unchanged), wire them into `packages/server/src/shell.ts`
   (updating `packages/server/test/shell.test.ts`), `packages/web/index.html`, and
   `packages/web/src/lib/branding.ts`. Add unguarded `color-mix(` detection to
@@ -308,14 +338,16 @@ string`, `columns`, `renderMobileCard: (item: T) => ReactNode`, `toolbar?: React
   built yet (`UIS-P2`); live pages continue using `ui/index.tsx` and `admin/ui.tsx` until
   `UIS-P3`.
 - **Acceptance**:
-  - `pnpm --filter @lukarn/web build` succeeds with zero `legacyCss` (`findUnloweredDeclarations`)
-    errors, including zero unguarded `color-mix(` in compiled CSS.
+  - `pnpm --filter @lukarn/shared build && pnpm --filter @lukarn/web build` succeeds with zero
+    `legacyCss` (`findUnloweredDeclarations`) errors, including zero unguarded `color-mix(` in
+    compiled CSS.
   - `pnpm verify` passes, including DOM component tests under `packages/web/test/` (`cn`, `Button`
     default `type="button"` / `loading` / `asChild`, `Field` + `FieldControl` accessibility wiring
     on `Input`/`PasswordInput`/`Select.Trigger`, `Select` sentinel and `value={null}` reset
-    behavior, and `IdentitySection`-style nested `--color-accent*` overrides),
+    behavior, and `IdentitySection`-style nested `--color-accent*` + theme class overrides),
     `packages/server/test/shell.test.ts`, and updated `packages/web/test/theme.test.ts` (static
-    parity, `@theme inline` aliases, WCAG >= 4.5:1 numerical contrast assertions).
+    parity, `@theme inline` aliases, `:focus` fallback presence, and enumerated WCAG >= 4.5:1
+    numerical contrast assertions).
   - `pnpm test:e2e` passes without regression after global `styles.css` and `shell.ts` changes.
 - **Technical notes**:
   - Verify React 19 peer dependency compatibility and ref forwarding for all installed Tier 1
@@ -332,19 +364,24 @@ string`, `columns`, `renderMobileCard: (item: T) => ReactNode`, `toolbar?: React
   primitives (`Dialog`, `AlertDialog`, `ConfirmDialog`, `Sheet`, `DropdownMenu`, `Popover`,
   `Tooltip`, `IconButton`, `Tabs`, `Table`, `Toaster`/`toast`) and Tier 3 composed patterns
   (`PageHeader`, `EmptyState`, `ResponsiveDialog`, `AccountMenu`, `SettingRow`, `DataTableShell`)
-  under `packages/web/src/components/ui/next/`, add i18n accessibility labels to `messages-en.ts` /
-  `messages-fr.ts`, and mount root `TooltipProvider` + `Toaster` in `packages/web/src/App.tsx`.
+  under `packages/web/src/components/ui/next/`, add i18n accessibility labels (including Radix
+  Toast provider/viewport labels) to `messages-en.ts` / `messages-fr.ts`, and mount root
+  `TooltipProvider` + `Toaster` in `packages/web/src/App.tsx`.
 - **Temporary restrictions**: Existing pages and admin sections continue using their legacy
-  wrappers until `UIS-P3` swaps call sites cleanly.
+  wrappers until `UIS-P3` swaps call sites cleanly; viewport-dependent CSS layout checks (crossing
+  `md` in `ResponsiveDialog` and `DataTableShell` responsive hiding) are verified in real browsers
+  in `UIS-P3`.
 - **Acceptance**:
-  - `pnpm --filter @lukarn/web build` succeeds with zero `legacyCss` errors.
+  - `pnpm --filter @lukarn/shared build && pnpm --filter @lukarn/web build` succeeds with zero
+    `legacyCss` errors.
   - `pnpm verify` passes with DOM tests exercising `ConfirmDialog`/`AlertDialog` (Cancel initial
     focus, Escape idle-only, pending lock, inline error retention), `ResponsiveDialog` (single
-    mounted tree preserving draft and focus across `md` resize, optional description), `SettingRow`
-    disclosure mode (`value`, `invalid`, `autoFocus`, parent form submit), `DataTableShell`
-    loading/empty/desktop/mobile states, `AccountMenu` desktop `DropdownMenu` vs phone `Sheet` with
-    `menuitem`s, `IconButton` + `portalContainer` + Lightbox key `stopPropagation`, and `toast`
-    (`role="status"` / `role="alert"`).
+    mounted tree preserving draft and element identity across media-query changes, optional
+    description), `SettingRow` (horizontal vs `phoneOnly` passthrough/disclosure modes, `invalid`
+    auto-open & lock), `DataTableShell` (desktop/mobile/loading/empty render branches),
+    `AccountMenu` desktop `DropdownMenu` vs phone `Sheet` with `menuitem`s, `IconButton` +
+    `portalContainer` + Lightbox key `stopPropagation`, and `toast` (single polite/assertive Radix
+    announcer).
   - `pnpm test:e2e` passes without regression.
 - **Technical notes**:
   - Verify React 19 peer compatibility for all newly added Tier 2 `@radix-ui/react-*` packages.
@@ -358,14 +395,15 @@ string`, `columns`, `renderMobileCard: (item: T) => ReactNode`, `toolbar?: React
   `InvitePage`, `PairPage`, `SettingsPage`, `AdminPage`, `AlbumsPage`, `AlbumPage`, `SharePage`),
   `packages/web/src/components/` (`TopBar`, `AccountMenu`, `ShareModal`, `DateTimePicker`,
   `IdentityForm`, `DeviceLogin`, `AdminNav`, `Lightbox` menus/tooltips with dark `portalContainer`
-  on header controls and key precedence on all menus, gallery inline editors `CommentsPanel`,
-  `MediaCaption`, `AlbumDescription`, `SectionHeader` to `text-base md:text-sm`, and all
-  `components/admin/*` sections keeping `ROW_CLASS` list layouts under `Card` + switching `notify`
-  and `?oauth=` banners to `toast`). Update Playwright E2E selectors in `packages/e2e/specs/`
-  (`desktop.spec.ts`, `settings.spec.ts`, `admin.spec.ts`, `share.spec.ts`, `storage.spec.ts`,
-  `accounts.spec.ts`) for Radix `Select` comboboxes and `AlertDialog` roles, while keeping
-  `album.spec.ts`, `version.spec.ts`, and `member-invitations.spec.ts` assertions green. Delete
-  legacy files (`admin/ui.tsx`, `ConfirmDialog.tsx`, `ActionMenu.tsx`, `Toast.tsx`,
+  on header controls, `Sheet.tsx` capture-Escape coordination + `prefers-reduced-motion` instant
+  stop transition, gallery inline editors `CommentsPanel`, `MediaCaption`, `AlbumDescription`,
+  `SectionHeader` to `text-base md:text-sm`, and all `components/admin/*` sections keeping
+  `ROW_CLASS` list layouts under `Card` + switching `notify` and `?oauth=` banners to `toast` +
+  preserving inline errors on destructive `ConfirmDialog`s). Update Playwright E2E selectors in
+  `packages/e2e/specs/` (`desktop.spec.ts`, `settings.spec.ts`, `admin.spec.ts`, `share.spec.ts`,
+  `storage.spec.ts`, `accounts.spec.ts`) for Radix `Select` comboboxes and `AlertDialog` roles,
+  while keeping `album.spec.ts`, `version.spec.ts`, and `member-invitations.spec.ts` assertions
+  green. Delete legacy files (`admin/ui.tsx`, `ConfirmDialog.tsx`, `ActionMenu.tsx`, `Toast.tsx`,
   `components/PasswordInput.tsx`, `AppTopBar.tsx`, `LightboxChrome.tsx`, `AdminSectionHeader.tsx`,
   `ResponsiveDataList.tsx`, `ResponsiveSidePanel.tsx`, `SettingsShell.tsx`, and legacy
   `Tooltip.tsx`), while retaining `Sheet.tsx` for `Lightbox`, `BottomTabs`, and `AccountMenu`
@@ -377,11 +415,14 @@ string`, `columns`, `renderMobileCard: (item: T) => ReactNode`, `toolbar?: React
     across `packages/web/src/`.
   - Zero `zinc-*` or `light:*` colour utility overrides inside `packages/web/src/components/ui/`.
   - `pnpm verify` and `pnpm test:e2e` (Chromium desktop + WebKit phone) pass in full with zero
-    skipped tests, including phone `>= 16px` computed input font-size check and viewer dark
-    portal/Escape precedence check.
+    skipped tests, including: phone `>= 16px` computed input font-size check, nested
+    `IdentitySection` preview + dark viewer on light page computed `--color-ring` checks,
+    `ResponsiveDialog` resize-across-`md` focus/draft retention check, and 3-step viewer `Escape`
+    precedence (`menu -> sheet -> viewer`).
 - **Technical notes**:
   - Migrate `LoginPage.tsx` off `components/PasswordInput.tsx` and move gallery icon glyphs
     (`BellIcon`, `CommentIcon`, `InfoIcon`, `KebabIcon`, `StarIcon`) to `lucide-react` or dedicated
     gallery owners before deleting `Tooltip.tsx`.
   - Keep `Lightbox.tsx` two-stop `Sheet.tsx` nonmodal caption interaction, `BottomTabs.tsx` Search
-    sheet, and `AccountMenu.tsx` mobile `Sheet` untouched.
+    sheet, and `AccountMenu.tsx` mobile `Sheet` untouched aside from capture-Escape coordination and
+    reduced-motion instant stop commitment.

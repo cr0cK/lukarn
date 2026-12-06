@@ -44,8 +44,8 @@
         --color-primary-soft: var(--color-accent-soft);
         --color-primary-foreground: #08080a;
         --color-primary-hover-foreground: #ffffff;
-        --color-ring: var(--color-accent);
         --color-ring-fallback: var(--color-accent);
+        --color-ring: var(--color-ring-fallback);
       }
 
       :root[data-theme='dark'] {
@@ -2590,7 +2590,7 @@ Autumn trip across Brittany coast — curated family selects.</textarea>
       data-screen="Core Primitives"
       data-summary="aria-invalid, FieldError, busy submit & error Toast"
       data-label="Form validation & error notification"
-      data-route="/admin/accounts · validation"
+      data-route="Specimen · Form Validation"
       data-rules="aria-invalid, FieldError, Disabled/loading submit, Toaster error"
       data-kind="error"
     >
@@ -3216,7 +3216,7 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
       data-screen="Lukarn Patterns"
       data-summary="PageHeader, toolbar, uniform Table & row actions"
       data-label="DataTableShell — populated desktop view"
-      data-route="/admin/accounts"
+      data-route="Pattern specimen · DataTableShell"
       data-rules="PageHeader, DataTableShell, Table uniform rows, DropdownMenu"
       data-kind="happy"
     >
@@ -3741,7 +3741,7 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
       data-screen="Lukarn Patterns"
       data-summary="Skeleton loading placeholder & EmptyState fallback"
       data-label="DataTableShell — loading & empty states"
-      data-route="/admin/shares?filter=expired"
+      data-route="Pattern specimen · Empty &amp; Loading"
       data-rules="Skeleton, prefers-reduced-motion, EmptyState"
       data-kind="edge"
     >
@@ -3893,7 +3893,7 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
       data-screen="Mobile Adaptation"
       data-summary="390x844 phone PageHeader, card list, 40px CTAs & bottom Sheet"
       data-label="Mobile adaptation — 390x844 phone specimen"
-      data-route="/admin/accounts (viewport < 768px)"
+      data-route="Pattern specimen · Mobile Cards &amp; Sheet"
       data-rules="Mobile 5% scale, 40px stacked actions, Card list, Bottom Sheet safe-area"
       data-kind="happy"
     >
@@ -4160,9 +4160,11 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
           const baseLum = lum(rgb);
           const dimLum = lum(dimRgb);
           const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-          const surfaceLum = isLight ? 1 : lum([18, 18, 21]);
+          const bgLum = isLight ? lum([245, 245, 247]) : lum([11, 11, 13]);
+          const cardLum = isLight ? 1 : lum([18, 18, 21]);
+          const minSurfaceContrast = Math.min(contrast(baseLum, bgLum), contrast(baseLum, cardLum));
           const ringFallback =
-            contrast(baseLum, surfaceLum) < 3 ? (isLight ? '#14141a' : '#e8e8ee') : `#${clean}`;
+            minSurfaceContrast < 3 ? (isLight ? '#14141a' : '#e8e8ee') : `#${clean}`;
           return {
             accent: `#${clean}`,
             dim: `#${toHex(dimRgb)}`,
@@ -4189,8 +4191,8 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
         s.setProperty('--color-primary-soft', p.soft);
         s.setProperty('--color-primary-foreground', p.primaryFg);
         s.setProperty('--color-primary-hover-foreground', p.hoverFg);
-        s.setProperty('--color-ring', p.accent);
         s.setProperty('--color-ring-fallback', p.ringFallback);
+        s.setProperty('--color-ring', p.ringFallback);
         document.querySelectorAll('[data-brand]').forEach((b) => {
           b.setAttribute('aria-pressed', String(b.dataset.brand === hex));
         });
@@ -4368,6 +4370,16 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
           const scrim = document.getElementById(id);
           if (scrim) scrim.hidden = false;
           reopenModal.hidden = true;
+          if (id === 'stage-dialog') document.getElementById('dlg-label')?.focus();
+          else if (id === 'stage-alertdialog') scrim?.querySelector('.dialog-footer .btn-outline')?.focus();
+          else if (id === 'stage-sheet') document.getElementById('sheet-title')?.focus();
+          return;
+        }
+        if (e.target.id === 'stage-dialog' || e.target.id === 'stage-sheet') {
+          const id = e.target.id;
+          e.target.hidden = true;
+          const reopen = document.querySelector('[data-reopen-modal="' + id + '"]');
+          if (reopen) { reopen.hidden = false; reopen.focus(); }
           return;
         }
         const mobClose = e.target.closest('[data-mobile-close-sheet]');
@@ -4451,11 +4463,6 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
             if (reopen) { reopen.hidden = false; reopen.focus(); }
             return;
           }
-          document.querySelectorAll('.stage-scrim:not([hidden]), .sheet-stage:not([hidden])').forEach((scrim) => {
-            scrim.hidden = true;
-            const reopen = document.querySelector('[data-reopen-modal="' + scrim.id + '"]');
-            if (reopen) reopen.hidden = false;
-          });
           return;
         }
         const combo = e.target.closest('[role="combobox"]');
