@@ -395,7 +395,7 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 7px;
+        gap: 8px;
         height: var(--control-h-md);
         padding: 0 14px;
         border-radius: var(--radius-md);
@@ -418,9 +418,20 @@
         flex-shrink: 0;
       }
 
+      .chevron {
+        width: 14px;
+        height: 14px;
+        flex-shrink: 0;
+        transition: transform 150ms ease;
+      }
+
+      [aria-expanded='true'] .chevron {
+        transform: rotate(180deg);
+      }
+
       .btn-sm {
         height: var(--control-h-sm);
-        padding: 0 11px;
+        padding: 0 12px;
         font-size: var(--text-sm);
       }
 
@@ -963,6 +974,45 @@
         overflow: hidden;
       }
 
+      .floating-stage {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        min-height: 236px;
+        overflow: visible;
+      }
+
+      .floating-slot {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+      }
+
+      .floating-slot-popover {
+        max-width: 240px;
+      }
+
+      .floating-slot-menu {
+        max-width: 210px;
+      }
+
+      .floating-anchor {
+        position: relative;
+        display: inline-flex;
+        flex-direction: column;
+        align-items: flex-start;
+      }
+
+      .floating-anchor > .floating-surface {
+        position: absolute;
+        left: 0;
+        top: calc(100% + 6px);
+        z-index: 15;
+      }
+
       .stage-scrim {
         background: var(--scrim);
         border-radius: var(--radius-md);
@@ -972,6 +1022,7 @@
       }
 
       .dialog-box {
+        position: relative;
         width: 100%;
         max-width: 400px;
         background: var(--color-card);
@@ -991,9 +1042,27 @@
         gap: 12px;
       }
 
+      .dialog-head > div {
+        flex: 1;
+        min-width: 0;
+      }
+
       .dialog-title {
         font-size: var(--text-base);
         font-weight: 600;
+        line-height: 1.45;
+        padding-right: 32px;
+      }
+
+      .modal-close {
+        position: absolute;
+        top: 16px;
+        right: 14px;
+      }
+
+      .mobile-sheet .modal-close {
+        top: 20px;
+        right: 12px;
       }
 
       .dialog-desc {
@@ -1021,6 +1090,7 @@
       }
 
       .sheet-desktop {
+        position: relative;
         width: 340px;
         max-width: 100%;
         background: var(--color-card);
@@ -1295,6 +1365,7 @@
       }
 
       .mobile-sheet {
+        position: relative;
         width: 100%;
         background: var(--color-card);
         border-top: 1px solid var(--color-border);
@@ -1584,6 +1655,20 @@
         font-size: 11px;
         cursor: pointer;
       }
+      .nav-toggle .chevron {
+        width: 14px;
+        height: 14px;
+        flex-shrink: 0;
+        transition: transform 150ms ease;
+      }
+      .nav-toggle[aria-expanded='true'] .chevron {
+        transform: rotate(180deg);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .nav-toggle .chevron {
+          transition-duration: 0.001ms;
+        }
+      }
       @media (max-width: 767px) {
         body.viewer {
           flex-direction: column;
@@ -1615,7 +1700,7 @@
         .nav-toggle {
           display: inline-flex;
           align-items: center;
-          gap: 4px;
+          gap: 8px;
         }
         header {
           flex-wrap: wrap;
@@ -2274,12 +2359,15 @@
                   >
                     <span data-select-value>Google Drive (Service Account)</span>
                     <svg
+                      class="chevron"
                       viewBox="0 0 24 24"
-                      width="16"
-                      height="16"
+                      width="14"
+                      height="14"
                       fill="none"
                       stroke="currentColor"
                       stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
                       aria-hidden="true"
                     >
                       <path d="m6 9 6 6 6-6" />
@@ -2437,12 +2525,15 @@ Autumn trip across Brittany coast — curated family selects.</textarea>
                   >
                     <span data-select-value>30 days</span>
                     <svg
+                      class="chevron"
                       viewBox="0 0 24 24"
                       width="14"
                       height="14"
                       fill="none"
                       stroke="currentColor"
                       stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
                       aria-hidden="true"
                     >
                       <path d="m6 9 6 6 6-6" />
@@ -2768,8 +2859,8 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
 
             <div class="grid-3">
               <!-- Tooltip specimen -->
-              <div class="stage stack-md" style="justify-items: center; align-content: center">
-                <div class="tooltip-anchor" data-open="true">
+              <div class="stage floating-stage">
+                <div class="tooltip-anchor" data-open="true" style="margin-top: 22px">
                   <span class="tooltip-bubble" role="tooltip" id="copy-tip">Copy share link</span>
                   <button
                     type="button"
@@ -2793,50 +2884,118 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
               </div>
 
               <!-- Popover specimen -->
-              <div class="stage stack-sm" style="justify-items: center">
-                <button
-                  type="button"
-                  class="btn btn-outline btn-sm"
-                  aria-expanded="true"
-                  data-stage-toggle="stage-popover"
-                >
-                  Expiry: 14 Dec 2026
-                </button>
-                <div
-                  class="floating-surface"
-                  id="stage-popover"
-                  style="padding: 12px; width: 100%; max-width: 240px"
-                >
-                  <div class="text-xs" style="font-weight: 600; margin-bottom: 8px">
-                    Link expiration
-                  </div>
-                  <div class="row" style="gap: 6px">
-                    <button type="button" class="btn btn-secondary btn-sm">7 days</button>
-                    <button type="button" class="btn btn-primary btn-sm">30 days</button>
-                    <button type="button" class="btn btn-outline btn-sm">Never</button>
+              <div class="stage floating-stage">
+                <div class="floating-slot floating-slot-popover">
+                  <div class="floating-anchor">
+                    <button
+                      type="button"
+                      id="stage-popover-trigger"
+                      class="btn btn-outline btn-sm"
+                      aria-haspopup="dialog"
+                      aria-expanded="true"
+                      aria-controls="stage-popover"
+                      data-stage-toggle="stage-popover"
+                    >
+                      <span data-popover-label>Expiry: 30 days</span>
+                      <svg
+                        class="chevron"
+                        viewBox="0 0 24 24"
+                        width="14"
+                        height="14"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="m6 9 6 6 6-6" />
+                      </svg>
+                    </button>
+                    <div
+                      class="floating-surface"
+                      id="stage-popover"
+                      role="dialog"
+                      aria-label="Link expiration"
+                      style="padding: 12px; width: 240px"
+                    >
+                      <div class="text-xs" style="font-weight: 600; margin-bottom: 8px">
+                        Link expiration
+                      </div>
+                      <div class="row" style="gap: 6px">
+                        <button
+                          type="button"
+                          class="btn btn-secondary btn-sm"
+                          data-popover-opt="7 days"
+                        >
+                          7 days
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-primary btn-sm"
+                          data-popover-opt="30 days"
+                        >
+                          30 days
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-outline btn-sm"
+                          data-popover-opt="Never"
+                        >
+                          Never
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
                 <span class="text-xs muted">Popover</span>
               </div>
 
               <!-- DropdownMenu specimen -->
-              <div class="stage stack-sm" style="justify-items: center">
-                <button
-                  type="button"
-                  class="btn btn-outline btn-sm"
-                  aria-haspopup="menu"
-                  aria-expanded="true"
-                  data-stage-toggle="stage-menu"
-                >
-                  Row actions ▾
-                </button>
-                <div class="floating-surface menu-list" id="stage-menu" role="menu">
-                  <button type="button" class="menu-item" role="menuitem">Open album</button>
-                  <button type="button" class="menu-item" role="menuitem">Copy share link</button>
-                  <hr class="separator" style="margin: 3px 0" />
-                  <button type="button" class="menu-item danger" role="menuitem">
-                    Revoke access
-                  </button>
+              <div class="stage floating-stage">
+                <div class="floating-slot floating-slot-menu">
+                  <div class="floating-anchor">
+                    <button
+                      type="button"
+                      id="stage-menu-trigger"
+                      class="btn btn-outline btn-sm"
+                      aria-haspopup="menu"
+                      aria-expanded="true"
+                      aria-controls="stage-menu"
+                      data-stage-toggle="stage-menu"
+                    >
+                      <span>Row actions</span>
+                      <svg
+                        class="chevron"
+                        viewBox="0 0 24 24"
+                        width="14"
+                        height="14"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="m6 9 6 6 6-6" />
+                      </svg>
+                    </button>
+                    <div
+                      class="floating-surface menu-list"
+                      id="stage-menu"
+                      role="menu"
+                      aria-labelledby="stage-menu-trigger"
+                    >
+                      <button type="button" class="menu-item" role="menuitem">Open album</button>
+                      <button type="button" class="menu-item" role="menuitem">
+                        Copy share link
+                      </button>
+                      <hr class="separator" style="margin: 3px 0" />
+                      <button type="button" class="menu-item danger" role="menuitem">
+                        Revoke access
+                      </button>
+                    </div>
+                  </div>
                 </div>
                 <span class="text-xs muted">DropdownMenu</span>
               </div>
@@ -2872,23 +3031,23 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                       Visitors can browse this album without an account.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    class="btn btn-ghost btn-icon-sm"
-                    aria-label="Close dialog"
-                    data-close-modal="stage-dialog"
-                  >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      aria-hidden="true"
-                    >
-                      <path d="M18 6 6 18M6 6l12 12" />
-                    </svg>
-                  </button>
                 </div>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-icon-sm modal-close"
+                  aria-label="Close dialog"
+                  data-close-modal="stage-dialog"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    aria-hidden="true"
+                  >
+                    <path d="M18 6 6 18M6 6l12 12" />
+                  </svg>
+                </button>
                 <div class="field">
                   <label class="field-label" for="dlg-label">Link label</label>
                   <input id="dlg-label" class="input" value="Family holiday photos" />
@@ -2976,23 +3135,23 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                       <h3 class="dialog-title">Album properties</h3>
                       <p class="dialog-desc">Side-over inspector anchored right on desktop.</p>
                     </div>
-                    <button
-                      type="button"
-                      class="btn btn-ghost btn-icon-sm"
-                      aria-label="Close sheet"
-                      data-close-modal="stage-sheet"
-                    >
-                      <svg
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        aria-hidden="true"
-                      >
-                        <path d="M18 6 6 18M6 6l12 12" />
-                      </svg>
-                    </button>
                   </div>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-icon-sm modal-close"
+                    aria-label="Close sheet"
+                    data-close-modal="stage-sheet"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      aria-hidden="true"
+                    >
+                      <path d="M18 6 6 18M6 6l12 12" />
+                    </svg>
+                  </button>
                   <hr class="separator" />
                   <div class="field">
                     <label class="field-label" for="sheet-title">Album title</label>
@@ -3868,23 +4027,23 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
                     Bottom Sheet (&lt; md) with safe-area bottom inset.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  class="btn btn-ghost btn-icon"
-                  aria-label="Close sheet"
-                  data-mobile-close-sheet
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    aria-hidden="true"
-                  >
-                    <path d="M18 6 6 18M6 6l12 12" />
-                  </svg>
-                </button>
               </div>
+              <button
+                type="button"
+                class="btn btn-ghost btn-icon modal-close"
+                aria-label="Close sheet"
+                data-mobile-close-sheet
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  aria-hidden="true"
+                >
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
               <div class="field">
                 <label class="field-label" for="mobile-email">Email address</label>
                 <input
@@ -3952,7 +4111,7 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
           `
     <aside><div class="head"><div><h1>${esc(code)} mockup</h1>
       <p>${ordered.length} states · ← → to browse · click Flow to highlight transitions</p></div>
-      <button type="button" class="nav-toggle" data-act="toggle-nav" aria-expanded="false">States ▾</button></div>
+      <button type="button" class="nav-toggle" data-act="toggle-nav" aria-expanded="false"><span>States</span><svg class="chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></button></div>
       <nav></nav></aside>
     <main><header>
       <button data-act="prev">‹ Previous</button><button data-act="next">Next ›</button>
@@ -4073,11 +4232,18 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
         if (countEl) countEl.textContent = visible + ' shown';
       }
 
-      function closeAllMenus() {
+      function closeAllMenus(keepStageId) {
         document.querySelectorAll('[data-row-menu]').forEach((m) => { m.hidden = true; });
         document.querySelectorAll('[data-row-menu-btn]').forEach((b) => { b.setAttribute('aria-expanded', 'false'); });
         document.querySelectorAll('[data-select-list]').forEach((l) => { l.hidden = true; });
         document.querySelectorAll('[data-select-btn]').forEach((b) => { b.setAttribute('aria-expanded', 'false'); });
+        document.querySelectorAll('[data-stage-toggle]').forEach((b) => {
+          const id = b.dataset.stageToggle;
+          if (id === keepStageId) return;
+          const panel = document.getElementById(id);
+          if (panel) panel.hidden = true;
+          b.setAttribute('aria-expanded', 'false');
+        });
       }
 
       document.addEventListener('input', (e) => {
@@ -4135,6 +4301,7 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
         }
         const tab = e.target.closest('[data-tab-target]');
         if (tab) {
+          closeAllMenus();
           const list = tab.closest('[role="tablist"]');
           if (list) list.querySelectorAll('[role="tab"]').forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
           document.querySelectorAll('[data-tab-panel]').forEach((p) => { p.hidden = p.id !== tab.dataset.tabTarget; });
@@ -4149,11 +4316,41 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
         }
         const stageTog = e.target.closest('[data-stage-toggle]');
         if (stageTog) {
-          const target = document.getElementById(stageTog.dataset.stageToggle);
+          const id = stageTog.dataset.stageToggle;
+          const target = document.getElementById(id);
           if (target) {
-            target.hidden = !target.hidden;
-            stageTog.setAttribute('aria-expanded', String(!target.hidden));
+            const nextOpen = target.hidden;
+            closeAllMenus(id);
+            target.hidden = !nextOpen;
+            stageTog.setAttribute('aria-expanded', String(nextOpen));
+            if (nextOpen && target.getAttribute('role') === 'menu') {
+              target.querySelector('[role="menuitem"]')?.focus();
+            }
           }
+          return;
+        }
+        const popOpt = e.target.closest('[data-popover-opt]');
+        if (popOpt) {
+          const pop = popOpt.closest('#stage-popover');
+          pop?.querySelectorAll('[data-popover-opt]').forEach((btn) => {
+            btn.classList.remove('btn-primary', 'btn-secondary', 'btn-outline');
+            btn.classList.add(btn === popOpt ? 'btn-primary' : 'btn-outline');
+          });
+          const lbl = document.querySelector('[data-popover-label]');
+          if (lbl) lbl.textContent = 'Expiry: ' + popOpt.dataset.popoverOpt;
+          const trig = document.getElementById('stage-popover-trigger');
+          if (pop) pop.hidden = true;
+          trig?.setAttribute('aria-expanded', 'false');
+          trig?.focus();
+          return;
+        }
+        const stageItem = e.target.closest('#stage-menu [role="menuitem"]');
+        if (stageItem && !stageItem.closest('[data-goto]')) {
+          const menu = document.getElementById('stage-menu');
+          const trig = document.getElementById('stage-menu-trigger');
+          if (menu) menu.hidden = true;
+          trig?.setAttribute('aria-expanded', 'false');
+          trig?.focus();
           return;
         }
         const closeModal = e.target.closest('[data-close-modal]');
@@ -4220,7 +4417,7 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
           }
           return;
         }
-        if (!e.target.closest('[data-row-menu]') && !e.target.closest('.select-box')) {
+        if (!e.target.closest('[data-row-menu]') && !e.target.closest('.select-box') && !e.target.closest('.floating-anchor')) {
           closeAllMenus();
         }
         const t = e.target.closest('[data-goto]');
@@ -4232,8 +4429,13 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
       document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
           const openSelect = e.target.closest('.select-box')?.querySelector('[data-select-btn][aria-expanded="true"]');
+          const activeStageAnchor = e.target.closest('.floating-anchor');
+          const activeStageTrigger = activeStageAnchor?.querySelector('[data-stage-toggle][aria-expanded="true"]');
+          const anyOpenStage = !activeStageTrigger && document.querySelector('[data-stage-toggle][aria-expanded="true"]');
           closeAllMenus();
           if (openSelect) { openSelect.focus(); return; }
+          if (activeStageTrigger) { activeStageTrigger.focus(); return; }
+          if (anyOpenStage) { anyOpenStage.focus(); return; }
           const mobScrim = document.getElementById('mobile-sheet-scrim');
           if (mobScrim && !mobScrim.hidden) {
             mobScrim.hidden = true;
@@ -4305,7 +4507,21 @@ Welcome to the Lukarn family photo archive — please review the onboarding inst
           next?.focus();
           return;
         }
-        if (/^Arrow/.test(e.key) && !e.target.closest('input,textarea,select,[contenteditable],[role="tablist"],[role="menu"],[role="combobox"],[role="listbox"]')) {
+        const menuTrig = e.target.closest('[data-stage-toggle]');
+        if (menuTrig && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+          e.preventDefault();
+          const id = menuTrig.dataset.stageToggle;
+          const panel = document.getElementById(id);
+          if (panel && id === 'stage-menu') {
+            closeAllMenus('stage-menu');
+            panel.hidden = false;
+            menuTrig.setAttribute('aria-expanded', 'true');
+            const items = [...panel.querySelectorAll('[role="menuitem"]')];
+            (e.key === 'ArrowUp' ? items[items.length - 1] : items[0])?.focus();
+          }
+          return;
+        }
+        if (/^Arrow/.test(e.key) && !e.target.closest('input,textarea,select,[contenteditable],[role="tablist"],[role="menu"],[role="combobox"],[role="listbox"],[data-stage-toggle],[data-row-menu-btn]')) {
           e.preventDefault();
           parent.postMessage({ mockupKey: e.key }, '*');
         }
