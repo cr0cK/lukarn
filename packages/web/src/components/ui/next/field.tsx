@@ -267,16 +267,21 @@ function normalizeRenderableNode(value: ReactNode | undefined): {
     return { hasContent: true, node: cloneElement(value, undefined, normalized.node) };
   }
   if (typeof value !== 'string' && isIterableNode(value)) {
-    const isOneShotIterator = typeof (value as { next?: unknown }).next === 'function';
-    if (isOneShotIterator) {
-      const cached = normalizedIteratorCache.get(value);
+    const iterator = value[Symbol.iterator]();
+    if (iterator && typeof iterator === 'object') {
+      const cached = normalizedIteratorCache.get(iterator);
       if (cached) return cached;
+      const items: ReactNode[] = [];
+      for (;;) {
+        const step = iterator.next();
+        if (step.done) break;
+        items.push(step.value);
+      }
+      const result = normalizeRenderableNode(items);
+      normalizedIteratorCache.set(iterator, result);
+      return result;
     }
-    const result = normalizeRenderableNode(Array.from(value));
-    if (isOneShotIterator) {
-      normalizedIteratorCache.set(value, result);
-    }
-    return result;
+    return normalizeRenderableNode(Array.from(value));
   }
   return { hasContent: true, node: value };
 }

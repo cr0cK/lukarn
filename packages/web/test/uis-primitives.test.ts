@@ -10,7 +10,7 @@ import {
   uisPaletteProperties,
 } from '@lukarn/shared';
 import { JSDOM } from 'jsdom';
-import { type CSSProperties, createElement as h, createRef, Fragment } from 'react';
+import { type CSSProperties, createElement as h, createRef, Fragment, StrictMode } from 'react';
 import { compile as compileTailwind } from 'tailwindcss';
 import { findUnloweredDeclarations, lowerForLegacyEngines } from '../tools/legacy-css';
 
@@ -325,6 +325,25 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     );
     assert.equal(document.getElementById('num-err-description'), null);
     assert.equal(getByRole('alert').textContent, 'Fallback error');
+
+    const wrappedDesc = { [Symbol.iterator]: () => textGenerator('Wrapped hint') };
+    const wrappedErr = { [Symbol.iterator]: () => textGenerator('Wrapped error') };
+    rerender(
+      h(
+        StrictMode,
+        null,
+        h(
+          Field,
+          { id: 'num-err', error: 'Fallback error' },
+          h(FieldLabel, null, 'Count'),
+          h(FieldControl, null, h(Input)),
+          h(FieldDescription, null, wrappedDesc),
+          h(FieldError, null, wrappedErr),
+        ),
+      ),
+    );
+    assert.equal(document.getElementById('num-err-description')?.textContent, 'Wrapped hint');
+    assert.equal(getByRole('alert').textContent, 'Wrapped error');
   });
 
   it('keeps keyboard focus outline on invalid inputs and uses local --color-accent-soft', () => {
@@ -451,9 +470,9 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     assert.equal(allOption.className.includes('outline-none'), false);
     assert.ok(allOption.className.includes('focus-visible:outline-ring'));
     assert.ok(allOption.className.includes('focus:outline-ring'));
-    assert.ok(
-      allOption.className.includes('focus-visible:shadow-[inset_0_0_0_4px_var(--color-card)]'),
-    );
+    assert.ok(allOption.className.includes('focus:shadow-[inset_0_0_0_4px_var(--color-card)]'));
+    assert.ok(allOption.className.includes('[&:focus:not(:focus-visible)]:shadow-none'));
+    assert.ok(allOption.className.includes('focus:-outline-offset-3'));
     assert.ok(allOption.className.includes('focus-visible:-outline-offset-3'));
     assert.ok(
       document.activeElement === summerOption,
@@ -660,6 +679,8 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
       'outline-accent',
       'shadow-popover',
       'shadow-dialog',
+      'md:shadow-popover',
+      'md:shadow-none',
       'ring-2',
     ]);
     const lowered = lowerForLegacyEngines(compiled);
@@ -668,7 +689,7 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
     // Verify `@theme inline` expanded brand utilities directly to `--color-accent*`,
     // mobile base input sizing stays behind `.text-xl`, pointer-focus outline reset
     // stays at (0, 1, 0) before `.outline` / `.outline-accent` utilities, and
-    // shadow utilities defer to theme-scoped `--shadow-*` via Tailwind's `--tw-shadow` stack.
+    // shadow utilities defer to theme-scoped `--elevation-*` via Tailwind's `--tw-shadow` stack.
     assert.match(lowered, /\.bg-primary\{background-color:var\(--color-accent\)\}/);
     assert.match(lowered, /\.text-primary-foreground\{color:var\(--color-accent-primary-ink\)\}/);
     assert.ok(lowered.includes('var(--color-accent-soft)'));
@@ -681,12 +702,14 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
     assert.ok(resetIdx >= 0 && resetIdx < lowered.indexOf('.outline{'));
     assert.match(
       lowered,
-      /\.shadow-popover\{[^}]*--tw-shadow:var\(--shadow-popover\)[^}]*var\(--tw-ring-shadow\),\s*var\(--tw-shadow\)/,
+      /\.shadow-popover\{[^}]*--tw-shadow:var\(--elevation-popover\)[^}]*var\(--tw-ring-shadow\),\s*var\(--tw-shadow\)/,
     );
     assert.match(
       lowered,
-      /\.shadow-dialog\{[^}]*--tw-shadow:var\(--shadow-dialog\)[^}]*var\(--tw-ring-shadow\),\s*var\(--tw-shadow\)/,
+      /\.shadow-dialog\{[^}]*--tw-shadow:var\(--elevation-dialog\)[^}]*var\(--tw-ring-shadow\),\s*var\(--tw-shadow\)/,
     );
+    assert.match(lowered, /\.md\\:shadow-popover\{[^}]*--tw-shadow:var\(--elevation-popover\)/);
+    assert.ok(lowered.indexOf('.shadow-popover{') < lowered.indexOf('.md\\:shadow-none{'));
 
     const ringDarkRule = /\.theme-dark\{[^}]*\}/.exec(lowered)?.[0];
     const ringLightRule = /\.theme-light\{[^}]*\}/.exec(lowered)?.[0];

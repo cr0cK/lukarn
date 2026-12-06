@@ -331,6 +331,8 @@ function scanAtLayerRules(
   let out = '';
   let i = 0;
   let atStatementStart = true;
+  let parenDepth = 0;
+  let bracketDepth = 0;
 
   while (i < css.length) {
     const c = css[i]!;
@@ -366,6 +368,8 @@ function scanAtLayerRules(
       }
     }
     if (
+      parenDepth === 0 &&
+      bracketDepth === 0 &&
       atStatementStart &&
       c === '@' &&
       css.startsWith('@layer', i) &&
@@ -396,8 +400,22 @@ function scanAtLayerRules(
     }
 
     out += c;
-    if (c === '{' || c === '}' || c === ';') atStatementStart = true;
-    else if (!/\s/.test(c)) atStatementStart = false;
+    if (c === '(') {
+      parenDepth++;
+      atStatementStart = false;
+    } else if (c === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+      atStatementStart = false;
+    } else if (c === '[') {
+      bracketDepth++;
+      atStatementStart = false;
+    } else if (c === ']') {
+      bracketDepth = Math.max(0, bracketDepth - 1);
+      atStatementStart = false;
+    } else if (parenDepth === 0 && bracketDepth === 0) {
+      if (c === '{' || c === '}' || c === ';') atStatementStart = true;
+      else if (!/\s/.test(c)) atStatementStart = false;
+    }
     i++;
   }
 
@@ -473,11 +491,6 @@ function blankCssStringsAndComments(css: string): string {
   let i = 0;
   while (i < css.length) {
     const c = css[i]!;
-    if (c === '\\') {
-      out += c + (css[i + 1] ?? '');
-      i += 2;
-      continue;
-    }
     if (c === '/' && css[i + 1] === '*') {
       const close = css.indexOf('*/', i + 2);
       out += ' ';
@@ -490,11 +503,16 @@ function blankCssStringsAndComments(css: string): string {
       i = end + 1;
       continue;
     }
-    if (c === 'u' || c === 'U') {
+    if (c === 'u' || c === 'U' || c === '\\') {
       const urlEnd = endOfUnquotedUrl(css, i);
       if (urlEnd !== null) {
         out += 'url()';
         i = urlEnd + 1;
+        continue;
+      }
+      if (c === '\\') {
+        out += c + (css[i + 1] ?? '');
+        i += 2;
         continue;
       }
     }

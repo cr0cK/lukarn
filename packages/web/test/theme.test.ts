@@ -65,7 +65,14 @@ function staticTokens(source: string, opening: string): Map<string, string> {
   const all = declarations(source, opening);
   const out = new Map<string, string>();
   for (const [name, value] of all) {
-    if (name.startsWith('--color-accent') || name === '--color-ring') continue;
+    if (
+      name.startsWith('--color-accent') ||
+      name === '--color-ring' ||
+      name === '--shadow-popover' ||
+      name === '--shadow-dialog'
+    ) {
+      continue;
+    }
     out.set(name, value);
   }
   return out;
@@ -126,8 +133,13 @@ describe('the ramps in styles.css', () => {
     assert.deepEqual([...themeStatic], [...darkStatic]);
     assert.deepEqual([...darkStatic.keys()], [...lightStatic.keys()]);
 
-    // `--color-ring` is declared in all three blocks.
+    // `--color-ring` is declared in all three blocks; `--shadow-*` aliases `--elevation-*`.
     assert.equal(declarations(css, '@theme {').get('--color-ring'), '#eb2020');
+    for (const block of ['.theme-dark {', '.theme-light {']) {
+      const decls = declarations(css, block);
+      assert.equal(decls.get('--shadow-popover'), 'var(--elevation-popover)');
+      assert.equal(decls.get('--shadow-dialog'), 'var(--elevation-dialog)');
+    }
     assert.equal(
       declarations(css, '.theme-dark {').get('--color-ring'),
       'var(--color-accent-ring-dark)',
@@ -162,6 +174,8 @@ describe('the ramps in styles.css', () => {
       inlineDecls.get('--color-primary-hover-foreground'),
       'var(--color-accent-dim-ink)',
     );
+    assert.equal(inlineDecls.get('--shadow-popover'), 'var(--elevation-popover)');
+    assert.equal(inlineDecls.get('--shadow-dialog'), 'var(--elevation-dialog)');
 
     const themeDecls = declarations(css, '@theme {');
     const expected = {
