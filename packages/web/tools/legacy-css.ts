@@ -245,7 +245,8 @@ function accoladeFermante(css: string, ouverture: number): number {
   let profondeur = 0;
   for (let i = ouverture; i < css.length; i++) {
     const c = css[i];
-    if (c === '"' || c === "'") i = finDeChaine(css, i);
+    if (c === '\\') i++;
+    else if (c === '"' || c === "'") i = finDeChaine(css, i);
     else if (c === '{') profondeur++;
     else if (c === '}' && --profondeur === 0) return i;
   }

@@ -229,8 +229,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     assert.equal(input.hasAttribute('aria-describedby'), false);
   });
 
-  it('renders FieldError numeric zero consistently with aria-invalid and aria-describedby', () => {
-    const { getByLabelText, getByRole } = render(
+  it('renders FieldError numeric zero consistently and treats boolean children as absent', () => {
+    const { getByLabelText, getByRole, rerender } = render(
       h(
         Field,
         { id: 'num-err' },
@@ -243,6 +243,17 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     assert.equal(input.getAttribute('aria-invalid'), 'true');
     assert.equal(input.getAttribute('aria-describedby'), 'num-err-error');
     assert.equal(getByRole('alert').textContent, '0');
+
+    rerender(
+      h(
+        Field,
+        { id: 'num-err', error: 'Fallback error' },
+        h(FieldLabel, null, 'Count'),
+        h(FieldControl, null, h(Input)),
+        h(FieldError, null, true),
+      ),
+    );
+    assert.equal(getByRole('alert').textContent, 'Fallback error');
   });
 
   it('keeps keyboard focus outline on invalid inputs and uses local --color-accent-soft', () => {

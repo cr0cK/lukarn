@@ -210,7 +210,7 @@ export function FieldDescription({
 }: FieldDescriptionProps): ReactElement | null {
   const ctx = useFieldState('FieldDescription');
   const actions = useFieldActions('FieldDescription');
-  const hasContent = children !== null && children !== undefined && children !== false;
+  const hasContent = hasRenderableContent(children);
   const effectiveId = id ?? ctx.descriptionId;
 
   useLayoutEffect(() => {
@@ -236,7 +236,7 @@ export function FieldDescription({
 export type FieldErrorProps = HTMLAttributes<HTMLParagraphElement>;
 
 function hasRenderableContent(value: ReactNode | undefined): boolean {
-  return value !== null && value !== undefined && value !== false && value !== '';
+  return value !== null && value !== undefined && typeof value !== 'boolean' && value !== '';
 }
 
 /** Validation error message linked via `aria-describedby` and rendered in `--color-destructive-text`. */
