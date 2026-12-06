@@ -376,6 +376,42 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     );
     assert.equal(document.getElementById('num-err-description')?.textContent, 'Callable hint');
     assert.equal(getByRole('alert').textContent, 'Callable error');
+
+    let currentHint = 'Old hint';
+    let cursorDone = false;
+    const reusableCursor = Object.assign(() => undefined, {
+      next(): IteratorResult<string> {
+        if (cursorDone) return { done: true, value: undefined };
+        cursorDone = true;
+        return { done: false, value: currentHint };
+      },
+    });
+    const reusableIterable: Iterable<string> = {
+      [Symbol.iterator]() {
+        cursorDone = false;
+        return reusableCursor;
+      },
+    };
+    const renderReusable = (hint: string) => {
+      currentHint = hint;
+      rerender(
+        h(
+          StrictMode,
+          null,
+          h(
+            Field,
+            { id: 'num-err' },
+            h(FieldLabel, null, 'Count'),
+            h(FieldControl, null, h(Input)),
+            h(FieldDescription, null, reusableIterable),
+          ),
+        ),
+      );
+    };
+    renderReusable('Old hint');
+    assert.equal(document.getElementById('num-err-description')?.textContent, 'Old hint');
+    renderReusable('New hint');
+    assert.equal(document.getElementById('num-err-description')?.textContent, 'New hint');
   });
 
   it('keeps keyboard focus outline on invalid inputs and uses local --color-accent-soft', () => {

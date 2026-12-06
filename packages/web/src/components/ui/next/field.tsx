@@ -268,20 +268,23 @@ function normalizeRenderableNode(value: ReactNode | undefined): {
   }
   if (typeof value !== 'string' && isIterableNode(value)) {
     const iterator = value[Symbol.iterator]();
-    if ((typeof iterator === 'object' && iterator !== null) || typeof iterator === 'function') {
+    const isCacheableKey =
+      (typeof iterator === 'object' && iterator !== null) || typeof iterator === 'function';
+    const items: ReactNode[] = [];
+    for (;;) {
+      const step = iterator.next();
+      if (step.done) break;
+      items.push(step.value);
+    }
+    if (items.length === 0 && isCacheableKey) {
       const cached = normalizedIteratorCache.get(iterator);
       if (cached) return cached;
-      const items: ReactNode[] = [];
-      for (;;) {
-        const step = iterator.next();
-        if (step.done) break;
-        items.push(step.value);
-      }
-      const result = normalizeRenderableNode(items);
-      normalizedIteratorCache.set(iterator, result);
-      return result;
     }
-    return normalizeRenderableNode(Array.from(value));
+    const result = normalizeRenderableNode(items);
+    if (isCacheableKey) {
+      normalizedIteratorCache.set(iterator, result);
+    }
+    return result;
   }
   return { hasContent: true, node: value };
 }

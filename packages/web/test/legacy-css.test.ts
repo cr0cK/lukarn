@@ -175,6 +175,13 @@ describe('stylesheet lowering', () => {
     assert.equal(flattenLayers(braceValueWithLayer), braceValueWithLayer);
     assert.equal(lowerForLegacyEngines(braceValueWithLayer), braceValueWithLayer);
     assert.deepEqual(findUnloweredDeclarations(braceValueWithLayer), []);
+
+    const escapedCustomProp = '.a{\\2d -x:{a;@layer data;};color:red}';
+    assert.equal(flattenLayers(escapedCustomProp), escapedCustomProp);
+    assert.deepEqual(findUnloweredDeclarations(escapedCustomProp), []);
+
+    const negatedSupportsQuery = '@supports not (color:color-mix(in srgb,red,blue)){.a{color:red}}';
+    assert.deepEqual(findUnloweredDeclarations(negatedSupportsQuery), []);
   });
 });
 

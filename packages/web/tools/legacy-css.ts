@@ -360,6 +360,23 @@ function scanAtLayerRules(
       atStatementStart = false;
       continue;
     }
+    if (
+      atStatementStart &&
+      parenDepth === 0 &&
+      bracketDepth === 0 &&
+      valueBraceDepth === 0 &&
+      (c === '-' || c === '\\')
+    ) {
+      const first = readCssIdentChar(css, i);
+      const second = first?.ch === '-' ? readCssIdentChar(css, first.next) : null;
+      if (second?.ch === '-') {
+        inCustomPropDecl = true;
+        out += css.slice(i, second.next);
+        i = second.next;
+        atStatementStart = false;
+        continue;
+      }
+    }
     if (c === 'u' || c === 'U' || c === '\\') {
       const urlEnd = endOfUnquotedUrl(css, i);
       if (urlEnd !== null) {
@@ -444,9 +461,7 @@ function scanAtLayerRules(
         inCustomPropDecl = false;
         inCustomPropValue = false;
       } else {
-        if (atStatementStart && c === '-' && css[i + 1] === '-') {
-          inCustomPropDecl = true;
-        } else if (inCustomPropDecl && c === ':') {
+        if (inCustomPropDecl && c === ':') {
           inCustomPropValue = true;
         }
         if (!/\s/.test(c)) atStatementStart = false;
@@ -586,7 +601,9 @@ function stripGuardedColorMixBlocks(css: string): string {
       i = accoladeFermante(css, brace) + 1;
       continue;
     }
-    out += css.slice(i, brace + 1);
+    // Strip the `@supports` feature-query prelude so `color-mix()` in non-guard
+    // queries (e.g. `@supports not (color: color-mix(...))`) is not misclassified as a declaration.
+    out += css.slice(i, idx) + '@supports (){';
     i = brace + 1;
   }
   return out;
