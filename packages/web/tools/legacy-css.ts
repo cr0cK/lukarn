@@ -235,15 +235,43 @@ function finDeChaine(css: string, debut: number): number {
   return css.length;
 }
 
+function readCssIdentChar(css: string, i: number): { ch: string; next: number } | null {
+  if (i >= css.length) return null;
+  if (css[i] !== '\\') return { ch: css[i]!.toLowerCase(), next: i + 1 };
+  let j = i + 1;
+  if (j >= css.length || css[j] === '\n' || css[j] === '\r' || css[j] === '\f') return null;
+  let hex = '';
+  while (j < css.length && hex.length < 6 && /[0-9a-fA-F]/.test(css[j]!)) {
+    hex += css[j];
+    j++;
+  }
+  if (hex.length > 0) {
+    if (j < css.length && /\s/.test(css[j]!)) j++;
+    const code = Number.parseInt(hex, 16);
+    return {
+      ch: code > 0 && code <= 0x10ffff ? String.fromCodePoint(code).toLowerCase() : '',
+      next: j,
+    };
+  }
+  return { ch: css[j]!.toLowerCase(), next: j + 1 };
+}
+
 /**
- * If `start` begins an unquoted CSS `url(...)` token, returns the index of its
- * closing `)` (or `css.length` if unterminated). Quoted `url("...")` calls return
- * `null` so the caller lets `finDeChaine` handle the string.
+ * If `start` begins an unquoted CSS `url(...)` token (including escaped keywords
+ * such as `u\72l(...)`), returns the index of its closing `)` (or `css.length` if
+ * unterminated). Quoted `url("...")` calls return `null` so the caller lets
+ * `finDeChaine` handle the string.
  */
 function endOfUnquotedUrl(css: string, start: number): number | null {
   if (start > 0 && /[a-zA-Z0-9_-]/.test(css[start - 1]!)) return null;
-  if (css.slice(start, start + 4).toLowerCase() !== 'url(') return null;
-  let i = start + 4;
+  let i = start;
+  for (const target of ['u', 'r', 'l']) {
+    const step = readCssIdentChar(css, i);
+    if (!step || step.ch !== target) return null;
+    i = step.next;
+  }
+  if (css[i] !== '(') return null;
+  i++;
   while (i < css.length && /\s/.test(css[i]!)) i++;
   if (i >= css.length || css[i] === '"' || css[i] === "'") return null;
   for (; i < css.length; i++) {
@@ -263,8 +291,10 @@ function accoladeFermante(css: string, ouverture: number): number {
   let profondeur = 0;
   for (let i = ouverture; i < css.length; i++) {
     const c = css[i];
-    if (c === '\\') i++;
-    else if (c === '/' && css[i + 1] === '*') {
+    if (c === '\\') {
+      const urlEnd = endOfUnquotedUrl(css, i);
+      i = urlEnd !== null ? urlEnd : i + 1;
+    } else if (c === '/' && css[i + 1] === '*') {
       const close = css.indexOf('*/', i + 2);
       i = close < 0 ? css.length : close + 1;
     } else if (c === '"' || c === "'") i = finDeChaine(css, i);
@@ -294,6 +324,86 @@ function findLayerDelimiter(
   return { terminator: null, index: css.length };
 }
 
+function scanAtLayerRules(
+  css: string,
+  onLayer: (layerStart: number, terminator: '{' | ';' | null, delimIndex: number) => string | null,
+): string {
+  let out = '';
+  let i = 0;
+  let atStatementStart = true;
+
+  while (i < css.length) {
+    const c = css[i]!;
+    if (c === '/' && css[i + 1] === '*') {
+      const close = css.indexOf('*/', i + 2);
+      const end = close < 0 ? css.length : close + 2;
+      out += css.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const end = finDeChaine(css, i);
+      const sliceEnd = Math.min(css.length, end + 1);
+      out += css.slice(i, sliceEnd);
+      i = sliceEnd;
+      atStatementStart = false;
+      continue;
+    }
+    if (c === 'u' || c === 'U' || c === '\\') {
+      const urlEnd = endOfUnquotedUrl(css, i);
+      if (urlEnd !== null) {
+        const sliceEnd = Math.min(css.length, urlEnd + 1);
+        out += css.slice(i, sliceEnd);
+        i = sliceEnd;
+        atStatementStart = false;
+        continue;
+      }
+      if (c === '\\') {
+        out += c + (css[i + 1] ?? '');
+        i += 2;
+        atStatementStart = false;
+        continue;
+      }
+    }
+    if (
+      atStatementStart &&
+      c === '@' &&
+      css.startsWith('@layer', i) &&
+      (css[i + 6] === '{' ||
+        css[i + 6] === ';' ||
+        /\s/.test(css[i + 6] ?? '') ||
+        css.startsWith('/*', i + 6))
+    ) {
+      const { terminator, index } = findLayerDelimiter(css, i + 6);
+      const handled = onLayer(i, terminator, index);
+      if (handled !== null) {
+        if (terminator === null) {
+          out += css.slice(i);
+          break;
+        }
+        if (terminator === ';') {
+          out += handled;
+          i = index + 1;
+          atStatementStart = true;
+          continue;
+        }
+        const closeBrace = accoladeFermante(css, index);
+        out += handled;
+        i = closeBrace + 1;
+        atStatementStart = true;
+        continue;
+      }
+    }
+
+    out += c;
+    if (c === '{' || c === '}' || c === ';') atStatementStart = true;
+    else if (!/\s/.test(c)) atStatementStart = false;
+    i++;
+  }
+
+  return out;
+}
+
 /**
  * Removes cascade layers while leaving their contents in place.
  *
@@ -312,67 +422,14 @@ function findLayerDelimiter(
 export function flattenLayers(css: string): string {
   if (!css.includes('@layer')) return css;
 
-  let sortie = '';
-  let i = 0;
-  while (i < css.length) {
-    const c = css[i]!;
-    if (c === '\\') {
-      sortie += c + (css[i + 1] ?? '');
-      i += 2;
-      continue;
-    }
-    if (c === '/' && css[i + 1] === '*') {
-      const close = css.indexOf('*/', i + 2);
-      const end = close < 0 ? css.length : close + 2;
-      sortie += css.slice(i, end);
-      i = end;
-      continue;
-    }
-    if (c === '"' || c === "'") {
-      const end = finDeChaine(css, i);
-      const sliceEnd = Math.min(css.length, end + 1);
-      sortie += css.slice(i, sliceEnd);
-      i = sliceEnd;
-      continue;
-    }
-    if (c === 'u' || c === 'U') {
-      const urlEnd = endOfUnquotedUrl(css, i);
-      if (urlEnd !== null) {
-        const sliceEnd = Math.min(css.length, urlEnd + 1);
-        sortie += css.slice(i, sliceEnd);
-        i = sliceEnd;
-        continue;
-      }
-    }
-    if (
-      c === '@' &&
-      css.startsWith('@layer', i) &&
-      (i === 0 || !/[a-zA-Z0-9_-]/.test(css[i - 1]!)) &&
-      (css[i + 6] === '{' ||
-        css[i + 6] === ';' ||
-        /\s/.test(css[i + 6] ?? '') ||
-        css.startsWith('/*', i + 6))
-    ) {
-      const { terminator, index } = findLayerDelimiter(css, i + 6);
-      // `@layer a, b;` only orders layers: without them, nothing remains to say.
-      if (terminator === ';') {
-        i = index + 1;
-        continue;
-      }
-      if (terminator === null) {
-        sortie += css.slice(i);
-        break;
-      }
-      const fin = accoladeFermante(css, index);
-      // Recurse because a layer may contain another, as Tailwind does.
-      sortie += flattenLayers(css.slice(index + 1, fin));
-      i = fin + 1;
-      continue;
-    }
-    sortie += c;
-    i++;
-  }
-  return sortie;
+  return scanAtLayerRules(css, (_layerStart, terminator, delimIndex) => {
+    // `@layer a, b;` only orders layers: without them, nothing remains to say.
+    if (terminator === ';') return '';
+    if (terminator === null) return '';
+    const closeBrace = accoladeFermante(css, delimIndex);
+    // Recurse because a layer may contain another, as Tailwind does.
+    return flattenLayers(css.slice(delimIndex + 1, closeBrace));
+  });
 }
 
 function unwrapParens(value: string): string {
@@ -504,8 +561,17 @@ export function findUnloweredDeclarations(css: string): string[] {
     );
   }
 
-  const couches = tokenSafeCss.match(/(?:^|[^a-zA-Z0-9_-])@layer(?=[\s{;]|\/\*)[^{;]*[{;]/g);
-  if (couches) problems.push(`${couches.length} unflattened @layer block(s): ${couches[0]}`);
+  if (tokenSafeCss.includes('@layer')) {
+    const couches: string[] = [];
+    scanAtLayerRules(tokenSafeCss, (layerStart, terminator, delimIndex) => {
+      if (terminator === null) return null;
+      couches.push(tokenSafeCss.slice(layerStart, delimIndex + 1));
+      return '';
+    });
+    if (couches.length > 0) {
+      problems.push(`${couches.length} unflattened @layer block(s): ${couches[0]}`);
+    }
+  }
 
   const independent = css.match(TRANSFORM_DECLARATION);
   if (independent) {

@@ -211,7 +211,8 @@ export function FieldDescription({
 }: FieldDescriptionProps): ReactElement | null {
   const ctx = useFieldState('FieldDescription');
   const actions = useFieldActions('FieldDescription');
-  const hasContent = hasRenderableContent(children);
+  const normalized = normalizeRenderableNode(children);
+  const hasContent = normalized.hasContent;
   const effectiveId = id ?? ctx.descriptionId;
 
   useLayoutEffect(() => {
@@ -228,13 +229,15 @@ export function FieldDescription({
       className={cn('text-xs text-muted-foreground', className)}
       {...props}
     >
-      {children}
+      {normalized.node}
     </p>
   );
 }
 
 /** Props accepted by `FieldError`. */
 export type FieldErrorProps = HTMLAttributes<HTMLParagraphElement>;
+
+const normalizedIteratorCache = new WeakMap<object, { hasContent: boolean; node: ReactNode }>();
 
 function isIterableNode(value: unknown): value is Iterable<ReactNode> {
   return (
@@ -244,23 +247,38 @@ function isIterableNode(value: unknown): value is Iterable<ReactNode> {
   );
 }
 
-function hasRenderableContent(value: ReactNode | undefined): boolean {
+function normalizeRenderableNode(value: ReactNode | undefined): {
+  hasContent: boolean;
+  node: ReactNode;
+} {
   if (value === null || value === undefined || typeof value === 'boolean' || value === '') {
-    return false;
+    return { hasContent: false, node: null };
   }
   if (Array.isArray(value)) {
-    return value.some((item) => hasRenderableContent(item));
+    const items = value.map((item) => normalizeRenderableNode(item));
+    const hasContent = items.some((entry) => entry.hasContent);
+    if (!hasContent) return { hasContent: false, node: null };
+    return { hasContent: true, node: items.map((entry) => entry.node) };
   }
   if (isValidElement<{ children?: ReactNode }>(value)) {
-    return value.type === Fragment ? hasRenderableContent(value.props.children) : true;
+    if (value.type !== Fragment) return { hasContent: true, node: value };
+    const normalized = normalizeRenderableNode(value.props.children);
+    if (!normalized.hasContent) return { hasContent: false, node: null };
+    return { hasContent: true, node: cloneElement(value, undefined, normalized.node) };
   }
   if (typeof value !== 'string' && isIterableNode(value)) {
-    for (const item of value) {
-      if (hasRenderableContent(item)) return true;
+    const isOneShotIterator = typeof (value as { next?: unknown }).next === 'function';
+    if (isOneShotIterator) {
+      const cached = normalizedIteratorCache.get(value);
+      if (cached) return cached;
     }
-    return false;
+    const result = normalizeRenderableNode(Array.from(value));
+    if (isOneShotIterator) {
+      normalizedIteratorCache.set(value, result);
+    }
+    return result;
   }
-  return true;
+  return { hasContent: true, node: value };
 }
 
 /** Validation error message linked via `aria-describedby` and rendered in `--color-destructive-text`. */
@@ -272,9 +290,10 @@ export function FieldError({
 }: FieldErrorProps): ReactElement | null {
   const ctx = useFieldState('FieldError');
   const actions = useFieldActions('FieldError');
-  const hasInlineChildren = hasRenderableContent(children);
-  const content = hasInlineChildren ? children : ctx.error;
-  const hasContent = hasRenderableContent(content);
+  const normalizedInline = normalizeRenderableNode(children);
+  const hasInlineChildren = normalizedInline.hasContent;
+  const resolved = hasInlineChildren ? normalizedInline : normalizeRenderableNode(ctx.error);
+  const hasContent = resolved.hasContent;
   const effectiveId = id ?? ctx.errorId;
 
   useLayoutEffect(() => {
@@ -296,7 +315,7 @@ export function FieldError({
       className={cn('text-xs text-destructive-text', className)}
       {...props}
     >
-      {content}
+      {resolved.node}
     </p>
   );
 }

@@ -144,6 +144,15 @@ describe('stylesheet lowering', () => {
     const urlWithAtLayer = '.a{background:url(/image@layer.png;a)}.b{color:red}';
     assert.equal(flattenLayers(urlWithAtLayer), urlWithAtLayer);
     assert.deepEqual(findUnloweredDeclarations(urlWithAtLayer), []);
+
+    const escapedUrl = '.a{background:u\\72l(/@layer;image.png)}.b{color:red}';
+    assert.equal(flattenLayers(escapedUrl), escapedUrl);
+    assert.deepEqual(findUnloweredDeclarations(escapedUrl), []);
+
+    const propValueWithLayer = '.a{--x:@layer foo;color:red}';
+    assert.equal(flattenLayers(propValueWithLayer), propValueWithLayer);
+    assert.equal(lowerForLegacyEngines(propValueWithLayer), propValueWithLayer);
+    assert.deepEqual(findUnloweredDeclarations(propValueWithLayer), []);
   });
 });
 

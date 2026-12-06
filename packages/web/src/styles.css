@@ -109,14 +109,6 @@
   --font-mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, monospace;
 }
 
-@utility shadow-popover {
-  box-shadow: var(--shadow-popover);
-}
-
-@utility shadow-dialog {
-  box-shadow: var(--shadow-dialog);
-}
-
 @theme inline {
   --color-primary: var(--color-accent);
   --color-primary-hover: var(--color-accent-dim);
@@ -398,6 +390,22 @@
 }
 
 @layer utilities {
+  /* Bind elevation utilities to the theme-scoped `--shadow-*` tokens rather than
+     Tailwind's compile-time literal shadows while preserving `--tw-ring-shadow` composition. */
+  .shadow-popover {
+    --tw-shadow: var(--shadow-popover);
+    box-shadow:
+      var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow),
+      var(--tw-ring-shadow), var(--tw-shadow);
+  }
+
+  .shadow-dialog {
+    --tw-shadow: var(--shadow-dialog);
+    box-shadow:
+      var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow),
+      var(--tw-ring-shadow), var(--tw-shadow);
+  }
+
   /* Reveal thumbnails once decoded to avoid flashing as the grid fills in bursts. */
   .fade-in {
     animation: fade-in 220ms ease-out both;

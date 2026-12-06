@@ -253,15 +253,21 @@ describe('the ramps in styles.css', () => {
         );
       }
 
-      // SelectItem focus outline (--color-ring) against focused option surface (bg-tint over bg-popover).
-      const [tr, tg, tb] = compositeOver(get('--color-tint'), get('--color-popover'));
-      const focusedOptionBg =
-        '#' + [tr, tg, tb].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
-      const defaultRingContrast = wcagContrast('#eb2020', focusedOptionBg);
-      assert.ok(
-        defaultRingContrast >= 3.0,
-        `${block} default --color-ring over bg-tint on bg-popover < 3.0 (${defaultRingContrast.toFixed(2)})`,
-      );
+      // SelectItem focus outline (--color-ring) draws over a --color-card halo (`inset 0 0 0 4px var(--color-card)`),
+      // so every custom accent's computed --color-ring (including mid-greys #616161 / #8d8d8d) must achieve >= 3:1
+      // against --color-card, alongside default #eb2020 against bg-tint over bg-popover.
+      const cardHex = get('--color-card');
+      for (const sampleAccent of ['#eb2020', '#616161', '#8d8d8d']) {
+        const ringColor =
+          block === '.theme-dark {'
+            ? deriveUisPalette(sampleAccent).ringDark
+            : deriveUisPalette(sampleAccent).ringLight;
+        const cardContrast = wcagContrast(ringColor, cardHex);
+        assert.ok(
+          cardContrast >= 3.0,
+          `${block} ${sampleAccent} ring (${ringColor}) over --color-card (${cardHex}) < 3.0 (${cardContrast.toFixed(2)})`,
+        );
+      }
     }
   });
 
