@@ -81,7 +81,7 @@ if (!dom.window.Element.prototype.releasePointerCapture) {
   dom.window.Element.prototype.releasePointerCapture = () => {};
 }
 
-const { cleanup, fireEvent, render } = await import('@testing-library/react');
+const { act, cleanup, fireEvent, render } = await import('@testing-library/react');
 const { cn } = await import('../src/lib/cn');
 const { LocaleProvider } = await import('../src/lib/i18n');
 const {
@@ -592,8 +592,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       assert.equal(remountInput.hasAttribute('aria-invalid'), false);
       assert.equal(remountInput.hasAttribute('aria-describedby'), false);
 
-      // A suspended render that never commits must not leak cached iterator output into a
-      // later render with fresh Field props once cursors have been cleared.
+      // A suspended render replaced synchronously in the same turn with fresh Field props
+      // and cleared cursors must not replay discarded feedback.
       cleanup();
       const pendingPromise = new Promise<void>(() => {});
       const Suspender = (): never => {
@@ -620,7 +620,6 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           ),
         ),
       );
-      await Promise.resolve();
       suspHint.set(null);
       suspErr.set(null);
       suspView.rerender(
@@ -640,6 +639,55 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       assert.equal(suspView.queryByRole('alert')?.outerHTML ?? null, null);
       assert.equal(suspInput.hasAttribute('aria-invalid'), false);
       assert.equal(suspInput.hasAttribute('aria-describedby'), false);
+
+      // Conversely, resolving a suspended render must still preserve wrapped one-shot
+      // feedback when React retries the original suspended Field tree.
+      cleanup();
+      let resolveSuspend!: () => void;
+      let suspendedOnce = false;
+      const retryPromise = new Promise<void>((resolve) => {
+        resolveSuspend = resolve;
+      });
+      const SuspendsOnce = (): null => {
+        if (!suspendedOnce) {
+          throw retryPromise;
+        }
+        return null;
+      };
+      const retryHint = makeOncePerUpdateCursor();
+      const retryErr = makeOncePerUpdateCursor();
+      retryHint.set('Retry hint');
+      retryErr.set('Retry error');
+      const retryView = render(
+        wrapTree(
+          h(
+            Suspense,
+            { fallback: h('div', null, 'Waiting') },
+            h(
+              Field,
+              { id: 'retry-field' },
+              h(FieldLabel, null, 'Retry field'),
+              h(FieldControl, null, h(Input)),
+              h(FieldDescription, null, retryHint.iterable),
+              h(FieldError, null, retryErr.iterable),
+            ),
+            h(SuspendsOnce),
+          ),
+        ),
+      );
+      suspendedOnce = true;
+      await act(async () => {
+        resolveSuspend();
+        await retryPromise;
+      });
+      const retryInput = retryView.getByLabelText('Retry field');
+      assert.equal(document.getElementById('retry-field-description')?.textContent, 'Retry hint');
+      assert.equal(retryView.getByRole('alert').textContent, 'Retry error');
+      assert.equal(retryInput.getAttribute('aria-invalid'), 'true');
+      assert.equal(
+        retryInput.getAttribute('aria-describedby'),
+        'retry-field-error retry-field-description',
+      );
     }
   });
 

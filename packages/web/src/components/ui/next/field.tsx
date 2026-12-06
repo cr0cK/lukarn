@@ -25,7 +25,6 @@ interface FieldMetaValue {
   descriptionId: string;
   errorId: string;
   error: string | null | undefined;
-  instanceId: string;
   renderToken: object;
 }
 
@@ -83,23 +82,29 @@ export interface FieldProps extends HTMLAttributes<HTMLDivElement> {
 export function Field(allProps: FieldProps): ReactElement {
   const { id, error, className, children, ...props } = allProps;
   const generatedId = useId();
-  const mountedRef = useRef(true);
+  const retiredRef = useRef<{ token: object; entry: WeakMap<object, NormalizedNode> } | undefined>(
+    undefined,
+  );
   const [controlIdOverride, setControlIdOverride] = useState<string | undefined>(undefined);
   const [descriptionIdOverride, setDescriptionIdOverride] = useState<string | null>(null);
   const [errorIdOverride, setErrorIdOverride] = useState<string | null>(null);
   const [hasInlineError, setHasInlineError] = useState(false);
 
+  // Evict on real unmount or props update so reused Field elements clear cursor state,
+  // while restoring immediately on StrictMode's synchronous cleanup-then-remount cycle.
   useEffect(() => {
-    mountedRef.current = true;
+    if (retiredRef.current && retiredRef.current.token === allProps) {
+      propsRenderCache.set(allProps, retiredRef.current.entry);
+    }
+    retiredRef.current = undefined;
     return () => {
-      mountedRef.current = false;
-      queueMicrotask(() => {
-        if (!mountedRef.current) {
-          propsRenderCache.delete(generatedId);
-        }
-      });
+      const entry = propsRenderCache.get(allProps);
+      if (entry) {
+        retiredRef.current = { token: allProps, entry };
+        propsRenderCache.delete(allProps);
+      }
     };
-  }, [generatedId]);
+  }, [allProps]);
 
   const controlId = controlIdOverride ?? id ?? generatedId;
   const descriptionId = `${controlId}-description`;
@@ -114,10 +119,9 @@ export function Field(allProps: FieldProps): ReactElement {
       descriptionId,
       errorId,
       error,
-      instanceId: generatedId,
       renderToken: allProps,
     }),
-    [controlId, descriptionId, errorId, error, generatedId, allProps],
+    [controlId, descriptionId, errorId, error, allProps],
   );
 
   const control = useMemo<FieldControlValue>(
@@ -244,7 +248,7 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
   const { id, className, children: _children, ...props } = allProps;
   const ctx = useFieldMeta('FieldDescription');
   const actions = useFieldActions('FieldDescription');
-  const normalized = useNormalizedChildren(allProps, ctx.instanceId, ctx.renderToken);
+  const normalized = useNormalizedChildren(allProps, ctx.renderToken);
   const hasContent = normalized.hasContent;
   const effectiveId = id ?? ctx.descriptionId;
 
@@ -276,42 +280,23 @@ interface NormalizedNode {
 }
 
 const oneShotSelfCache = new WeakMap<object, NormalizedNode>();
-const inFlightWrapperCache = new WeakMap<object, NormalizedNode>();
-const propsRenderCache = new Map<
-  string,
-  WeakMap<object, WeakMap<object, { result: NormalizedNode; iterators: object[] }>>
->();
+const propsRenderCache = new WeakMap<object, WeakMap<object, NormalizedNode>>();
 
 function useNormalizedChildren(
   allProps: { children?: ReactNode },
-  instanceId: string,
   renderToken: object,
 ): NormalizedNode {
-  let instanceMap = propsRenderCache.get(instanceId);
-  if (!instanceMap) {
-    instanceMap = new WeakMap();
-    propsRenderCache.set(instanceId, instanceMap);
-  }
-  let tokenMap = instanceMap.get(renderToken);
+  let tokenMap = propsRenderCache.get(renderToken);
   if (!tokenMap) {
     tokenMap = new WeakMap();
-    instanceMap.set(renderToken, tokenMap);
+    propsRenderCache.set(renderToken, tokenMap);
   }
   let entry = tokenMap.get(allProps);
   if (!entry) {
-    const iterators: object[] = [];
-    const result = normalizeRenderableNode(allProps.children, iterators);
-    entry = { result, iterators };
+    entry = normalizeRenderableNode(allProps.children);
     tokenMap.set(allProps, entry);
   }
-
-  useEffect(() => {
-    for (const key of entry.iterators) {
-      inFlightWrapperCache.delete(key);
-    }
-  });
-
-  return entry.result;
+  return entry;
 }
 
 function isIterableNode(value: unknown): value is Iterable<ReactNode> {
@@ -322,29 +307,24 @@ function isIterableNode(value: unknown): value is Iterable<ReactNode> {
   );
 }
 
-function normalizeRenderableNode(
-  value: ReactNode | undefined,
-  seenNonSelfIterators: object[],
-): NormalizedNode {
+function normalizeRenderableNode(value: ReactNode | undefined): NormalizedNode {
   if (value === null || value === undefined || typeof value === 'boolean' || value === '') {
     return { hasContent: false, node: null };
   }
   if (Array.isArray(value)) {
-    const items = value.map((item) => normalizeRenderableNode(item, seenNonSelfIterators));
+    const items = value.map((item) => normalizeRenderableNode(item));
     const hasContent = items.some((entry) => entry.hasContent);
     if (!hasContent) return { hasContent: false, node: null };
     return { hasContent: true, node: items.map((entry) => entry.node) };
   }
   if (isValidElement<{ children?: ReactNode }>(value)) {
     if (value.type !== Fragment) return { hasContent: true, node: value };
-    const normalized = normalizeRenderableNode(value.props.children, seenNonSelfIterators);
+    const normalized = normalizeRenderableNode(value.props.children);
     if (!normalized.hasContent) return { hasContent: false, node: null };
     return { hasContent: true, node: cloneElement(value, undefined, normalized.node) };
   }
   if (typeof value !== 'string' && isIterableNode(value)) {
     const iterator = value[Symbol.iterator]();
-    const isCacheableKey =
-      (typeof iterator === 'object' && iterator !== null) || typeof iterator === 'function';
     const items: ReactNode[] = [];
     for (;;) {
       const step = iterator.next();
@@ -356,28 +336,11 @@ function normalizeRenderableNode(
         const cached = oneShotSelfCache.get(iterator);
         if (cached) return cached;
       }
-      const result = normalizeRenderableNode(items, seenNonSelfIterators);
+      const result = normalizeRenderableNode(items);
       oneShotSelfCache.set(iterator, result);
       return result;
     }
-    if (items.length === 0 && isCacheableKey) {
-      const cached = inFlightWrapperCache.get(iterator);
-      if (cached) {
-        seenNonSelfIterators.push(iterator);
-        return cached;
-      }
-    }
-    const result = normalizeRenderableNode(items, seenNonSelfIterators);
-    if (isCacheableKey) {
-      inFlightWrapperCache.set(iterator, result);
-      seenNonSelfIterators.push(iterator);
-      queueMicrotask(() => {
-        if (inFlightWrapperCache.get(iterator) === result) {
-          inFlightWrapperCache.delete(iterator);
-        }
-      });
-    }
-    return result;
+    return normalizeRenderableNode(items);
   }
   return { hasContent: true, node: value };
 }
@@ -387,9 +350,9 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
   const { id, className, children: _children, ...props } = allProps;
   const ctx = useFieldMeta('FieldError');
   const actions = useFieldActions('FieldError');
-  const normalizedInline = useNormalizedChildren(allProps, ctx.instanceId, ctx.renderToken);
+  const normalizedInline = useNormalizedChildren(allProps, ctx.renderToken);
   const hasInlineChildren = normalizedInline.hasContent;
-  const resolved = hasInlineChildren ? normalizedInline : normalizeRenderableNode(ctx.error, []);
+  const resolved = hasInlineChildren ? normalizedInline : normalizeRenderableNode(ctx.error);
   const hasContent = resolved.hasContent;
   const effectiveId = id ?? ctx.errorId;
 
