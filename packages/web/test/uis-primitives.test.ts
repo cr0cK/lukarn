@@ -640,6 +640,85 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       assert.equal(suspInput.hasAttribute('aria-invalid'), false);
       assert.equal(suspInput.hasAttribute('aria-describedby'), false);
 
+      // Reusing the exact same Field element synchronously across a keyed ancestor swap
+      // or after abandoning Suspense, as well as self-iterators across fresh props, must clear cleanly.
+      cleanup();
+      const keyedHint = makeOncePerUpdateCursor();
+      const keyedErr = makeOncePerUpdateCursor();
+      keyedHint.set('Keyed hint');
+      keyedErr.set('Keyed error');
+      const keyedFieldEl = h(
+        Field,
+        { id: 'keyed-field' },
+        h(FieldLabel, null, 'Keyed field'),
+        h(FieldControl, null, h(Input)),
+        h(FieldDescription, null, keyedHint.iterable),
+        h(FieldError, null, keyedErr.iterable),
+      );
+      const swapView = render(wrapTree(h('section', { key: 'old' }, keyedFieldEl)));
+      assert.equal(document.getElementById('keyed-field-description')?.textContent, 'Keyed hint');
+      keyedHint.set(null);
+      keyedErr.set(null);
+      swapView.rerender(wrapTree(h('section', { key: 'new' }, keyedFieldEl)));
+      const swapInput = swapView.getByLabelText('Keyed field');
+      assert.equal(document.getElementById('keyed-field-description')?.outerHTML ?? null, null);
+      assert.equal(swapView.queryByRole('alert')?.outerHTML ?? null, null);
+      assert.equal(swapInput.hasAttribute('aria-invalid'), false);
+      assert.equal(swapInput.hasAttribute('aria-describedby'), false);
+
+      cleanup();
+      const selfHintState = { val: 'Self hint' as string | null, done: false };
+      const selfHint: Iterable<string> & Iterator<string> = {
+        next(): IteratorResult<string> {
+          if (selfHintState.done || selfHintState.val === null) {
+            selfHintState.done = true;
+            return { done: true, value: undefined };
+          }
+          selfHintState.done = true;
+          return { done: false, value: selfHintState.val };
+        },
+        [Symbol.iterator]() {
+          return this;
+        },
+      };
+      const selfView = render(
+        wrapTree(
+          h(
+            Suspense,
+            { fallback: h('div', null, 'Loading') },
+            h(
+              Field,
+              { id: 'self-susp' },
+              h(FieldLabel, null, 'Self field'),
+              h(FieldControl, null, h(Input)),
+              h(FieldError, null, selfHint),
+            ),
+            h(Suspender),
+          ),
+        ),
+      );
+      selfHintState.val = null;
+      selfHintState.done = true;
+      selfView.rerender(
+        wrapTree(
+          h(
+            'section',
+            null,
+            h(
+              Field,
+              { id: 'self-susp' },
+              h(FieldLabel, null, 'Self field'),
+              h(FieldControl, null, h(Input)),
+              h(FieldError, null, selfHint),
+            ),
+          ),
+        ),
+      );
+      const selfInput = selfView.getByLabelText('Self field');
+      assert.equal(selfView.queryByRole('alert')?.outerHTML ?? null, null);
+      assert.equal(selfInput.hasAttribute('aria-invalid'), false);
+      assert.equal(selfInput.hasAttribute('aria-describedby'), false);
+
       // Conversely, resolving a suspended render must still preserve wrapped one-shot
       // feedback when React retries the original suspended Field tree.
       cleanup();
