@@ -192,8 +192,10 @@ describe('the ramps in styles.css', () => {
       css,
       /:focus\s*\{\s*outline:\s*2px solid var\(--color-ring\);\s*outline-offset:\s*2px;/,
     );
-    assert.match(css, /:not\(:focus-visible\)\s*\{\s*outline:\s*none;\s*outline-offset:\s*0;/);
-    assert.doesNotMatch(css, /:focus:not\(:focus-visible\)/);
+    assert.match(
+      css,
+      /:focus:not\(:focus-visible\)\s*\{\s*outline:\s*none;\s*outline-offset:\s*0;/,
+    );
     assert.match(
       css,
       /:focus-visible\s*\{\s*outline:\s*2px solid var\(--color-ring\);\s*outline-offset:\s*2px;/,

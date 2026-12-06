@@ -715,17 +715,37 @@ function blankCssStringsAndComments(css: string): string {
  * the property on Chromium 79 (D260809f).
  */
 function stripGuardedColorMixBlocks(css: string): string {
-  if (!css.includes('@supports')) return css;
+  if (!css.includes('@supports') && !css.includes('@container')) return css;
 
-  return scanAtRules(css, '@supports', (ruleStart, terminator, delimIndex, closeBrace) => {
-    if (terminator !== '{') return null;
-    const condition = css.slice(ruleStart + '@supports'.length, delimIndex);
-    if (isColorMixSupportCondition(condition)) return '';
-    // Strip the `@supports` feature-query prelude so `color-mix()` in non-guard
-    // queries (e.g. `@supports not (color: color-mix(...))`) is not misclassified as a declaration.
-    const body = css.slice(delimIndex + 1, closeBrace);
-    return `@supports (){${stripGuardedColorMixBlocks(body)}}`;
-  });
+  let stripped = css;
+  if (stripped.includes('@supports')) {
+    stripped = scanAtRules(
+      stripped,
+      '@supports',
+      (ruleStart, terminator, delimIndex, closeBrace) => {
+        if (terminator !== '{') return null;
+        const condition = stripped.slice(ruleStart + '@supports'.length, delimIndex);
+        if (isColorMixSupportCondition(condition)) return '';
+        // Strip the `@supports` feature-query prelude so `color-mix()` in non-guard
+        // queries (e.g. `@supports not (color: color-mix(...))`) is not misclassified as a declaration.
+        const body = stripped.slice(delimIndex + 1, closeBrace);
+        return `@supports (){${stripGuardedColorMixBlocks(body)}}`;
+      },
+    );
+  }
+  if (stripped.includes('@container')) {
+    stripped = scanAtRules(
+      stripped,
+      '@container',
+      (_ruleStart, terminator, delimIndex, closeBrace) => {
+        if (terminator !== '{') return null;
+        // Strip `@container style(...)` preludes so style queries do not trigger declaration errors.
+        const body = stripped.slice(delimIndex + 1, closeBrace);
+        return `@container (){${stripGuardedColorMixBlocks(body)}}`;
+      },
+    );
+  }
+  return stripped;
 }
 
 /**

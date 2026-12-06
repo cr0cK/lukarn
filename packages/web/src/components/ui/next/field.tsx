@@ -25,7 +25,6 @@ interface FieldMetaValue {
   descriptionId: string;
   errorId: string;
   error: string | null | undefined;
-  renderToken: object;
 }
 
 interface FieldControlValue {
@@ -79,8 +78,7 @@ export interface FieldProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 /** Composable form field wrapper coordinating label association, hint/error descriptions, and invalid state. */
-export function Field(allProps: FieldProps): ReactElement {
-  const { id, error, className, children, ...props } = allProps;
+export function Field({ id, error, className, children, ...props }: FieldProps): ReactElement {
   const generatedId = useId();
   const [controlIdOverride, setControlIdOverride] = useState<string | undefined>(undefined);
   const [descriptionIdOverride, setDescriptionIdOverride] = useState<string | null>(null);
@@ -100,9 +98,8 @@ export function Field(allProps: FieldProps): ReactElement {
       descriptionId,
       errorId,
       error,
-      renderToken: allProps,
     }),
-    [controlId, descriptionId, errorId, error, allProps],
+    [controlId, descriptionId, errorId, error],
   );
 
   const control = useMemo<FieldControlValue>(
@@ -225,10 +222,10 @@ export const FieldControl = forwardRef<HTMLElement, FieldControlProps>(function 
 export type FieldDescriptionProps = HTMLAttributes<HTMLParagraphElement>;
 
 function isHiddenElement(el: Element): boolean {
-  if (el.hasAttribute('hidden')) return true;
-  if ('style' in el) {
-    const display = (el as HTMLElement).style?.display;
-    if (display === 'none') return true;
+  if (el.hasAttribute('hidden') || el.classList.contains('hidden')) return true;
+  if ('style' in el && (el as HTMLElement).style?.display === 'none') return true;
+  if (el.isConnected && typeof getComputedStyle === 'function') {
+    if (getComputedStyle(el).display === 'none') return true;
   }
   return false;
 }
@@ -276,7 +273,7 @@ function useRenderedElementPresence(
       characterData: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['hidden', 'style'],
+      attributeFilter: ['hidden', 'style', 'class'],
     });
     return () => observer.disconnect();
   });
@@ -295,7 +292,7 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
   const { id, className, children: _children, ...props } = allProps;
   const ctx = useFieldMeta('FieldDescription');
   const actions = useFieldActions('FieldDescription');
-  const normalized = useNormalizedChildren(allProps, ctx.renderToken);
+  const normalized = useNormalizedChildren(allProps);
   const hasStaticContent = normalized.hasContent;
   const hasElement = hasStaticContent && containsElementNode(normalized.node);
   const elementPresence = useRenderedElementPresence(hasStaticContent, hasElement);
@@ -361,56 +358,45 @@ function containsElementNode(value: ReactNode): boolean {
   return false;
 }
 
-function useNormalizedChildren(
-  allProps: { children?: ReactNode },
-  renderToken: object,
-): NormalizedNode {
-  const committedRef = useRef<
-    { props: object; renderToken: object; entry: NormalizedNode } | undefined
-  >(undefined);
+function useNormalizedChildren(allProps: { children?: ReactNode }): NormalizedNode {
+  const committedRef = useRef<{ props: object; entry: NormalizedNode } | undefined>(undefined);
   const pendingCacheRef = useRef<
-    WeakMap<object, { renderToken: object; entry: NormalizedNode }> | undefined
+    WeakMap<object, { entry: NormalizedNode; iterables: Set<object> }> | undefined
   >(undefined);
-  const pendingIterablesRef = useRef<WeakMap<object, NormalizedNode> | undefined>(undefined);
+  const drainedIterablesRef = useRef<WeakMap<object, ReactNode[]> | undefined>(undefined);
   if (!pendingCacheRef.current) {
     pendingCacheRef.current = new WeakMap();
   }
-  if (!pendingIterablesRef.current) {
-    pendingIterablesRef.current = new WeakMap();
+  if (!drainedIterablesRef.current) {
+    drainedIterablesRef.current = new WeakMap();
   }
 
+  let iterablesForCommit: Set<object> | undefined;
   let resolved: NormalizedNode;
   const pendingEntry = pendingCacheRef.current.get(allProps);
-  const isTrackableIterable =
-    typeof allProps.children === 'object' &&
-    allProps.children !== null &&
-    !Array.isArray(allProps.children) &&
-    !isValidElement(allProps.children) &&
-    isIterableNode(allProps.children);
-  if (
-    committedRef.current?.props === allProps &&
-    committedRef.current.renderToken === renderToken
-  ) {
+  if (committedRef.current?.props === allProps) {
     resolved = committedRef.current.entry;
-  } else if (pendingEntry && pendingEntry.renderToken === renderToken) {
+  } else if (pendingEntry) {
     resolved = pendingEntry.entry;
+    iterablesForCommit = pendingEntry.iterables;
   } else {
-    const fresh = normalizeRenderableNode(allProps.children);
-    const pendingIterable = isTrackableIterable
-      ? pendingIterablesRef.current.get(allProps.children as object)
-      : undefined;
-    resolved = !fresh.hasContent && pendingIterable ? pendingIterable : fresh;
-    pendingCacheRef.current.set(allProps, { renderToken, entry: resolved });
-    if (isTrackableIterable && resolved.hasContent) {
-      pendingIterablesRef.current.set(allProps.children as object, resolved);
-    }
+    const seenIterables = new Set<object>();
+    resolved = normalizeRenderableNode(
+      allProps.children,
+      drainedIterablesRef.current,
+      seenIterables,
+    );
+    iterablesForCommit = seenIterables;
+    pendingCacheRef.current.set(allProps, { entry: resolved, iterables: seenIterables });
   }
 
   useLayoutEffect(() => {
-    committedRef.current = { props: allProps, renderToken, entry: resolved };
+    committedRef.current = { props: allProps, entry: resolved };
     pendingCacheRef.current?.delete(allProps);
-    if (typeof allProps.children === 'object' && allProps.children !== null) {
-      pendingIterablesRef.current?.delete(allProps.children);
+    if (iterablesForCommit) {
+      for (const iterable of iterablesForCommit) {
+        drainedIterablesRef.current?.delete(iterable);
+      }
     }
   });
 
@@ -435,26 +421,35 @@ function isThenableNode(value: unknown): value is PromiseLike<ReactNode> {
 
 function normalizeRenderableNode(
   value: ReactNode | PromiseLike<ReactNode> | undefined,
+  drainedIterables?: WeakMap<object, ReactNode[]>,
+  seenIterables?: Set<object>,
 ): NormalizedNode {
   if (isThenableNode(value)) {
-    return normalizeRenderableNode(use(value));
+    return normalizeRenderableNode(use(value), drainedIterables, seenIterables);
   }
   if (value === null || value === undefined || typeof value === 'boolean' || value === '') {
     return { hasContent: false, node: null };
   }
   if (Array.isArray(value)) {
-    const items = value.map((item) => normalizeRenderableNode(item));
+    const items = value.map((item) =>
+      normalizeRenderableNode(item, drainedIterables, seenIterables),
+    );
     const hasContent = items.some((entry) => entry.hasContent);
     if (!hasContent) return { hasContent: false, node: null };
     return { hasContent: true, node: items.map((entry) => entry.node) };
   }
   if (isValidElement<{ children?: ReactNode }>(value)) {
     if (value.type !== Fragment) return { hasContent: true, node: value };
-    const normalized = normalizeRenderableNode(value.props.children);
+    const normalized = normalizeRenderableNode(
+      value.props.children,
+      drainedIterables,
+      seenIterables,
+    );
     if (!normalized.hasContent) return { hasContent: false, node: null };
     return { hasContent: true, node: cloneElement(value, undefined, normalized.node) };
   }
   if (typeof value !== 'string' && isIterableNode(value)) {
+    seenIterables?.add(value);
     const iterator = value[Symbol.iterator]();
     const items: ReactNode[] = [];
     for (;;) {
@@ -462,7 +457,15 @@ function normalizeRenderableNode(
       if (step.done) break;
       items.push(step.value);
     }
-    return normalizeRenderableNode(items);
+    if (items.length > 0) {
+      drainedIterables?.set(value, items);
+      return normalizeRenderableNode(items, drainedIterables, seenIterables);
+    }
+    const previousItems = drainedIterables?.get(value);
+    if (previousItems) {
+      return normalizeRenderableNode(previousItems, drainedIterables, seenIterables);
+    }
+    return { hasContent: false, node: null };
   }
   return { hasContent: true, node: value };
 }
@@ -472,7 +475,7 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
   const { id, className, children: _children, ...props } = allProps;
   const ctx = useFieldMeta('FieldError');
   const actions = useFieldActions('FieldError');
-  const normalizedInline = useNormalizedChildren(allProps, ctx.renderToken);
+  const normalizedInline = useNormalizedChildren(allProps);
   const hasStaticInline = normalizedInline.hasContent;
   const hasElement = hasStaticInline && containsElementNode(normalizedInline.node);
   const inlinePresence = useRenderedElementPresence(hasStaticInline, hasElement);

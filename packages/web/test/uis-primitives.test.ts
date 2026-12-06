@@ -12,6 +12,7 @@ import {
 import { JSDOM } from 'jsdom';
 import {
   type CSSProperties,
+  type ReactNode,
   createElement as h,
   createRef,
   Fragment,
@@ -525,37 +526,52 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       'custom-mount-error custom-mount-description',
     );
 
-    // Reusing the same FieldDescription and FieldError elements while emptying their cursors
-    // and changing the enclosing Field id must clear both nodes and ARIA wiring in both modes.
+    // Keeping a FieldDescription element stable while updating only the enclosing Field's
+    // props (such as error or id) must preserve committed generator hints rather than re-draining
+    // them, while replacing Field or FieldDescription props clears both nodes cleanly.
     for (const useStrict of [false, true]) {
       cleanup();
-      const reusedHint = makeOncePerUpdateCursor();
-      const reusedErr = makeOncePerUpdateCursor();
-      const reusedDescEl = h(FieldDescription, null, reusedHint.iterable);
-      const reusedErrEl = h(FieldError, null, reusedErr.iterable);
-      const renderReused = (fieldId: string, hint: string | null, err: string | null) => {
-        reusedHint.set(hint);
-        reusedErr.set(err);
-        const tree = h(
-          Field,
-          { id: fieldId },
-          h(FieldLabel, null, 'Reused field'),
-          h(FieldControl, null, h(Input)),
-          reusedDescEl,
-          reusedErrEl,
-        );
-        return useStrict ? h(StrictMode, null, tree) : tree;
-      };
-      const view = render(renderReused('field-a', 'Initial hint', 'Initial error'));
-      const reusedInput = view.getByLabelText('Reused field');
-      assert.equal(document.getElementById('field-a-description')?.textContent, 'Initial hint');
-      assert.equal(view.getByRole('alert').textContent, 'Initial error');
-      assert.equal(reusedInput.getAttribute('aria-invalid'), 'true');
+      const stableDescEl = h(FieldDescription, null, textGenerator('Stable hint'));
+      const stableInitial = h(
+        Field,
+        { id: 'field-a' },
+        h(FieldLabel, null, 'Reused field'),
+        h(FieldControl, null, h(Input)),
+        stableDescEl,
+      );
+      const stableView = render(useStrict ? h(StrictMode, null, stableInitial) : stableInitial);
+      const reusedInput = stableView.getByLabelText('Reused field');
+      assert.equal(document.getElementById('field-a-description')?.textContent, 'Stable hint');
+      assert.equal(reusedInput.getAttribute('aria-describedby'), 'field-a-description');
 
-      view.rerender(renderReused('field-b', null, null));
-      assert.equal(document.getElementById('field-a-description')?.outerHTML ?? null, null);
+      const withFieldError = h(
+        Field,
+        { id: 'field-b', error: 'Field error' },
+        h(FieldLabel, null, 'Reused field'),
+        h(FieldControl, null, h(Input)),
+        stableDescEl,
+        h(FieldError),
+      );
+      stableView.rerender(useStrict ? h(StrictMode, null, withFieldError) : withFieldError);
+      assert.equal(document.getElementById('field-b-description')?.textContent, 'Stable hint');
+      assert.equal(stableView.getByRole('alert').textContent, 'Field error');
+      assert.equal(
+        reusedInput.getAttribute('aria-describedby'),
+        'field-b-error field-b-description',
+      );
+
+      const clearedTree = h(
+        Field,
+        { id: 'field-c', error: null },
+        h(FieldLabel, null, 'Reused field'),
+        h(FieldControl, null, h(Input)),
+        h(FieldDescription, null, null),
+        h(FieldError, null, null),
+      );
+      stableView.rerender(useStrict ? h(StrictMode, null, clearedTree) : clearedTree);
       assert.equal(document.getElementById('field-b-description')?.outerHTML ?? null, null);
-      assert.equal(view.queryByRole('alert')?.outerHTML ?? null, null);
+      assert.equal(document.getElementById('field-c-description')?.outerHTML ?? null, null);
+      assert.equal(stableView.queryByRole('alert')?.outerHTML ?? null, null);
       assert.equal(reusedInput.hasAttribute('aria-invalid'), false);
       assert.equal(reusedInput.hasAttribute('aria-describedby'), false);
 
@@ -1106,6 +1122,103 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         hiddenFallbackView.getByLabelText('Hidden fallback').hasAttribute('aria-invalid'),
         false,
       );
+
+      // CSS `hidden` class toggles and wrapped/async generator transitions must keep visibility
+      // and alert wiring accurate across Suspense retries.
+      let setCssHidden!: (hidden: boolean) => void;
+      const CssHiddenErr = () => {
+        const [isHidden, setIsHidden] = useState(false);
+        setCssHidden = setIsHidden;
+        return h('span', { className: isHidden ? 'hidden' : undefined }, 'CSS inline err');
+      };
+      hiddenFallbackView.rerender(
+        wrapTree(
+          h(
+            Field,
+            { id: 'css-hidden', error: 'Required' },
+            h(FieldLabel, null, 'CSS hidden'),
+            h(FieldControl, null, h(Input)),
+            h(FieldError, null, h(CssHiddenErr)),
+          ),
+        ),
+      );
+      assert.equal(hiddenFallbackView.getByRole('alert').textContent, 'CSS inline err');
+      await act(async () => {
+        setCssHidden(true);
+      });
+      const cssAlert = hiddenFallbackView.getByRole('alert');
+      assert.ok(cssAlert.textContent?.includes('Required'));
+      assert.equal(cssAlert.firstElementChild?.getAttribute('aria-hidden'), 'true');
+
+      cleanup();
+      let setWrappedState!: (next: { susp: boolean; node: ReactNode }) => void;
+      let resolveWrappedSusp!: () => void;
+      let wrappedReady = false;
+      const wrappedSuspPromise = new Promise<void>((resolve) => {
+        resolveWrappedSusp = resolve;
+      });
+      const WrappedSuspender = (): null => {
+        if (!wrappedReady) throw wrappedSuspPromise;
+        return null;
+      };
+      let resolveGenYield!: (val: string) => void;
+      const yieldedPromise = new Promise<string>((resolve) => {
+        resolveGenYield = resolve;
+      });
+      const arrayGen = textGenerator('Array gen error');
+      const fragGen = textGenerator('Fragment gen error');
+      const yieldingGen = (function* () {
+        yield yieldedPromise;
+      })();
+      const WrappedRetryHarness = () => {
+        const [{ susp, node }, setState] = useState<{
+          susp: boolean;
+          node: ReactNode;
+        }>(() => ({ susp: false, node: 'Committed err' }));
+        setWrappedState = setState;
+        return h(
+          Field,
+          { id: 'wrapped-retry' },
+          h(FieldLabel, null, 'Wrapped retry'),
+          h(FieldControl, null, h(Input)),
+          h(FieldError, null, node),
+          susp ? h(WrappedSuspender) : null,
+        );
+      };
+      const wrappedRetryView = render(
+        wrapTree(h(Suspense, { fallback: h('div', null, 'Busy') }, h(WrappedRetryHarness))),
+      );
+      assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Committed err');
+      await act(async () => {
+        startTransition(() => {
+          setWrappedState({
+            susp: true,
+            node: [arrayGen, ' + ', h(Fragment, null, fragGen)],
+          });
+        });
+      });
+      wrappedReady = true;
+      await act(async () => {
+        resolveWrappedSusp();
+        await wrappedSuspPromise;
+      });
+      assert.equal(
+        wrappedRetryView.getByRole('alert').textContent,
+        'Array gen error + Fragment gen error',
+      );
+      assert.equal(
+        wrappedRetryView.getByLabelText('Wrapped retry').getAttribute('aria-invalid'),
+        'true',
+      );
+
+      await act(async () => {
+        setWrappedState({ susp: false, node: yieldingGen });
+      });
+      await act(async () => {
+        resolveGenYield('Yielded async error');
+        await yieldedPromise;
+      });
+      assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Yielded async error');
     }
   });
 
@@ -1452,9 +1565,9 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
     assert.deepEqual(findUnloweredDeclarations(lowered), []);
 
     // Verify `@theme inline` expanded brand utilities directly to `--color-accent*`,
-    // mobile base input sizing stays behind `.text-xl`, pointer-focus outline reset
-    // stays at (0, 1, 0) before `.outline` / `.outline-accent` utilities, and
-    // shadow utilities defer to theme-scoped `--elevation-*` via Tailwind's `--tw-shadow` stack.
+    // mobile base input sizing stays behind `.text-xl`, `:focus:not(:focus-visible)` leaves
+    // unfocused `.outline` / `.outline-accent` utilities untouched, and shadow utilities defer
+    // to theme-scoped `--elevation-*` via Tailwind's `--tw-shadow` stack.
     assert.match(lowered, /\.bg-primary\{background-color:var\(--color-accent\)\}/);
     assert.match(lowered, /\.text-primary-foreground\{color:var\(--color-accent-primary-ink\)\}/);
     assert.ok(lowered.includes('var(--color-accent-soft)'));
@@ -1462,9 +1575,8 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
       lowered.indexOf('input,textarea,select{font-size:var(--text-base)}') <
         lowered.indexOf('.text-xl{'),
     );
-    assert.doesNotMatch(lowered, /:focus:not\(:focus-visible\)/);
-    const resetIdx = lowered.indexOf(':not(:focus-visible){outline-offset:0;outline:none}');
-    assert.ok(resetIdx >= 0 && resetIdx < lowered.indexOf('.outline{'));
+    assert.match(lowered, /:focus:not\(:focus-visible\)\{outline-offset:0;outline:none\}/);
+    assert.doesNotMatch(lowered, /(?:^|\}):not\(:focus-visible\)\{outline-offset:0;outline:none\}/);
     assert.match(
       lowered,
       /\.shadow-popover\{[^}]*--tw-shadow:var\(--elevation-popover\)[^}]*var\(--tw-ring-shadow\),\s*var\(--tw-shadow\)/,

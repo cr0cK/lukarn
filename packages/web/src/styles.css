@@ -358,15 +358,13 @@
   }
 
   /* Focus ring visible from the keyboard in modern browsers, with a :focus
-     fallback for Chromium 79 which ignores :focus-visible (D260809f).
-     Keep the pointer-focus reset at (0, 1, 0) specificity without `:focus` so
-     utility outlines such as selected gallery thumbnails survive once layers flatten. */
+     fallback for Chromium 79 which ignores :focus-visible (D260809f). */
   :focus {
     outline: 2px solid var(--color-ring);
     outline-offset: 2px;
   }
 
-  :not(:focus-visible) {
+  :focus:not(:focus-visible) {
     outline: none;
     outline-offset: 0;
   }

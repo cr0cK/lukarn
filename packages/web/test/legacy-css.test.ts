@@ -121,6 +121,10 @@ describe('stylesheet lowering', () => {
     const nestedConjunctive =
       '@supports ((color:color-mix(in srgb,red,blue)) and (display:grid)){.a{color:color-mix(in srgb,var(--red),blue)}}';
     assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(nestedConjunctive)), []);
+
+    const containerQuery =
+      '@container style(--brand:color-mix(in srgb,var(--tone),blue)){.a{color:red}}';
+    assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(containerQuery)), []);
   });
 
   it('rejects color-mix() guarded by an OR condition, custom property check, quoted string spoof, CSS escapes/comments, or uppercase COLOR-MIX()', () => {
@@ -128,6 +132,7 @@ describe('stylesheet lowering', () => {
       '@supports (color:color-mix(in lab,red,red)) or (display:grid){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@supports ((font-family:\\)) and (color:color-mix(in srgb,red,blue)) and (font-family:\\(\\()) or (display:grid){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@supports not ((color:color-mix(in lab,red,red)) and (display:grid)){.a{color:color-mix(in srgb,var(--red),blue)}}',
+      '@container style(--brand:red){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@supports (--custom:color-mix(in lab,red,red)){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@supports (color:color-mix(in srgb,var(--tone),blue)){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@supports (color:color-mix(in srgb,v\\61r(--tone),blue)){.a{color:color-mix(in srgb,var(--red),blue)}}',
