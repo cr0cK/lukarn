@@ -216,16 +216,11 @@ export const FieldControl = forwardRef<HTMLElement, FieldControlProps>(function 
 export type FieldDescriptionProps = HTMLAttributes<HTMLParagraphElement>;
 
 /** Helper description linked to the field control via `aria-describedby`. */
-export function FieldDescription({
-  id,
-  className,
-  children,
-  ...props
-}: FieldDescriptionProps): ReactElement | null {
+export function FieldDescription(allProps: FieldDescriptionProps): ReactElement | null {
+  const { id, className, children: _children, ...props } = allProps;
   const ctx = useFieldMeta('FieldDescription');
   const actions = useFieldActions('FieldDescription');
-  const seenInFlight: object[] = [];
-  const normalized = normalizeRenderableNode(children, seenInFlight);
+  const normalized = useNormalizedChildren(allProps);
   const hasContent = normalized.hasContent;
   const effectiveId = id ?? ctx.descriptionId;
 
@@ -233,12 +228,6 @@ export function FieldDescription({
     actions.setDescriptionIdOverride(hasContent ? effectiveId : null);
     return () => actions.setDescriptionIdOverride(null);
   }, [hasContent, effectiveId, actions]);
-
-  useEffect(() => {
-    for (const key of seenInFlight) {
-      inFlightWrapperCache.delete(key);
-    }
-  });
 
   if (!hasContent) return null;
 
@@ -257,8 +246,32 @@ export function FieldDescription({
 /** Props accepted by `FieldError`. */
 export type FieldErrorProps = HTMLAttributes<HTMLParagraphElement>;
 
-const oneShotSelfCache = new WeakMap<object, { hasContent: boolean; node: ReactNode }>();
-const inFlightWrapperCache = new WeakMap<object, { hasContent: boolean; node: ReactNode }>();
+interface NormalizedNode {
+  hasContent: boolean;
+  node: ReactNode;
+}
+
+const oneShotSelfCache = new WeakMap<object, NormalizedNode>();
+const inFlightWrapperCache = new WeakMap<object, NormalizedNode>();
+const propsRenderCache = new WeakMap<object, { result: NormalizedNode; iterators: object[] }>();
+
+function useNormalizedChildren(allProps: { children?: ReactNode }): NormalizedNode {
+  let entry = propsRenderCache.get(allProps);
+  if (!entry) {
+    const iterators: object[] = [];
+    const result = normalizeRenderableNode(allProps.children, iterators);
+    entry = { result, iterators };
+    propsRenderCache.set(allProps, entry);
+  }
+
+  useEffect(() => {
+    for (const key of entry.iterators) {
+      inFlightWrapperCache.delete(key);
+    }
+  });
+
+  return entry.result;
+}
 
 function isIterableNode(value: unknown): value is Iterable<ReactNode> {
   return (
@@ -271,10 +284,7 @@ function isIterableNode(value: unknown): value is Iterable<ReactNode> {
 function normalizeRenderableNode(
   value: ReactNode | undefined,
   seenNonSelfIterators: object[],
-): {
-  hasContent: boolean;
-  node: ReactNode;
-} {
+): NormalizedNode {
   if (value === null || value === undefined || typeof value === 'boolean' || value === '') {
     return { hasContent: false, node: null };
   }
@@ -311,7 +321,10 @@ function normalizeRenderableNode(
     }
     if (items.length === 0 && isCacheableKey) {
       const cached = inFlightWrapperCache.get(iterator);
-      if (cached) return cached;
+      if (cached) {
+        seenNonSelfIterators.push(iterator);
+        return cached;
+      }
     }
     const result = normalizeRenderableNode(items, seenNonSelfIterators);
     if (isCacheableKey) {
@@ -324,20 +337,13 @@ function normalizeRenderableNode(
 }
 
 /** Validation error message linked via `aria-describedby` and rendered in `--color-destructive-text`. */
-export function FieldError({
-  id,
-  className,
-  children,
-  ...props
-}: FieldErrorProps): ReactElement | null {
+export function FieldError(allProps: FieldErrorProps): ReactElement | null {
+  const { id, className, children: _children, ...props } = allProps;
   const ctx = useFieldMeta('FieldError');
   const actions = useFieldActions('FieldError');
-  const seenInFlight: object[] = [];
-  const normalizedInline = normalizeRenderableNode(children, seenInFlight);
+  const normalizedInline = useNormalizedChildren(allProps);
   const hasInlineChildren = normalizedInline.hasContent;
-  const resolved = hasInlineChildren
-    ? normalizedInline
-    : normalizeRenderableNode(ctx.error, seenInFlight);
+  const resolved = hasInlineChildren ? normalizedInline : normalizeRenderableNode(ctx.error, []);
   const hasContent = resolved.hasContent;
   const effectiveId = id ?? ctx.errorId;
 
@@ -349,12 +355,6 @@ export function FieldError({
       actions.setErrorIdOverride(null);
     };
   }, [hasInlineChildren, hasContent, effectiveId, actions]);
-
-  useEffect(() => {
-    for (const key of seenInFlight) {
-      inFlightWrapperCache.delete(key);
-    }
-  });
 
   if (!hasContent) return null;
 

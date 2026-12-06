@@ -432,6 +432,86 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     assert.equal(queryByRole('alert'), null);
     assert.equal(liveInput.hasAttribute('aria-invalid'), false);
     assert.equal(liveInput.hasAttribute('aria-describedby'), false);
+
+    // Cursor populated once per update (not reset inside [Symbol.iterator]()) exercises the
+    // StrictMode replay cache hit AND must still evict cleanly when cleared on the next update.
+    const makeOncePerUpdateCursor = () => {
+      let queued: string | null = null;
+      let consumed = true;
+      const cursor = {
+        next(): IteratorResult<string> {
+          if (consumed || queued === null) {
+            consumed = true;
+            return { done: true, value: undefined };
+          }
+          consumed = true;
+          return { done: false, value: queued };
+        },
+      };
+      return {
+        set(next: string | null) {
+          queued = next;
+          consumed = false;
+        },
+        iterable: { [Symbol.iterator]: () => cursor } as Iterable<string>,
+      };
+    };
+    const onceHint = makeOncePerUpdateCursor();
+    const onceErr = makeOncePerUpdateCursor();
+    const renderOncePerUpdate = (hint: string | null, err: string | null) => {
+      onceHint.set(hint);
+      onceErr.set(err);
+      rerender(
+        h(
+          StrictMode,
+          null,
+          h(
+            Field,
+            { id: 'once-err' },
+            h(FieldLabel, null, 'Once count'),
+            h(FieldControl, null, h(Input)),
+            h(FieldDescription, null, onceHint.iterable),
+            h(FieldError, null, onceErr.iterable),
+          ),
+        ),
+      );
+    };
+    renderOncePerUpdate('Once hint', 'Once error');
+    const onceInput = getByLabelText('Once count');
+    assert.equal(document.getElementById('once-err-description')?.textContent, 'Once hint');
+    assert.equal(getByRole('alert').textContent, 'Once error');
+    assert.equal(onceInput.getAttribute('aria-invalid'), 'true');
+    assert.equal(onceInput.getAttribute('aria-describedby'), 'once-err-error once-err-description');
+
+    renderOncePerUpdate(null, null);
+    assert.equal(document.getElementById('once-err-description'), null);
+    assert.equal(queryByRole('alert'), null);
+    assert.equal(onceInput.hasAttribute('aria-invalid'), false);
+    assert.equal(onceInput.hasAttribute('aria-describedby'), false);
+
+    // Outside StrictMode, registering a caller-supplied control id on mount still preserves
+    // one-shot wrapped iterators through the synchronous Field re-render.
+    cleanup();
+    const wrappedMountHint = { [Symbol.iterator]: () => textGenerator('Mount hint') };
+    const wrappedMountErr = { [Symbol.iterator]: () => textGenerator('Mount error') };
+    const customMount = render(
+      h(
+        Field,
+        { id: 'ignored-mount' },
+        h(FieldLabel, null, 'Custom control'),
+        h(FieldControl, null, h(Input, { id: 'custom-mount' })),
+        h(FieldDescription, null, wrappedMountHint),
+        h(FieldError, null, wrappedMountErr),
+      ),
+    );
+    const customMountInput = customMount.getByLabelText('Custom control');
+    assert.equal(document.getElementById('custom-mount-description')?.textContent, 'Mount hint');
+    assert.equal(customMount.getByRole('alert').textContent, 'Mount error');
+    assert.equal(customMountInput.getAttribute('aria-invalid'), 'true');
+    assert.equal(
+      customMountInput.getAttribute('aria-describedby'),
+      'custom-mount-error custom-mount-description',
+    );
   });
 
   it('keeps keyboard focus outline on invalid inputs and uses local --color-accent-soft', () => {
