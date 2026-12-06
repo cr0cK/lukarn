@@ -1150,6 +1150,96 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       assert.ok(cssAlert.textContent?.includes('Required'));
       assert.equal(cssAlert.firstElementChild?.getAttribute('aria-hidden'), 'true');
 
+      // Custom attributes (`data-visible="false"` with `[data-visible="false"]{display:none}`),
+      // whitespace-only children, and cleared multi-pass Sets must also stay consistent.
+      const attrStyle = document.createElement('style');
+      attrStyle.textContent = '[data-visible="false"]{display:none}';
+      document.head.appendChild(attrStyle);
+      try {
+        let setDataVisible!: (visible: boolean) => void;
+        const DataAttrErr = () => {
+          const [visible, setVisible] = useState(true);
+          setDataVisible = setVisible;
+          return h('span', { 'data-visible': visible ? 'true' : 'false' }, 'Attr err');
+        };
+        hiddenFallbackView.rerender(
+          wrapTree(
+            h(
+              Field,
+              { id: 'attr-hidden', error: 'Required' },
+              h(FieldLabel, null, 'Attr hidden'),
+              h(FieldControl, null, h(Input)),
+              h(FieldError, null, h(DataAttrErr)),
+            ),
+          ),
+        );
+        assert.equal(hiddenFallbackView.getByRole('alert').textContent, 'Attr err');
+        await act(async () => {
+          setDataVisible(false);
+        });
+        assert.ok(hiddenFallbackView.getByRole('alert').textContent?.includes('Required'));
+      } finally {
+        attrStyle.remove();
+      }
+
+      hiddenFallbackView.rerender(
+        wrapTree(
+          h(
+            Field,
+            { id: 'ws-field', error: 'Required' },
+            h(FieldLabel, null, 'Whitespace'),
+            h(FieldControl, null, h(Input)),
+            h(FieldError, null, '   '),
+          ),
+        ),
+      );
+      assert.equal(hiddenFallbackView.getByRole('alert').textContent, 'Required');
+      hiddenFallbackView.rerender(
+        wrapTree(
+          h(
+            Field,
+            { id: 'ws-field', error: 'Required' },
+            h(FieldLabel, null, 'Whitespace'),
+            h(FieldControl, null, h(Input)),
+            h(FieldError, null, ['Hello', ' ', 'world']),
+          ),
+        ),
+      );
+      assert.equal(hiddenFallbackView.getByRole('alert').textContent, 'Hello world');
+
+      cleanup();
+      let setSetTransition!: (next: { susp: boolean; values: Iterable<string> }) => void;
+      const specSet = new Set(['Speculative set err']);
+      const SetHarness = () => {
+        const [{ susp, values }, setState] = useState<{
+          susp: boolean;
+          values: Iterable<string>;
+        }>(() => ({ susp: false, values: [] }));
+        setSetTransition = setState;
+        return h(
+          Field,
+          { id: 'set-aband' },
+          h(FieldLabel, null, 'Set abandon'),
+          h(FieldControl, null, h(Input)),
+          h(FieldError, null, values),
+          susp ? h(Suspender) : null,
+        );
+      };
+      const setView = render(
+        wrapTree(h(Suspense, { fallback: h('div', null, 'Pending set') }, h(SetHarness))),
+      );
+      await act(async () => {
+        startTransition(() => {
+          setSetTransition({ susp: true, values: specSet });
+        });
+      });
+      specSet.clear();
+      await act(async () => {
+        setSetTransition({ susp: false, values: specSet });
+      });
+      assert.equal(setView.queryByRole('alert')?.outerHTML ?? null, null);
+      assert.equal(setView.getByLabelText('Set abandon').hasAttribute('aria-invalid'), false);
+
       cleanup();
       let setWrappedState!: (next: { susp: boolean; node: ReactNode }) => void;
       let resolveWrappedSusp!: () => void;
@@ -1167,6 +1257,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       });
       const arrayGen = textGenerator('Array gen error');
       const fragGen = textGenerator('Fragment gen error');
+      const elemGen = textGenerator('Em gen error');
       const yieldingGen = (function* () {
         yield yieldedPromise;
       })();
@@ -1193,7 +1284,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         startTransition(() => {
           setWrappedState({
             susp: true,
-            node: [arrayGen, ' + ', h(Fragment, null, fragGen)],
+            node: [arrayGen, ' + ', h(Fragment, null, fragGen), ' + ', h('em', null, elemGen)],
           });
         });
       });
@@ -1204,7 +1295,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       });
       assert.equal(
         wrappedRetryView.getByRole('alert').textContent,
-        'Array gen error + Fragment gen error',
+        'Array gen error + Fragment gen error + Em gen error',
       );
       assert.equal(
         wrappedRetryView.getByLabelText('Wrapped retry').getAttribute('aria-invalid'),
@@ -1565,9 +1656,9 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
     assert.deepEqual(findUnloweredDeclarations(lowered), []);
 
     // Verify `@theme inline` expanded brand utilities directly to `--color-accent*`,
-    // mobile base input sizing stays behind `.text-xl`, `:focus:not(:focus-visible)` leaves
-    // unfocused `.outline` / `.outline-accent` utilities untouched, and shadow utilities defer
-    // to theme-scoped `--elevation-*` via Tailwind's `--tw-shadow` stack.
+    // mobile base input sizing stays behind `.text-xl`, `:focus:where(:not(:focus-visible))`
+    // stays at (0, 1, 0) before `.outline` / `.outline-accent` so utility outlines survive,
+    // and shadow utilities defer to theme-scoped `--elevation-*` via `--tw-shadow`.
     assert.match(lowered, /\.bg-primary\{background-color:var\(--color-accent\)\}/);
     assert.match(lowered, /\.text-primary-foreground\{color:var\(--color-accent-primary-ink\)\}/);
     assert.ok(lowered.includes('var(--color-accent-soft)'));
@@ -1575,7 +1666,12 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
       lowered.indexOf('input,textarea,select{font-size:var(--text-base)}') <
         lowered.indexOf('.text-xl{'),
     );
-    assert.match(lowered, /:focus:not\(:focus-visible\)\{outline-offset:0;outline:none\}/);
+    const resetMatch =
+      /:focus:where\(:not\(:focus-visible\)\)\{outline-offset:0;outline:none\}/.exec(lowered);
+    assert.ok(
+      resetMatch && resetMatch.index < lowered.indexOf('.outline{'),
+      'expected (0, 1, 0) focus pointer reset before `.outline` utilities',
+    );
     assert.doesNotMatch(lowered, /(?:^|\}):not\(:focus-visible\)\{outline-offset:0;outline:none\}/);
     assert.match(
       lowered,

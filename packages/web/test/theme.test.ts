@@ -194,7 +194,7 @@ describe('the ramps in styles.css', () => {
     );
     assert.match(
       css,
-      /:focus:not\(:focus-visible\)\s*\{\s*outline:\s*none;\s*outline-offset:\s*0;/,
+      /:focus:where\(:not\(:focus-visible\)\)\s*\{\s*outline:\s*none;\s*outline-offset:\s*0;/,
     );
     assert.match(
       css,

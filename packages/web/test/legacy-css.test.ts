@@ -125,6 +125,14 @@ describe('stylesheet lowering', () => {
     const containerQuery =
       '@container style(--brand:color-mix(in srgb,var(--tone),blue)){.a{color:red}}';
     assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(containerQuery)), []);
+
+    let deepNested = '.example{color:red}';
+    for (let depth = 0; depth < 20; depth++) {
+      deepNested = `@supports (display:grid){@container (width > 1px){${deepNested}}}`;
+    }
+    const start = performance.now();
+    assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(deepNested)), []);
+    assert.ok(performance.now() - start < 500, 'expected linear-time validation');
   });
 
   it('rejects color-mix() guarded by an OR condition, custom property check, quoted string spoof, CSS escapes/comments, or uppercase COLOR-MIX()', () => {

@@ -342,14 +342,16 @@ function findRuleDelimiter(
 
 function scanAtRules(
   css: string,
-  atRule: string,
+  atRules: string | readonly string[],
   onRule: (
     ruleStart: number,
     terminator: '{' | ';' | null,
     delimIndex: number,
     closeBrace: number,
+    matchedRule: string,
   ) => string | null,
 ): string {
+  const targets = typeof atRules === 'string' ? [atRules] : atRules;
   let out = '';
   let i = 0;
   let atStatementStart = true;
@@ -409,22 +411,26 @@ function scanAtRules(
         continue;
       }
     }
-    if (
+    const matchedRule =
       parenDepth === 0 &&
       bracketDepth === 0 &&
       valueBraceDepth === 0 &&
       atStatementStart &&
-      c === '@' &&
-      css.startsWith(atRule, i) &&
-      (css[i + atRule.length] === '{' ||
-        css[i + atRule.length] === ';' ||
-        css[i + atRule.length] === '(' ||
-        /\s/.test(css[i + atRule.length] ?? '') ||
-        css.startsWith('/*', i + atRule.length))
-    ) {
-      const { terminator, index } = findRuleDelimiter(css, i + atRule.length);
+      c === '@'
+        ? targets.find(
+            (rule) =>
+              css.startsWith(rule, i) &&
+              (css[i + rule.length] === '{' ||
+                css[i + rule.length] === ';' ||
+                css[i + rule.length] === '(' ||
+                /\s/.test(css[i + rule.length] ?? '') ||
+                css.startsWith('/*', i + rule.length)),
+          )
+        : undefined;
+    if (matchedRule) {
+      const { terminator, index } = findRuleDelimiter(css, i + matchedRule.length);
       const closeBrace = terminator === '{' ? accoladeFermante(css, index) : css.length;
-      const handled = onRule(i, terminator, index, closeBrace);
+      const handled = onRule(i, terminator, index, closeBrace, matchedRule);
       if (handled !== null) {
         if (terminator === null) {
           out += css.slice(i);
@@ -717,35 +723,21 @@ function blankCssStringsAndComments(css: string): string {
 function stripGuardedColorMixBlocks(css: string): string {
   if (!css.includes('@supports') && !css.includes('@container')) return css;
 
-  let stripped = css;
-  if (stripped.includes('@supports')) {
-    stripped = scanAtRules(
-      stripped,
-      '@supports',
-      (ruleStart, terminator, delimIndex, closeBrace) => {
-        if (terminator !== '{') return null;
-        const condition = stripped.slice(ruleStart + '@supports'.length, delimIndex);
+  return scanAtRules(
+    css,
+    ['@supports', '@container'],
+    (ruleStart, terminator, delimIndex, closeBrace, matchedRule) => {
+      if (terminator !== '{') return null;
+      if (matchedRule === '@supports') {
+        const condition = css.slice(ruleStart + '@supports'.length, delimIndex);
         if (isColorMixSupportCondition(condition)) return '';
-        // Strip the `@supports` feature-query prelude so `color-mix()` in non-guard
-        // queries (e.g. `@supports not (color: color-mix(...))`) is not misclassified as a declaration.
-        const body = stripped.slice(delimIndex + 1, closeBrace);
-        return `@supports (){${stripGuardedColorMixBlocks(body)}}`;
-      },
-    );
-  }
-  if (stripped.includes('@container')) {
-    stripped = scanAtRules(
-      stripped,
-      '@container',
-      (_ruleStart, terminator, delimIndex, closeBrace) => {
-        if (terminator !== '{') return null;
-        // Strip `@container style(...)` preludes so style queries do not trigger declaration errors.
-        const body = stripped.slice(delimIndex + 1, closeBrace);
-        return `@container (){${stripGuardedColorMixBlocks(body)}}`;
-      },
-    );
-  }
-  return stripped;
+      }
+      // Strip non-guard `@supports` and `@container style(...)` preludes in one
+      // linear pass so query expressions are not misclassified as declarations.
+      const body = css.slice(delimIndex + 1, closeBrace);
+      return `${matchedRule} (){${stripGuardedColorMixBlocks(body)}}`;
+    },
+  );
 }
 
 /**

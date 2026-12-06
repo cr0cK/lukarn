@@ -13,9 +13,9 @@ in this application migrates volumes or renames files on its own.
 
 ## [Unreleased]
 
-### Keyboard focus outlines on legacy Chromium
+### Keyboard focus outline fallback on Chromium 79
 
-Interactive controls display focus outlines on Chromium 79 and older WebKit engines using the instance accent ring colour while keeping pointer interactions suppressed in modern browsers.
+Controls without an overriding focus rule now show an accent focus outline when focused on Chromium 79, while modern browsers suppress that default outline on pointer focus and keep explicit utility outlines visible.
 
 ### Unified users, roles, share options, and per-user favorites
 

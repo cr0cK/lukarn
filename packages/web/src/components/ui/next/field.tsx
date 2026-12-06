@@ -222,11 +222,16 @@ export const FieldControl = forwardRef<HTMLElement, FieldControlProps>(function 
 export type FieldDescriptionProps = HTMLAttributes<HTMLParagraphElement>;
 
 function isHiddenElement(el: Element): boolean {
-  if (el.hasAttribute('hidden') || el.classList.contains('hidden')) return true;
+  if (el.hasAttribute('hidden')) return true;
   if ('style' in el && (el as HTMLElement).style?.display === 'none') return true;
   if (el.isConnected && typeof getComputedStyle === 'function') {
-    if (getComputedStyle(el).display === 'none') return true;
+    const computed = getComputedStyle(el);
+    if (computed.display === 'none' || computed.visibility === 'hidden') return true;
   }
+  const hasResponsiveDisplayOverride = Array.from(el.classList).some((cls) =>
+    /:(?:inline|block|inline-block|flex|inline-flex|grid|contents|table|list-item)$/.test(cls),
+  );
+  if (!hasResponsiveDisplayOverride && el.classList.contains('hidden')) return true;
   return false;
 }
 
@@ -273,7 +278,6 @@ function useRenderedElementPresence(
       characterData: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['hidden', 'style', 'class'],
     });
     return () => observer.disconnect();
   });
@@ -430,6 +434,11 @@ function normalizeRenderableNode(
   if (value === null || value === undefined || typeof value === 'boolean' || value === '') {
     return { hasContent: false, node: null };
   }
+  if (typeof value === 'string') {
+    return value.trim() === ''
+      ? { hasContent: false, node: value }
+      : { hasContent: true, node: value };
+  }
   if (Array.isArray(value)) {
     const items = value.map((item) =>
       normalizeRenderableNode(item, drainedIterables, seenIterables),
@@ -439,18 +448,26 @@ function normalizeRenderableNode(
     return { hasContent: true, node: items.map((entry) => entry.node) };
   }
   if (isValidElement<{ children?: ReactNode }>(value)) {
-    if (value.type !== Fragment) return { hasContent: true, node: value };
+    if (value.type !== Fragment && typeof value.type !== 'string') {
+      return { hasContent: true, node: value };
+    }
+    if (value.props.children === undefined) {
+      return value.type === Fragment
+        ? { hasContent: false, node: null }
+        : { hasContent: true, node: value };
+    }
     const normalized = normalizeRenderableNode(
       value.props.children,
       drainedIterables,
       seenIterables,
     );
-    if (!normalized.hasContent) return { hasContent: false, node: null };
+    if (value.type === Fragment && !normalized.hasContent) return { hasContent: false, node: null };
     return { hasContent: true, node: cloneElement(value, undefined, normalized.node) };
   }
   if (typeof value !== 'string' && isIterableNode(value)) {
-    seenIterables?.add(value);
     const iterator = value[Symbol.iterator]();
+    const isSelfIterator = (iterator as unknown) === value;
+    if (isSelfIterator) seenIterables?.add(value);
     const items: ReactNode[] = [];
     for (;;) {
       const step = iterator.next();
@@ -458,10 +475,10 @@ function normalizeRenderableNode(
       items.push(step.value);
     }
     if (items.length > 0) {
-      drainedIterables?.set(value, items);
+      if (isSelfIterator) drainedIterables?.set(value, items);
       return normalizeRenderableNode(items, drainedIterables, seenIterables);
     }
-    const previousItems = drainedIterables?.get(value);
+    const previousItems = isSelfIterator ? drainedIterables?.get(value) : undefined;
     if (previousItems) {
       return normalizeRenderableNode(previousItems, drainedIterables, seenIterables);
     }

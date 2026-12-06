@@ -358,13 +358,15 @@
   }
 
   /* Focus ring visible from the keyboard in modern browsers, with a :focus
-     fallback for Chromium 79 which ignores :focus-visible (D260809f). */
+     fallback for Chromium 79 which ignores :focus-visible (D260809f). Keep the
+     pointer reset at (0, 1, 0) specificity via `:where()` so selected utility
+     outlines such as `.outline-accent` survive flattened layers. */
   :focus {
     outline: 2px solid var(--color-ring);
     outline-offset: 2px;
   }
 
-  :focus:not(:focus-visible) {
+  :focus:where(:not(:focus-visible)) {
     outline: none;
     outline-offset: 0;
   }
