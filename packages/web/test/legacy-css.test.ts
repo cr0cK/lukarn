@@ -122,6 +122,10 @@ describe('stylesheet lowering', () => {
       '@supports ((color:color-mix(in srgb,red,blue)) and (display:grid)){.a{color:color-mix(in srgb,var(--red),blue)}}';
     assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(nestedConjunctive)), []);
 
+    const importantGuard =
+      '@supports (color: color-mix(in srgb, red, blue) !important){.a{color:color-mix(in srgb,currentColor 50%,transparent)}}';
+    assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(importantGuard)), []);
+
     const containerQuery =
       '@container style(--brand:color-mix(in srgb,var(--tone),blue)){.a{color:red}}';
     assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(containerQuery)), []);

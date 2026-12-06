@@ -1450,6 +1450,117 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         wrappedRetryView.getByLabelText('Whitespace prop').hasAttribute('aria-invalid'),
         false,
       );
+
+      // Wrapped Array.prototype.values(), decorative aria-hidden SVGs, `.reveal .hidden`
+      // overrides, and viewport resize events toggling visibility must all stay synced.
+      let setArrWrapState!: (next: { susp: boolean; node: ReactNode }) => void;
+      let resolveArrWrapSusp!: () => void;
+      let arrWrapReady = false;
+      const arrWrapPromise = new Promise<void>((resolve) => {
+        resolveArrWrapSusp = resolve;
+      });
+      const ArrWrapSuspender = (): null => {
+        if (!arrWrapReady) throw arrWrapPromise;
+        return null;
+      };
+      const arrValuesIter = ['Wrapped array err'].values();
+      const arrWrappedObj = { [Symbol.iterator]: () => arrValuesIter };
+      const ArrWrapHarness = () => {
+        const [{ susp, node }, setState] = useState<{ susp: boolean; node: ReactNode }>(() => ({
+          susp: false,
+          node: 'Committed arr',
+        }));
+        setArrWrapState = setState;
+        return h(
+          Field,
+          { id: 'arr-wrap' },
+          h(FieldLabel, null, 'Arr wrap'),
+          h(FieldControl, null, h(Input)),
+          h(FieldError, null, node),
+          susp ? h(ArrWrapSuspender) : null,
+        );
+      };
+      wrappedRetryView.rerender(
+        wrapTree(h(Suspense, { fallback: h('div', null, 'Busy arr') }, h(ArrWrapHarness))),
+      );
+      await act(async () => {
+        startTransition(() => {
+          setArrWrapState({ susp: true, node: arrWrappedObj });
+        });
+      });
+      arrWrapReady = true;
+      await act(async () => {
+        resolveArrWrapSusp();
+        await arrWrapPromise;
+      });
+      assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Wrapped array err');
+
+      wrappedRetryView.rerender(
+        wrapTree(
+          h(
+            Field,
+            { id: 'svg-deco', error: 'Required' },
+            h(FieldLabel, null, 'Deco svg'),
+            h(FieldControl, null, h(Input)),
+            h(FieldError, null, h('svg', { 'aria-hidden': 'true' })),
+          ),
+        ),
+      );
+      assert.ok(wrappedRetryView.getByRole('alert').textContent?.includes('Required'));
+
+      const revealStyle = document.createElement('style');
+      revealStyle.textContent = '.hidden{display:none}.reveal .hidden{display:inline}';
+      document.head.appendChild(revealStyle);
+      try {
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              Field,
+              { id: 'reveal-field', error: 'Required' },
+              h(FieldLabel, null, 'Reveal field'),
+              h(FieldControl, null, h(Input)),
+              h(
+                FieldError,
+                null,
+                h('span', { className: 'reveal' }, h('span', { className: 'hidden' }, 'Shown err')),
+              ),
+            ),
+          ),
+        );
+        assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Shown err');
+      } finally {
+        revealStyle.remove();
+      }
+
+      // Simulating a responsive display change triggered on window resize re-evaluates visibility.
+      let resizeHidden = true;
+      const resizeStyle = document.createElement('style');
+      resizeStyle.textContent = '.resize-toggle{display:none}';
+      document.head.appendChild(resizeStyle);
+      try {
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              Field,
+              { id: 'resize-field', error: 'Required' },
+              h(FieldLabel, null, 'Resize field'),
+              h(FieldControl, null, h(Input)),
+              h(FieldError, null, h('span', { className: 'resize-toggle' }, 'Desktop err')),
+            ),
+          ),
+        );
+        assert.ok(wrappedRetryView.getByRole('alert').textContent?.includes('Required'));
+        resizeHidden = false;
+        resizeStyle.textContent = resizeHidden
+          ? '.resize-toggle{display:none}'
+          : '.resize-toggle{display:inline}';
+        await act(async () => {
+          fireEvent(window, new dom.window.Event('resize'));
+        });
+        assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Desktop err');
+      } finally {
+        resizeStyle.remove();
+      }
     }
   });
 
@@ -1678,6 +1789,8 @@ describe('UIS Tier 1 display and toggle primitives', () => {
     );
 
     const cb = getByRole('checkbox', { name: 'Recursive' });
+    assert.ok(cb.className.includes('rounded-sm'));
+    assert.equal(cb.className.includes('rounded-[5px]'), false);
     fireEvent.click(cb);
     assert.equal(checked, true);
 

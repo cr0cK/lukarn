@@ -679,7 +679,7 @@ function isColorMixSupportCondition(condition: string): boolean {
     }
     if (ch === '(') depth++;
     else if (ch === ')' && --depth === 0) {
-      return i === inner.length - 1;
+      return /^(?:\s*!\s*important)?$/.test(inner.slice(i + 1));
     }
   }
   return false;

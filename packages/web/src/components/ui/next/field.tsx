@@ -221,14 +221,33 @@ export const FieldControl = forwardRef<HTMLElement, FieldControlProps>(function 
 /** Props accepted by `FieldDescription`. */
 export type FieldDescriptionProps = HTMLAttributes<HTMLParagraphElement>;
 
+function hasLoadedHiddenClassRule(doc: Document): boolean {
+  for (let i = 0; i < doc.styleSheets.length; i++) {
+    try {
+      const rules = doc.styleSheets[i]?.cssRules;
+      if (!rules) continue;
+      for (let j = 0; j < rules.length; j++) {
+        if (rules[j]?.cssText.includes('.hidden')) return true;
+      }
+    } catch {
+      // Cross-origin stylesheets cannot have rules inspected cleanly; rely on computed style.
+    }
+  }
+  return false;
+}
+
 function isSubtreeCollapsed(el: Element): boolean {
-  if (el.hasAttribute('hidden')) return true;
+  if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return true;
   const inlineDisplay = 'style' in el ? (el as HTMLElement).style?.display : undefined;
   if (inlineDisplay === 'none') return true;
   if (el.isConnected && typeof getComputedStyle === 'function') {
     if (getComputedStyle(el).display === 'none') return true;
   }
-  if (!inlineDisplay && el.classList.contains('hidden')) {
+  if (
+    !inlineDisplay &&
+    el.classList.contains('hidden') &&
+    (!el.ownerDocument || !hasLoadedHiddenClassRule(el.ownerDocument))
+  ) {
     const hasResponsiveDisplayOverride = Array.from(el.classList).some((cls) =>
       /:(?:inline|block|inline-block|flex|inline-flex|grid|contents|table|list-item)$/.test(cls),
     );
@@ -240,6 +259,7 @@ function isSubtreeCollapsed(el: Element): boolean {
 function isSelfInvisible(el: Element): boolean {
   const inlineVisibility = 'style' in el ? (el as HTMLElement).style?.visibility : undefined;
   if (inlineVisibility === 'hidden' || inlineVisibility === 'collapse') return true;
+  if (inlineVisibility === 'visible') return false;
   if (el.isConnected && typeof getComputedStyle === 'function') {
     const computed = getComputedStyle(el).visibility;
     if (computed === 'hidden' || computed === 'collapse') return true;
@@ -257,7 +277,18 @@ function hasVisibleDomContent(root: Node, parentInvisible = false): boolean {
       const el = child as Element;
       if (isSubtreeCollapsed(el)) continue;
       const childInvisible = isSelfInvisible(el);
-      if (!childInvisible && (el.localName === 'svg' || el.localName === 'img')) return true;
+      if (
+        !childInvisible &&
+        ((el.localName === 'svg' &&
+          Boolean(
+            el.getAttribute('aria-label')?.trim() ||
+            el.getAttribute('aria-labelledby')?.trim() ||
+            el.querySelector('title')?.textContent?.trim(),
+          )) ||
+          (el.localName === 'img' && Boolean(el.getAttribute('alt')?.trim())))
+      ) {
+        return true;
+      }
       if (hasVisibleDomContent(el, childInvisible)) return true;
     }
   }
@@ -297,7 +328,12 @@ function useRenderedElementPresence(
     for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
       observer.observe(ancestor, { attributes: true });
     }
-    return () => observer.disconnect();
+    const win = el.ownerDocument?.defaultView;
+    win?.addEventListener('resize', measure);
+    return () => {
+      observer.disconnect();
+      win?.removeEventListener('resize', measure);
+    };
   });
 
   return {
@@ -484,9 +520,14 @@ function normalizeRenderableNode(
   }
   if (typeof value !== 'string' && isIterableNode(value)) {
     const iterator = value[Symbol.iterator]();
+    const iteratorFn = (iterator as unknown as { [Symbol.iterator]?: () => unknown })?.[
+      Symbol.iterator
+    ];
     const isSinglePassIterator =
       (iterator as unknown) === value ||
-      Object.prototype.toString.call(iterator) === '[object Generator]';
+      (!(value instanceof Set || value instanceof Map) &&
+        typeof iteratorFn === 'function' &&
+        iteratorFn.call(iterator) === iterator);
     if (isSinglePassIterator) seenIterables?.add(value);
     const items: ReactNode[] = [];
     for (;;) {
