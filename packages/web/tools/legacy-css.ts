@@ -236,18 +236,42 @@ function finDeChaine(css: string, debut: number): number {
 }
 
 /**
+ * If `debut` begins an unquoted CSS `url(...)` token, returns the index of its
+ * closing `)` (or `css.length` if unterminated). Quoted `url("...")` calls return
+ * `null` so the caller lets `finDeChaine` handle the string.
+ */
+function finUrlNonGuillemetee(css: string, debut: number): number | null {
+  if (debut > 0 && /[a-zA-Z0-9_-]/.test(css[debut - 1]!)) return null;
+  if (css.slice(debut, debut + 4).toLowerCase() !== 'url(') return null;
+  let i = debut + 4;
+  while (i < css.length && /\s/.test(css[i]!)) i++;
+  if (i >= css.length || css[i] === '"' || css[i] === "'") return null;
+  for (; i < css.length; i++) {
+    if (css[i] === '\\') i++;
+    else if (css[i] === ')') return i;
+  }
+  return css.length;
+}
+
+/**
  * Index of the closing brace matching the one opened at `ouverture`.
  *
- * Skip strings: `content: "}"` exists in Tailwind output, and counting that brace
- * would close the block too early — cutting the stylesheet in half without a signal.
+ * Skip strings, comments, and unquoted `url(...)` tokens so literal braces
+ * inside `content: "}"` or `url(/x{y)` cannot close or swallow blocks early.
  */
 function accoladeFermante(css: string, ouverture: number): number {
   let profondeur = 0;
   for (let i = ouverture; i < css.length; i++) {
     const c = css[i];
     if (c === '\\') i++;
-    else if (c === '"' || c === "'") i = finDeChaine(css, i);
-    else if (c === '{') profondeur++;
+    else if (c === '/' && css[i + 1] === '*') {
+      const close = css.indexOf('*/', i + 2);
+      i = close < 0 ? css.length : close + 1;
+    } else if (c === '"' || c === "'") i = finDeChaine(css, i);
+    else if (c === 'u' || c === 'U') {
+      const urlEnd = finUrlNonGuillemetee(css, i);
+      if (urlEnd !== null) i = urlEnd;
+    } else if (c === '{') profondeur++;
     else if (c === '}' && --profondeur === 0) return i;
   }
   return css.length;
@@ -358,6 +382,14 @@ function blankCssStringsAndComments(css: string): string {
       out += `${c}${c}`;
       i = end + 1;
       continue;
+    }
+    if (c === 'u' || c === 'U') {
+      const urlEnd = finUrlNonGuillemetee(css, i);
+      if (urlEnd !== null) {
+        out += 'url()';
+        i = urlEnd + 1;
+        continue;
+      }
     }
     out += c;
     i++;

@@ -122,6 +122,7 @@ describe('stylesheet lowering', () => {
       '.x{content:"@supports (color:color-mix(in lab,red,red)){"} .a{color:color-mix(in srgb,var(--red),blue)}',
       '.\\"{color:red}.a{color:color-mix(in srgb,var(--red),blue)}',
       '@supports (color:color-mix(in lab,red,red)){.x\\{y{color:color-mix(in oklab,red 5%,#0000)}}.a{color:color-mix(in srgb,var(--red),blue)}',
+      '@supports (color:color-mix(in lab,red,red)){.a{background:url(/x{y)}}.b{color:color-mix(in srgb,var(--red),blue)}',
       '/*! @supports (color:color-mix(in lab,red,red)){ */.a{color:color-mix(in srgb,var(--red),blue)}',
       '.a{color:COLOR-MIX(in srgb,var(--red),blue)}',
     ]) {
@@ -130,6 +131,15 @@ describe('stylesheet lowering', () => {
       assert.equal(problems.length, 1, `expected unguarded color-mix() error for: ${bad}`);
       assert.match(problems[0]!, /unguarded color-mix\(\)/);
     }
+
+    const rawUnquotedUrl =
+      '@supports (color:color-mix(in lab,red,red)){.a{background:url(/x{y)}.c{background:url(/x\\)y{z)}}.b{color:color-mix(in srgb,var(--red),blue)}';
+    const rawProblems = findUnloweredDeclarations(rawUnquotedUrl);
+    assert.equal(rawProblems.length, 1);
+    assert.match(rawProblems[0]!, /unguarded color-mix\(\)/);
+
+    const flat = flattenLayers('@layer utilities{.a{background:url(/x{y)}}.b{color:blue}');
+    assert.equal(flat, '.a{background:url(/x{y)}.b{color:blue}');
   });
 });
 

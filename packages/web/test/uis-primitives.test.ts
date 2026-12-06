@@ -10,7 +10,7 @@ import {
   uisPaletteProperties,
 } from '@lukarn/shared';
 import { JSDOM } from 'jsdom';
-import { type CSSProperties, createElement as h, createRef } from 'react';
+import { type CSSProperties, createElement as h, createRef, Fragment } from 'react';
 import { compile as compileTailwind } from 'tailwindcss';
 import { findUnloweredDeclarations, lowerForLegacyEngines } from '../tools/legacy-css';
 
@@ -250,10 +250,37 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         { id: 'num-err', error: 'Fallback error' },
         h(FieldLabel, null, 'Count'),
         h(FieldControl, null, h(Input)),
+        h(FieldDescription, null, false, false),
         h(FieldError, null, true),
       ),
     );
     assert.equal(getByRole('alert').textContent, 'Fallback error');
+    assert.equal(input.getAttribute('aria-describedby'), 'num-err-error');
+    assert.equal(document.getElementById('num-err-description'), null);
+
+    rerender(
+      h(
+        Field,
+        { id: 'num-err', error: 'Fallback error' },
+        h(FieldLabel, null, 'Count'),
+        h(FieldControl, null, h(Input)),
+        h(FieldDescription, null, h(Fragment, null, false, null)),
+        h(FieldError, null, false, h(Fragment, null, false, '')),
+      ),
+    );
+    assert.equal(getByRole('alert').textContent, 'Fallback error');
+    assert.equal(document.getElementById('num-err-description'), null);
+
+    rerender(
+      h(
+        Field,
+        { id: 'num-err' },
+        h(FieldLabel, null, 'Count'),
+        h(FieldControl, null, h(Input)),
+        h(FieldError, null, false, 0),
+      ),
+    );
+    assert.equal(getByRole('alert').textContent, '0');
   });
 
   it('keeps keyboard focus outline on invalid inputs and uses local --color-accent-soft', () => {
@@ -578,18 +605,28 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
       'text-base',
       'md:text-sm',
       'text-xl',
+      'outline',
+      'outline-2',
+      'outline-offset-2',
+      'outline-accent',
     ]);
     const lowered = lowerForLegacyEngines(compiled);
     assert.deepEqual(findUnloweredDeclarations(lowered), []);
 
-    // Verify `@theme inline` expanded brand utilities directly to `--color-accent*`
-    // and that mobile base input sizing stays behind `.text-xl` in flattened CSS.
+    // Verify `@theme inline` expanded brand utilities directly to `--color-accent*`,
+    // mobile base input sizing stays behind `.text-xl`, and pointer-focus outline reset
+    // stays at (0, 1, 0) before `.outline` / `.outline-accent` utilities.
     assert.match(lowered, /\.bg-primary\{background-color:var\(--color-accent\)\}/);
     assert.match(lowered, /\.text-primary-foreground\{color:var\(--color-accent-primary-ink\)\}/);
     assert.ok(lowered.includes('var(--color-accent-soft)'));
     assert.ok(
       lowered.indexOf('input,textarea,select{font-size:var(--text-base)}') <
         lowered.indexOf('.text-xl{'),
+    );
+    assert.doesNotMatch(lowered, /:focus:not\(:focus-visible\)/);
+    assert.ok(
+      lowered.indexOf(':not(:focus-visible){outline:none}') >= 0 &&
+        lowered.indexOf(':not(:focus-visible){outline:none}') < lowered.indexOf('.outline{'),
     );
 
     const ringDarkRule = /\.theme-dark\{[^}]*\}/.exec(lowered)?.[0];

@@ -4,6 +4,7 @@ import {
   cloneElement,
   createContext,
   forwardRef,
+  Fragment,
   type HTMLAttributes,
   isValidElement,
   type ReactElement,
@@ -236,7 +237,16 @@ export function FieldDescription({
 export type FieldErrorProps = HTMLAttributes<HTMLParagraphElement>;
 
 function hasRenderableContent(value: ReactNode | undefined): boolean {
-  return value !== null && value !== undefined && typeof value !== 'boolean' && value !== '';
+  if (value === null || value === undefined || typeof value === 'boolean' || value === '') {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => hasRenderableContent(item));
+  }
+  if (isValidElement<{ children?: ReactNode }>(value) && value.type === Fragment) {
+    return hasRenderableContent(value.props.children);
+  }
+  return true;
 }
 
 /** Validation error message linked via `aria-describedby` and rendered in `--color-destructive-text`. */
