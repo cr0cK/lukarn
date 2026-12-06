@@ -9,8 +9,8 @@ import {
   isValidElement,
   type ReactElement,
   type ReactNode,
+  use,
   useContext,
-  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -25,7 +25,6 @@ interface FieldMetaValue {
   descriptionId: string;
   errorId: string;
   error: string | null | undefined;
-  instanceId: string;
   renderToken: object;
 }
 
@@ -83,41 +82,10 @@ export interface FieldProps extends HTMLAttributes<HTMLDivElement> {
 export function Field(allProps: FieldProps): ReactElement {
   const { id, error, className, children, ...props } = allProps;
   const generatedId = useId();
-  const retiredRef = useRef<{ token: object; id: string; entry: TokenCacheEntry } | undefined>(
-    undefined,
-  );
   const [controlIdOverride, setControlIdOverride] = useState<string | undefined>(undefined);
   const [descriptionIdOverride, setDescriptionIdOverride] = useState<string | null>(null);
   const [errorIdOverride, setErrorIdOverride] = useState<string | null>(null);
   const [hasInlineError, setHasInlineError] = useState(false);
-
-  // Register commit ownership on mount even before descendants render feedback,
-  // evict only entries owned by this instance on unmount/update (protecting synchronous
-  // keyed replacements), and restore immediately on StrictMode's simulated remount.
-  useEffect(() => {
-    if (
-      retiredRef.current &&
-      retiredRef.current.token === allProps &&
-      retiredRef.current.id === generatedId
-    ) {
-      propsRenderCache.set(allProps, retiredRef.current.entry);
-    }
-    retiredRef.current = undefined;
-    let activeEntry = propsRenderCache.get(allProps);
-    if (!activeEntry) {
-      activeEntry = { ownerId: generatedId, committed: true, children: new WeakMap() };
-      propsRenderCache.set(allProps, activeEntry);
-    } else if (activeEntry.ownerId === generatedId) {
-      activeEntry.committed = true;
-    }
-    return () => {
-      const entry = propsRenderCache.get(allProps);
-      if (entry && entry.ownerId === generatedId) {
-        retiredRef.current = { token: allProps, id: generatedId, entry };
-        propsRenderCache.delete(allProps);
-      }
-    };
-  }, [allProps, generatedId]);
 
   const controlId = controlIdOverride ?? id ?? generatedId;
   const descriptionId = `${controlId}-description`;
@@ -132,10 +100,9 @@ export function Field(allProps: FieldProps): ReactElement {
       descriptionId,
       errorId,
       error,
-      instanceId: generatedId,
       renderToken: allProps,
     }),
-    [controlId, descriptionId, errorId, error, generatedId, allProps],
+    [controlId, descriptionId, errorId, error, allProps],
   );
 
   const control = useMemo<FieldControlValue>(
@@ -262,7 +229,7 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
   const { id, className, children: _children, ...props } = allProps;
   const ctx = useFieldMeta('FieldDescription');
   const actions = useFieldActions('FieldDescription');
-  const normalized = useNormalizedChildren(allProps, ctx.instanceId, ctx.renderToken);
+  const normalized = useNormalizedChildren(allProps, ctx.renderToken);
   const hasContent = normalized.hasContent;
   const effectiveId = id ?? ctx.descriptionId;
 
@@ -293,40 +260,19 @@ interface NormalizedNode {
   node: ReactNode;
 }
 
-interface TokenCacheEntry {
-  ownerId: string;
-  committed: boolean;
-  children: WeakMap<object, NormalizedNode>;
-}
-
-const propsRenderCache = new WeakMap<object, TokenCacheEntry>();
-
 function useNormalizedChildren(
   allProps: { children?: ReactNode },
-  instanceId: string,
   renderToken: object,
 ): NormalizedNode {
-  let tokenEntry = propsRenderCache.get(renderToken);
-  if (!tokenEntry || (tokenEntry.committed && tokenEntry.ownerId !== instanceId)) {
-    tokenEntry = { ownerId: instanceId, committed: false, children: new WeakMap() };
-    propsRenderCache.set(renderToken, tokenEntry);
-  } else {
-    tokenEntry.ownerId = instanceId;
+  const cacheRef = useRef<
+    { props: object; renderToken: object; entry: NormalizedNode } | undefined
+  >(undefined);
+  if (cacheRef.current?.props === allProps && cacheRef.current.renderToken === renderToken) {
+    return cacheRef.current.entry;
   }
-  const prev = tokenEntry.children.get(allProps);
-  if (!prev) {
-    const entry = normalizeRenderableNode(allProps.children);
-    tokenEntry.children.set(allProps, entry);
-    return entry;
-  }
-  if (!tokenEntry.committed) {
-    const fresh = normalizeRenderableNode(allProps.children);
-    if (fresh.hasContent) {
-      tokenEntry.children.set(allProps, fresh);
-      return fresh;
-    }
-  }
-  return prev;
+  const entry = normalizeRenderableNode(allProps.children);
+  cacheRef.current = { props: allProps, renderToken, entry };
+  return entry;
 }
 
 function isIterableNode(value: unknown): value is Iterable<ReactNode> {
@@ -337,7 +283,20 @@ function isIterableNode(value: unknown): value is Iterable<ReactNode> {
   );
 }
 
-function normalizeRenderableNode(value: ReactNode | undefined): NormalizedNode {
+function isThenableNode(value: unknown): value is PromiseLike<ReactNode> {
+  return (
+    (typeof value === 'object' || typeof value === 'function') &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === 'function'
+  );
+}
+
+function normalizeRenderableNode(
+  value: ReactNode | PromiseLike<ReactNode> | undefined,
+): NormalizedNode {
+  if (isThenableNode(value)) {
+    return normalizeRenderableNode(use(value));
+  }
   if (value === null || value === undefined || typeof value === 'boolean' || value === '') {
     return { hasContent: false, node: null };
   }
@@ -371,7 +330,7 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
   const { id, className, children: _children, ...props } = allProps;
   const ctx = useFieldMeta('FieldError');
   const actions = useFieldActions('FieldError');
-  const normalizedInline = useNormalizedChildren(allProps, ctx.instanceId, ctx.renderToken);
+  const normalizedInline = useNormalizedChildren(allProps, ctx.renderToken);
   const hasInlineChildren = normalizedInline.hasContent;
   const resolved = hasInlineChildren ? normalizedInline : normalizeRenderableNode(ctx.error);
   const hasContent = resolved.hasContent;

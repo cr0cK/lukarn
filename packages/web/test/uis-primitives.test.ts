@@ -713,6 +713,21 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         'Fresh late hint',
       );
 
+      // Hiding a stable FieldDescription inside an already-mounted Field, changing the iterable,
+      // and showing it again must read fresh content instead of replaying the unmounted render.
+      await act(async () => {
+        revealFeedback(false);
+      });
+      assert.equal(document.getElementById('late-field-description')?.outerHTML ?? null, null);
+      lateHint.set('Updated while mounted');
+      await act(async () => {
+        revealFeedback(true);
+      });
+      assert.equal(
+        document.getElementById('late-field-description')?.textContent,
+        'Updated while mounted',
+      );
+
       cleanup();
       const selfHintState = { val: 'Self hint' as string | null, done: false };
       const selfHint: Iterable<string> & Iterator<string> = {
@@ -766,8 +781,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       assert.equal(selfInput.hasAttribute('aria-invalid'), false);
       assert.equal(selfInput.hasAttribute('aria-describedby'), false);
 
-      // Conversely, resolving a suspended render must still preserve wrapped one-shot
-      // feedback when React retries the original suspended Field tree.
+      // Conversely, resolving a suspended render preserves idempotent iterable feedback
+      // and resolves Promise feedback cleanly without stale alert markup on null.
       cleanup();
       let resolveSuspend!: () => void;
       let suspendedOnce = false;
@@ -780,10 +795,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         }
         return null;
       };
-      const retryHint = makeOncePerUpdateCursor();
-      const retryErr = makeOncePerUpdateCursor();
-      retryHint.set('Retry hint');
-      retryErr.set('Retry error');
+      const retryHint = new Set(['Retry hint']);
+      const retryErr = new Set(['Retry error']);
       const retryView = render(
         wrapTree(
           h(
@@ -794,8 +807,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               { id: 'retry-field' },
               h(FieldLabel, null, 'Retry field'),
               h(FieldControl, null, h(Input)),
-              h(FieldDescription, null, retryHint.iterable),
-              h(FieldError, null, retryErr.iterable),
+              h(FieldDescription, null, retryHint),
+              h(FieldError, null, retryErr),
             ),
             h(SuspendsOnce),
           ),
@@ -815,17 +828,70 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         'retry-field-error retry-field-description',
       );
 
+      // Promise children resolving to null must leave aria-invalid unset and render no alert;
+      // resolving to a message must render the alert and wire accessibility attributes.
+      cleanup();
+      let resolveNullErr!: (value: string | null) => void;
+      const asyncNullErr = new Promise<string | null>((resolve) => {
+        resolveNullErr = resolve;
+      });
+      let resolveTextErr!: (value: string | null) => void;
+      const asyncTextErr = new Promise<string | null>((resolve) => {
+        resolveTextErr = resolve;
+      });
+      const asyncView = await act(async () =>
+        render(
+          wrapTree(
+            h(
+              Suspense,
+              { fallback: h('div', null, 'Loading async fields') },
+              h(
+                Field,
+                { id: 'async-null' },
+                h(FieldLabel, null, 'Async null'),
+                h(FieldControl, null, h(Input)),
+                h(FieldError, null, asyncNullErr),
+              ),
+              h(
+                Field,
+                { id: 'async-text' },
+                h(FieldLabel, null, 'Async text'),
+                h(FieldControl, null, h(Input)),
+                h(FieldError, null, asyncTextErr),
+              ),
+            ),
+          ),
+        ),
+      );
+      await act(async () => {
+        resolveNullErr(null);
+        resolveTextErr('Async failure');
+        await asyncNullErr;
+        await asyncTextErr;
+      });
+      const asyncNullInput = asyncView.getByLabelText('Async null');
+      assert.equal(document.getElementById('async-null-error')?.outerHTML ?? null, null);
+      assert.equal(asyncNullInput.hasAttribute('aria-invalid'), false);
+      assert.equal(asyncNullInput.hasAttribute('aria-describedby'), false);
+      const asyncTextInput = asyncView.getByLabelText('Async text');
+      assert.equal(document.getElementById('async-text-error')?.textContent, 'Async failure');
+      assert.equal(asyncTextInput.getAttribute('aria-invalid'), 'true');
+      assert.equal(asyncTextInput.getAttribute('aria-describedby'), 'async-text-error');
+
       // Replacing an uncommitted suspended Field with a keyed replacement reusing the same JSX
-      // element must display fresh feedback rather than replaying the discarded suspended render.
+      // element must clear discarded feedback when emptied and display fresh feedback when non-empty.
       cleanup();
       const suspSwapHint = makeOncePerUpdateCursor();
+      const suspSwapErr = makeOncePerUpdateCursor();
       suspSwapHint.set('Discarded hint');
+      suspSwapErr.set('Discarded error');
       const suspSwapFieldEl = h(
         Field,
         { id: 'susp-swap' },
         h(FieldLabel, null, 'Susp swap'),
         h(FieldControl, null, h(Input)),
         h(FieldDescription, null, suspSwapHint.iterable),
+        h(FieldError, null, suspSwapErr.iterable),
       );
       const suspSwapView = render(
         wrapTree(
@@ -837,9 +903,20 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           ),
         ),
       );
+      suspSwapHint.set(null);
+      suspSwapErr.set(null);
+      suspSwapView.rerender(wrapTree(h('section', { key: 'empty-new' }, suspSwapFieldEl)));
+      const emptySwapInput = suspSwapView.getByLabelText('Susp swap');
+      assert.equal(document.getElementById('susp-swap-description')?.outerHTML ?? null, null);
+      assert.equal(suspSwapView.queryByRole('alert')?.outerHTML ?? null, null);
+      assert.equal(emptySwapInput.hasAttribute('aria-invalid'), false);
+      assert.equal(emptySwapInput.hasAttribute('aria-describedby'), false);
+
       suspSwapHint.set('Fresh hint');
-      suspSwapView.rerender(wrapTree(h('section', { key: 'new' }, suspSwapFieldEl)));
+      suspSwapErr.set('Fresh error');
+      suspSwapView.rerender(wrapTree(h('section', { key: 'fresh-new' }, suspSwapFieldEl)));
       assert.equal(document.getElementById('susp-swap-description')?.textContent, 'Fresh hint');
+      assert.equal(suspSwapView.getByRole('alert').textContent, 'Fresh error');
     }
   });
 

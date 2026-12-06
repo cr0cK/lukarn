@@ -527,7 +527,7 @@ function unwrapParens(value: string): string {
   return s;
 }
 
-function containsVarFunction(css: string): boolean {
+function containsDeferredSubstitutionFunction(css: string): boolean {
   let i = 0;
   while (i < css.length) {
     const ch = css[i]!;
@@ -560,7 +560,7 @@ function containsVarFunction(css: string): boolean {
       if (j > i) {
         let k = j;
         while (k < css.length && /\s/.test(css[k]!)) k++;
-        if (ident === 'var' && css[k] === '(') return true;
+        if ((ident === 'var' || ident === 'env') && css[k] === '(') return true;
         i = j;
         continue;
       }
@@ -572,9 +572,9 @@ function containsVarFunction(css: string): boolean {
 
 function isColorMixSupportCondition(condition: string): boolean {
   const inner = unwrapParens(condition);
-  // A `var()` call defers CSS grammar validation until computed-value time, so
-  // legacy engines can accept the query even when `color-mix()` is unsupported.
-  if (containsVarFunction(inner)) return false;
+  // `var()` and `env()` defer CSS grammar validation until computed-value time,
+  // so legacy engines can accept the query even when `color-mix()` is unsupported.
+  if (containsDeferredSubstitutionFunction(inner)) return false;
   const prefix = /^color\s*:\s*color-mix\s*\(/i.exec(inner);
   if (!prefix) return false;
   let depth = 0;
