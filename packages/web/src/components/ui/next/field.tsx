@@ -14,6 +14,7 @@ import {
   useId,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { cn } from '@/lib/cn';
@@ -24,6 +25,7 @@ interface FieldMetaValue {
   descriptionId: string;
   errorId: string;
   error: string | null | undefined;
+  instanceId: string;
   renderToken: object;
 }
 
@@ -81,10 +83,23 @@ export interface FieldProps extends HTMLAttributes<HTMLDivElement> {
 export function Field(allProps: FieldProps): ReactElement {
   const { id, error, className, children, ...props } = allProps;
   const generatedId = useId();
+  const mountedRef = useRef(true);
   const [controlIdOverride, setControlIdOverride] = useState<string | undefined>(undefined);
   const [descriptionIdOverride, setDescriptionIdOverride] = useState<string | null>(null);
   const [errorIdOverride, setErrorIdOverride] = useState<string | null>(null);
   const [hasInlineError, setHasInlineError] = useState(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      queueMicrotask(() => {
+        if (!mountedRef.current) {
+          propsRenderCache.delete(generatedId);
+        }
+      });
+    };
+  }, [generatedId]);
 
   const controlId = controlIdOverride ?? id ?? generatedId;
   const descriptionId = `${controlId}-description`;
@@ -94,8 +109,15 @@ export function Field(allProps: FieldProps): ReactElement {
   const activeErrorId = hasError ? errorIdOverride : null;
 
   const meta = useMemo<FieldMetaValue>(
-    () => ({ controlId, descriptionId, errorId, error, renderToken: allProps }),
-    [controlId, descriptionId, errorId, error, allProps],
+    () => ({
+      controlId,
+      descriptionId,
+      errorId,
+      error,
+      instanceId: generatedId,
+      renderToken: allProps,
+    }),
+    [controlId, descriptionId, errorId, error, generatedId, allProps],
   );
 
   const control = useMemo<FieldControlValue>(
@@ -222,7 +244,7 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
   const { id, className, children: _children, ...props } = allProps;
   const ctx = useFieldMeta('FieldDescription');
   const actions = useFieldActions('FieldDescription');
-  const normalized = useNormalizedChildren(allProps, ctx.renderToken);
+  const normalized = useNormalizedChildren(allProps, ctx.instanceId, ctx.renderToken);
   const hasContent = normalized.hasContent;
   const effectiveId = id ?? ctx.descriptionId;
 
@@ -255,19 +277,25 @@ interface NormalizedNode {
 
 const oneShotSelfCache = new WeakMap<object, NormalizedNode>();
 const inFlightWrapperCache = new WeakMap<object, NormalizedNode>();
-const propsRenderCache = new WeakMap<
-  object,
-  WeakMap<object, { result: NormalizedNode; iterators: object[] }>
+const propsRenderCache = new Map<
+  string,
+  WeakMap<object, WeakMap<object, { result: NormalizedNode; iterators: object[] }>>
 >();
 
 function useNormalizedChildren(
   allProps: { children?: ReactNode },
+  instanceId: string,
   renderToken: object,
 ): NormalizedNode {
-  let tokenMap = propsRenderCache.get(renderToken);
+  let instanceMap = propsRenderCache.get(instanceId);
+  if (!instanceMap) {
+    instanceMap = new WeakMap();
+    propsRenderCache.set(instanceId, instanceMap);
+  }
+  let tokenMap = instanceMap.get(renderToken);
   if (!tokenMap) {
     tokenMap = new WeakMap();
-    propsRenderCache.set(renderToken, tokenMap);
+    instanceMap.set(renderToken, tokenMap);
   }
   let entry = tokenMap.get(allProps);
   if (!entry) {
@@ -343,6 +371,11 @@ function normalizeRenderableNode(
     if (isCacheableKey) {
       inFlightWrapperCache.set(iterator, result);
       seenNonSelfIterators.push(iterator);
+      queueMicrotask(() => {
+        if (inFlightWrapperCache.get(iterator) === result) {
+          inFlightWrapperCache.delete(iterator);
+        }
+      });
     }
     return result;
   }
@@ -354,7 +387,7 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
   const { id, className, children: _children, ...props } = allProps;
   const ctx = useFieldMeta('FieldError');
   const actions = useFieldActions('FieldError');
-  const normalizedInline = useNormalizedChildren(allProps, ctx.renderToken);
+  const normalizedInline = useNormalizedChildren(allProps, ctx.instanceId, ctx.renderToken);
   const hasInlineChildren = normalizedInline.hasContent;
   const resolved = hasInlineChildren ? normalizedInline : normalizeRenderableNode(ctx.error, []);
   const hasContent = resolved.hasContent;

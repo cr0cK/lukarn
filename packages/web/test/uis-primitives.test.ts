@@ -10,7 +10,14 @@ import {
   uisPaletteProperties,
 } from '@lukarn/shared';
 import { JSDOM } from 'jsdom';
-import { type CSSProperties, createElement as h, createRef, Fragment, StrictMode } from 'react';
+import {
+  type CSSProperties,
+  createElement as h,
+  createRef,
+  Fragment,
+  StrictMode,
+  Suspense,
+} from 'react';
 import { compile as compileTailwind } from 'tailwindcss';
 import { findUnloweredDeclarations, lowerForLegacyEngines } from '../tools/legacy-css';
 
@@ -232,7 +239,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     assert.equal(input.hasAttribute('aria-describedby'), false);
   });
 
-  it('renders FieldError numeric zero consistently and treats boolean children as absent', () => {
+  it('renders FieldError numeric zero consistently and treats boolean children as absent', async () => {
     const { getByLabelText, getByRole, queryByRole, rerender } = render(
       h(
         Field,
@@ -259,7 +266,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     );
     assert.equal(getByRole('alert').textContent, 'Fallback error');
     assert.equal(input.getAttribute('aria-describedby'), 'num-err-error');
-    assert.equal(document.getElementById('num-err-description'), null);
+    assert.equal(document.getElementById('num-err-description')?.outerHTML ?? null, null);
 
     rerender(
       h(
@@ -272,7 +279,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       ),
     );
     assert.equal(getByRole('alert').textContent, 'Fallback error');
-    assert.equal(document.getElementById('num-err-description'), null);
+    assert.equal(document.getElementById('num-err-description')?.outerHTML ?? null, null);
 
     rerender(
       h(
@@ -296,7 +303,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       ),
     );
     assert.equal(getByRole('alert').textContent, 'Fallback error');
-    assert.equal(document.getElementById('num-err-description'), null);
+    assert.equal(document.getElementById('num-err-description')?.outerHTML ?? null, null);
 
     function* textGenerator(text: string): Generator<string> {
       yield text;
@@ -326,7 +333,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         h(FieldError, null, emptyGenerator()),
       ),
     );
-    assert.equal(document.getElementById('num-err-description'), null);
+    assert.equal(document.getElementById('num-err-description')?.outerHTML ?? null, null);
     assert.equal(getByRole('alert').textContent, 'Fallback error');
 
     const wrappedDesc = { [Symbol.iterator]: () => textGenerator('Wrapped hint') };
@@ -428,8 +435,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     assert.equal(document.getElementById('num-err-description')?.textContent, 'New hint');
     assert.equal(getByRole('alert').textContent, 'Updated error');
     renderReusable(null, null);
-    assert.equal(document.getElementById('num-err-description'), null);
-    assert.equal(queryByRole('alert'), null);
+    assert.equal(document.getElementById('num-err-description')?.outerHTML ?? null, null);
+    assert.equal(queryByRole('alert')?.outerHTML ?? null, null);
     assert.equal(liveInput.hasAttribute('aria-invalid'), false);
     assert.equal(liveInput.hasAttribute('aria-describedby'), false);
 
@@ -484,8 +491,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     assert.equal(onceInput.getAttribute('aria-describedby'), 'once-err-error once-err-description');
 
     renderOncePerUpdate(null, null);
-    assert.equal(document.getElementById('once-err-description'), null);
-    assert.equal(queryByRole('alert'), null);
+    assert.equal(document.getElementById('once-err-description')?.outerHTML ?? null, null);
+    assert.equal(queryByRole('alert')?.outerHTML ?? null, null);
     assert.equal(onceInput.hasAttribute('aria-invalid'), false);
     assert.equal(onceInput.hasAttribute('aria-describedby'), false);
 
@@ -544,11 +551,95 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       assert.equal(reusedInput.getAttribute('aria-invalid'), 'true');
 
       view.rerender(renderReused('field-b', null, null));
-      assert.equal(document.getElementById('field-a-description'), null);
-      assert.equal(document.getElementById('field-b-description'), null);
-      assert.equal(view.queryByRole('alert'), null);
+      assert.equal(document.getElementById('field-a-description')?.outerHTML ?? null, null);
+      assert.equal(document.getElementById('field-b-description')?.outerHTML ?? null, null);
+      assert.equal(view.queryByRole('alert')?.outerHTML ?? null, null);
       assert.equal(reusedInput.hasAttribute('aria-invalid'), false);
       assert.equal(reusedInput.hasAttribute('aria-describedby'), false);
+
+      // Reusing the same <Field> element across an unmount and remount after clearing
+      // the cursors must not carry over feedback from the previous mount.
+      const remountHint = makeOncePerUpdateCursor();
+      const remountErr = makeOncePerUpdateCursor();
+      remountHint.set('Mount 1 hint');
+      remountErr.set('Mount 1 error');
+      const reusedFieldEl = h(
+        Field,
+        { id: 'remount-field' },
+        h(FieldLabel, null, 'Remount field'),
+        h(FieldControl, null, h(Input)),
+        h(FieldDescription, null, remountHint.iterable),
+        h(FieldError, null, remountErr.iterable),
+      );
+      const wrapTree = (node: ReturnType<typeof h> | null) =>
+        useStrict ? h(StrictMode, null, node) : node;
+
+      cleanup();
+      const remountView = render(wrapTree(reusedFieldEl));
+      assert.equal(
+        document.getElementById('remount-field-description')?.textContent,
+        'Mount 1 hint',
+      );
+      assert.equal(remountView.getByRole('alert').textContent, 'Mount 1 error');
+
+      remountView.rerender(wrapTree(null));
+      remountHint.set(null);
+      remountErr.set(null);
+      remountView.rerender(wrapTree(reusedFieldEl));
+      const remountInput = remountView.getByLabelText('Remount field');
+      assert.equal(document.getElementById('remount-field-description')?.outerHTML ?? null, null);
+      assert.equal(remountView.queryByRole('alert')?.outerHTML ?? null, null);
+      assert.equal(remountInput.hasAttribute('aria-invalid'), false);
+      assert.equal(remountInput.hasAttribute('aria-describedby'), false);
+
+      // A suspended render that never commits must not leak cached iterator output into a
+      // later render with fresh Field props once cursors have been cleared.
+      cleanup();
+      const pendingPromise = new Promise<void>(() => {});
+      const Suspender = (): never => {
+        throw pendingPromise;
+      };
+      const suspHint = makeOncePerUpdateCursor();
+      const suspErr = makeOncePerUpdateCursor();
+      suspHint.set('Suspended hint');
+      suspErr.set('Suspended error');
+      const suspView = render(
+        wrapTree(
+          h(
+            Suspense,
+            { fallback: h('div', null, 'Loading') },
+            h(
+              Field,
+              { id: 'susp-field' },
+              h(FieldLabel, null, 'Susp field'),
+              h(FieldControl, null, h(Input)),
+              h(FieldDescription, null, suspHint.iterable),
+              h(FieldError, null, suspErr.iterable),
+            ),
+            h(Suspender),
+          ),
+        ),
+      );
+      await Promise.resolve();
+      suspHint.set(null);
+      suspErr.set(null);
+      suspView.rerender(
+        wrapTree(
+          h(
+            Field,
+            { id: 'susp-field' },
+            h(FieldLabel, null, 'Susp field'),
+            h(FieldControl, null, h(Input)),
+            h(FieldDescription, null, suspHint.iterable),
+            h(FieldError, null, suspErr.iterable),
+          ),
+        ),
+      );
+      const suspInput = suspView.getByLabelText('Susp field');
+      assert.equal(document.getElementById('susp-field-description')?.outerHTML ?? null, null);
+      assert.equal(suspView.queryByRole('alert')?.outerHTML ?? null, null);
+      assert.equal(suspInput.hasAttribute('aria-invalid'), false);
+      assert.equal(suspInput.hasAttribute('aria-describedby'), false);
     }
   });
 
@@ -663,7 +754,7 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
 
     // Escape closes the listbox and restores focus to the trigger.
     fireEvent.keyDown(listbox, { key: 'Escape' });
-    assert.equal(queryByRole('listbox'), null);
+    assert.equal(queryByRole('listbox')?.outerHTML ?? null, null);
     assert.ok(document.activeElement === trigger, 'expected Escape to restore focus to trigger');
 
     // Reopen via keyboard ArrowDown, move focus with ArrowUp/ArrowDown, and select via Enter.
@@ -708,7 +799,7 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
 
     fireEvent.keyDown(allOption, { key: 'Enter' });
     assert.equal(selected, null);
-    assert.equal(queryByRole('listbox'), null);
+    assert.equal(queryByRole('listbox')?.outerHTML ?? null, null);
 
     // Passing `value={null}` resets the Radix Select back to its placeholder.
     rerender(
