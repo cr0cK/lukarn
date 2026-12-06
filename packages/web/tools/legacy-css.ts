@@ -527,11 +527,54 @@ function unwrapParens(value: string): string {
   return s;
 }
 
+function containsVarFunction(css: string): boolean {
+  let i = 0;
+  while (i < css.length) {
+    const ch = css[i]!;
+    if (ch === '"' || ch === "'") {
+      i = finDeChaine(css, i) + 1;
+      continue;
+    }
+    if (ch === '/' && css[i + 1] === '*') {
+      const close = css.indexOf('*/', i + 2);
+      i = close < 0 ? css.length : close + 2;
+      continue;
+    }
+    if (ch === '\\' || /[a-zA-Z0-9_-]/.test(ch) || ch.charCodeAt(0) >= 0x80) {
+      let ident = '';
+      let j = i;
+      while (j < css.length) {
+        const cur = css[j]!;
+        if (cur === '\\') {
+          const step = readCssIdentChar(css, j);
+          if (!step) break;
+          ident += step.ch;
+          j = step.next;
+        } else if (/[a-zA-Z0-9_-]/.test(cur) || cur.charCodeAt(0) >= 0x80) {
+          ident += cur.toLowerCase();
+          j++;
+        } else {
+          break;
+        }
+      }
+      if (j > i) {
+        let k = j;
+        while (k < css.length && /\s/.test(css[k]!)) k++;
+        if (ident === 'var' && css[k] === '(') return true;
+        i = j;
+        continue;
+      }
+    }
+    i++;
+  }
+  return false;
+}
+
 function isColorMixSupportCondition(condition: string): boolean {
   const inner = unwrapParens(condition);
   // A `var()` call defers CSS grammar validation until computed-value time, so
   // legacy engines can accept the query even when `color-mix()` is unsupported.
-  if (/(?:^|[^a-zA-Z0-9_-])var\s*\(/i.test(inner)) return false;
+  if (containsVarFunction(inner)) return false;
   const prefix = /^color\s*:\s*color-mix\s*\(/i.exec(inner);
   if (!prefix) return false;
   let depth = 0;

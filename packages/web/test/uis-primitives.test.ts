@@ -674,14 +674,17 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         'keyed-field-error keyed-field-description',
       );
 
-      // Late-mounted feedback revealed after Field commits must still clear on keyed remount.
+      // Late-mounted feedback revealed after Field commits must still clear or refresh on keyed remount
+      // even when the replacement Field immediately mounts the reused FieldDescription element visibly.
       cleanup();
+      let nextDefaultShown = false;
       let revealFeedback!: (show: boolean) => void;
       const lateHint = makeOncePerUpdateCursor();
+      const lateDescEl = h(FieldDescription, null, lateHint.iterable);
       const LateDesc = () => {
-        const [shown, setShown] = useState(false);
+        const [shown, setShown] = useState(() => nextDefaultShown);
         revealFeedback = setShown;
-        return shown ? h(FieldDescription, null, lateHint.iterable) : null;
+        return shown ? lateDescEl : null;
       };
       const lateFieldEl = h(
         Field,
@@ -697,11 +700,18 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         revealFeedback(true);
       });
       assert.equal(document.getElementById('late-field-description')?.textContent, 'Late hint');
+      nextDefaultShown = true;
       lateHint.set(null);
       lateView.rerender(wrapTree(h('section', { key: 'new' }, lateFieldEl)));
       const lateInput = lateView.getByLabelText('Late field');
       assert.equal(document.getElementById('late-field-description')?.outerHTML ?? null, null);
       assert.equal(lateInput.hasAttribute('aria-describedby'), false);
+      lateHint.set('Fresh late hint');
+      lateView.rerender(wrapTree(h('section', { key: 'newest' }, lateFieldEl)));
+      assert.equal(
+        document.getElementById('late-field-description')?.textContent,
+        'Fresh late hint',
+      );
 
       cleanup();
       const selfHintState = { val: 'Self hint' as string | null, done: false };
@@ -804,6 +814,32 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         retryInput.getAttribute('aria-describedby'),
         'retry-field-error retry-field-description',
       );
+
+      // Replacing an uncommitted suspended Field with a keyed replacement reusing the same JSX
+      // element must display fresh feedback rather than replaying the discarded suspended render.
+      cleanup();
+      const suspSwapHint = makeOncePerUpdateCursor();
+      suspSwapHint.set('Discarded hint');
+      const suspSwapFieldEl = h(
+        Field,
+        { id: 'susp-swap' },
+        h(FieldLabel, null, 'Susp swap'),
+        h(FieldControl, null, h(Input)),
+        h(FieldDescription, null, suspSwapHint.iterable),
+      );
+      const suspSwapView = render(
+        wrapTree(
+          h(
+            Suspense,
+            { key: 'old', fallback: h('div', null, 'Pending') },
+            suspSwapFieldEl,
+            h(Suspender),
+          ),
+        ),
+      );
+      suspSwapHint.set('Fresh hint');
+      suspSwapView.rerender(wrapTree(h('section', { key: 'new' }, suspSwapFieldEl)));
+      assert.equal(document.getElementById('susp-swap-description')?.textContent, 'Fresh hint');
     }
   });
 

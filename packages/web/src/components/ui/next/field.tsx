@@ -313,12 +313,20 @@ function useNormalizedChildren(
   } else {
     tokenEntry.ownerId = instanceId;
   }
-  let entry = tokenEntry.children.get(allProps);
-  if (!entry) {
-    entry = normalizeRenderableNode(allProps.children);
+  const prev = tokenEntry.children.get(allProps);
+  if (!prev) {
+    const entry = normalizeRenderableNode(allProps.children);
     tokenEntry.children.set(allProps, entry);
+    return entry;
   }
-  return entry;
+  if (!tokenEntry.committed) {
+    const fresh = normalizeRenderableNode(allProps.children);
+    if (fresh.hasContent) {
+      tokenEntry.children.set(allProps, fresh);
+      return fresh;
+    }
+  }
+  return prev;
 }
 
 function isIterableNode(value: unknown): value is Iterable<ReactNode> {
