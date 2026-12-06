@@ -29,7 +29,7 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
           disabled={disabled}
           aria-label={toggleLabel}
           title={toggleLabel}
-          className="absolute right-1 flex size-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-tint hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+          className="absolute right-0.5 flex size-8 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-tint hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
         >
           {revealed ? (
             <EyeOff className="size-4" aria-hidden="true" />

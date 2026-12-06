@@ -133,6 +133,15 @@ describe('stylesheet lowering', () => {
     const start = performance.now();
     assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(deepNested)), []);
     assert.ok(performance.now() - start < 500, 'expected linear-time validation');
+
+    assert.deepEqual(
+      findUnloweredDeclarations(
+        lowerForLegacyEngines(
+          '.x{--tone:no-color-mix(in srgb,var(--red),blue);--o:no-oklch(0.5 0.1 20)}',
+        ),
+      ),
+      [],
+    );
   });
 
   it('rejects color-mix() guarded by an OR condition, custom property check, quoted string spoof, CSS escapes/comments, or uppercase COLOR-MIX()', () => {

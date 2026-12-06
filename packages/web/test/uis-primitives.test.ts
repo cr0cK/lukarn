@@ -1258,6 +1258,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       const arrayGen = textGenerator('Array gen error');
       const fragGen = textGenerator('Fragment gen error');
       const elemGen = textGenerator('Em gen error');
+      const rawWrappedGen = textGenerator('Wrapped gen');
+      const wrappedGenObj = { [Symbol.iterator]: () => rawWrappedGen };
       const yieldingGen = (function* () {
         yield yieldedPromise;
       })();
@@ -1310,6 +1312,144 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         await yieldedPromise;
       });
       assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Yielded async error');
+
+      // Wrapped { [Symbol.iterator]: () => generator } must survive a mounted Suspense retry too.
+      let resolveWrapRetry!: () => void;
+      let wrapRetryReady = false;
+      const wrapRetryPromise = new Promise<void>((resolve) => {
+        resolveWrapRetry = resolve;
+      });
+      const WrapSuspender = (): null => {
+        if (!wrapRetryReady) throw wrapRetryPromise;
+        return null;
+      };
+      wrappedRetryView.rerender(
+        wrapTree(
+          h(
+            Suspense,
+            { fallback: h('div', null, 'Busy wrap') },
+            h(
+              Field,
+              { id: 'wrapped-obj-retry' },
+              h(FieldLabel, null, 'Wrapped obj'),
+              h(FieldControl, null, h(Input)),
+              h(FieldError, null, 'Committed wrap'),
+            ),
+          ),
+        ),
+      );
+      let setWrapObjState!: (next: { susp: boolean; node: ReactNode }) => void;
+      const WrapObjHarness = () => {
+        const [{ susp, node }, setState] = useState<{ susp: boolean; node: ReactNode }>(() => ({
+          susp: false,
+          node: 'Committed wrap',
+        }));
+        setWrapObjState = setState;
+        return h(
+          Field,
+          { id: 'wrapped-obj-retry' },
+          h(FieldLabel, null, 'Wrapped obj'),
+          h(FieldControl, null, h(Input)),
+          h(FieldError, null, node),
+          susp ? h(WrapSuspender) : null,
+        );
+      };
+      wrappedRetryView.rerender(
+        wrapTree(h(Suspense, { fallback: h('div', null, 'Busy wrap') }, h(WrapObjHarness))),
+      );
+      await act(async () => {
+        startTransition(() => {
+          setWrapObjState({ susp: true, node: wrappedGenObj });
+        });
+      });
+      wrapRetryReady = true;
+      await act(async () => {
+        resolveWrapRetry();
+        await wrapRetryPromise;
+      });
+      assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Wrapped gen');
+
+      // Ancestor class changes hiding inline errors, `visibility: visible` inside `visibility: hidden`,
+      // inline `display: inline` overriding `className="hidden"`, and whitespace-only `Field.error`.
+      const bodyHideStyle = document.createElement('style');
+      bodyHideStyle.textContent = '.hide-errs .target-inline{display:none}';
+      document.head.appendChild(bodyHideStyle);
+      try {
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              Field,
+              { id: 'anc-field', error: 'Required' },
+              h(FieldLabel, null, 'Ancestor field'),
+              h(FieldControl, null, h(Input)),
+              h(FieldError, null, h('span', { className: 'target-inline' }, 'Anc inline')),
+            ),
+          ),
+        );
+        assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Anc inline');
+        await act(async () => {
+          document.body.classList.add('hide-errs');
+        });
+        assert.ok(wrappedRetryView.getByRole('alert').textContent?.includes('Required'));
+      } finally {
+        document.body.classList.remove('hide-errs');
+        bodyHideStyle.remove();
+      }
+
+      wrappedRetryView.rerender(
+        wrapTree(
+          h(
+            Field,
+            { id: 'vis-override', error: 'Required' },
+            h(FieldLabel, null, 'Vis override'),
+            h(FieldControl, null, h(Input)),
+            h(
+              FieldError,
+              null,
+              h(
+                'span',
+                { style: { visibility: 'hidden' } },
+                h('span', { style: { visibility: 'visible' } }, 'Visible child'),
+              ),
+            ),
+          ),
+        ),
+      );
+      assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Visible child');
+
+      wrappedRetryView.rerender(
+        wrapTree(
+          h(
+            Field,
+            { id: 'inline-override', error: 'Required' },
+            h(FieldLabel, null, 'Inline override'),
+            h(FieldControl, null, h(Input)),
+            h(
+              FieldError,
+              null,
+              h('span', { className: 'hidden', style: { display: 'inline' } }, 'Inline shown'),
+            ),
+          ),
+        ),
+      );
+      assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Inline shown');
+
+      wrappedRetryView.rerender(
+        wrapTree(
+          h(
+            Field,
+            { id: 'ws-prop', error: '   ' },
+            h(FieldLabel, null, 'Whitespace prop'),
+            h(FieldControl, null, h(Input)),
+            h(FieldError),
+          ),
+        ),
+      );
+      assert.equal(wrappedRetryView.queryByRole('alert')?.outerHTML ?? null, null);
+      assert.equal(
+        wrappedRetryView.getByLabelText('Whitespace prop').hasAttribute('aria-invalid'),
+        false,
+      );
     }
   });
 
@@ -1352,6 +1492,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     assert.match(input.getAttribute('aria-describedby') ?? '', /-error$/);
 
     const toggle = getByRole('button', { name: 'Show the password' });
+    assert.ok(toggle.className.includes('size-8'));
     fireEvent.click(toggle);
     assert.equal(input.type, 'text');
     assert.ok(getByRole('button', { name: 'Hide the password' }));

@@ -547,7 +547,12 @@ function unwrapParens(value: string): string {
   return s;
 }
 
-function containsDeferredSubstitutionFunction(css: string): boolean {
+function findFunctionCallIndices(
+  css: string,
+  names: readonly string[],
+  allowWhitespaceBeforeParen = false,
+): number[] {
+  const indices: number[] = [];
   let i = 0;
   while (i < css.length) {
     const ch = css[i]!;
@@ -579,15 +584,23 @@ function containsDeferredSubstitutionFunction(css: string): boolean {
       }
       if (j > i) {
         let k = j;
-        while (k < css.length && /\s/.test(css[k]!)) k++;
-        if ((ident === 'var' || ident === 'env') && css[k] === '(') return true;
+        if (allowWhitespaceBeforeParen) {
+          while (k < css.length && /\s/.test(css[k]!)) k++;
+        }
+        if (css[k] === '(' && names.includes(ident)) {
+          indices.push(i);
+        }
         i = j;
         continue;
       }
     }
     i++;
   }
-  return false;
+  return indices;
+}
+
+function containsDeferredSubstitutionFunction(css: string): boolean {
+  return findFunctionCallIndices(css, ['var', 'env'], true).length > 0;
 }
 
 function splitTopLevelSupportKeyword(condition: string, keyword: 'and' | 'or'): string[] | null {
@@ -751,15 +764,21 @@ export function findUnloweredDeclarations(css: string): string[] {
   const problems: string[] = [];
   const tokenSafeCss = blankCssStringsAndComments(css);
 
-  const oklch = tokenSafeCss.match(/oklch\([^)]*\)/g);
-  if (oklch) problems.push(`${oklch.length} oklch() call(s): ${oklch[0]}`);
+  const oklchIndices = findFunctionCallIndices(tokenSafeCss, ['oklch']);
+  if (oklchIndices.length > 0) {
+    const start = oklchIndices[0]!;
+    const end = tokenSafeCss.indexOf(')', start);
+    problems.push(
+      `${oklchIndices.length} oklch() call(s): ${tokenSafeCss.slice(start, end >= 0 ? end + 1 : start + 60)}`,
+    );
+  }
 
   const unguarded = stripGuardedColorMixBlocks(tokenSafeCss);
-  const colorMix = [...unguarded.matchAll(/color-mix\(/gi)];
-  if (colorMix.length > 0) {
-    const first = colorMix[0]!;
+  const colorMixIndices = findFunctionCallIndices(unguarded, ['color-mix']);
+  if (colorMixIndices.length > 0) {
+    const first = colorMixIndices[0]!;
     problems.push(
-      `${colorMix.length} unguarded color-mix() call(s): ${unguarded.slice(first.index, first.index + 60)}`,
+      `${colorMixIndices.length} unguarded color-mix() call(s): ${unguarded.slice(first, first + 60)}`,
     );
   }
 

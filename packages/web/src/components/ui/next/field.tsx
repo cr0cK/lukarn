@@ -88,7 +88,7 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
   const controlId = controlIdOverride ?? id ?? generatedId;
   const descriptionId = `${controlId}-description`;
   const errorId = `${controlId}-error`;
-  const hasError = Boolean(error) || hasInlineError;
+  const hasError = (typeof error === 'string' && error.trim().length > 0) || hasInlineError;
   const activeDescriptionId = descriptionIdOverride;
   const activeErrorId = hasError ? errorIdOverride : null;
 
@@ -221,29 +221,44 @@ export const FieldControl = forwardRef<HTMLElement, FieldControlProps>(function 
 /** Props accepted by `FieldDescription`. */
 export type FieldDescriptionProps = HTMLAttributes<HTMLParagraphElement>;
 
-function isHiddenElement(el: Element): boolean {
+function isSubtreeCollapsed(el: Element): boolean {
   if (el.hasAttribute('hidden')) return true;
-  if ('style' in el && (el as HTMLElement).style?.display === 'none') return true;
+  const inlineDisplay = 'style' in el ? (el as HTMLElement).style?.display : undefined;
+  if (inlineDisplay === 'none') return true;
   if (el.isConnected && typeof getComputedStyle === 'function') {
-    const computed = getComputedStyle(el);
-    if (computed.display === 'none' || computed.visibility === 'hidden') return true;
+    if (getComputedStyle(el).display === 'none') return true;
   }
-  const hasResponsiveDisplayOverride = Array.from(el.classList).some((cls) =>
-    /:(?:inline|block|inline-block|flex|inline-flex|grid|contents|table|list-item)$/.test(cls),
-  );
-  if (!hasResponsiveDisplayOverride && el.classList.contains('hidden')) return true;
+  if (!inlineDisplay && el.classList.contains('hidden')) {
+    const hasResponsiveDisplayOverride = Array.from(el.classList).some((cls) =>
+      /:(?:inline|block|inline-block|flex|inline-flex|grid|contents|table|list-item)$/.test(cls),
+    );
+    if (!hasResponsiveDisplayOverride) return true;
+  }
   return false;
 }
 
-function hasVisibleDomContent(root: Node): boolean {
+function isSelfInvisible(el: Element): boolean {
+  const inlineVisibility = 'style' in el ? (el as HTMLElement).style?.visibility : undefined;
+  if (inlineVisibility === 'hidden' || inlineVisibility === 'collapse') return true;
+  if (el.isConnected && typeof getComputedStyle === 'function') {
+    const computed = getComputedStyle(el).visibility;
+    if (computed === 'hidden' || computed === 'collapse') return true;
+  }
+  return false;
+}
+
+function hasVisibleDomContent(root: Node, parentInvisible = false): boolean {
+  const selfEl = root.nodeType === 1 ? (root as Element) : null;
+  const currentInvisible = selfEl ? isSelfInvisible(selfEl) : parentInvisible;
   for (let child = root.firstChild; child; child = child.nextSibling) {
     if (child.nodeType === 3) {
-      if ((child.textContent?.trim().length ?? 0) > 0) return true;
+      if (!currentInvisible && (child.textContent?.trim().length ?? 0) > 0) return true;
     } else if (child.nodeType === 1) {
       const el = child as Element;
-      if (isHiddenElement(el)) continue;
-      if (el.localName === 'svg' || el.localName === 'img') return true;
-      if (hasVisibleDomContent(el)) return true;
+      if (isSubtreeCollapsed(el)) continue;
+      const childInvisible = isSelfInvisible(el);
+      if (!childInvisible && (el.localName === 'svg' || el.localName === 'img')) return true;
+      if (hasVisibleDomContent(el, childInvisible)) return true;
     }
   }
   return false;
@@ -279,6 +294,9 @@ function useRenderedElementPresence(
       subtree: true,
       attributes: true,
     });
+    for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      observer.observe(ancestor, { attributes: true });
+    }
     return () => observer.disconnect();
   });
 
@@ -466,8 +484,10 @@ function normalizeRenderableNode(
   }
   if (typeof value !== 'string' && isIterableNode(value)) {
     const iterator = value[Symbol.iterator]();
-    const isSelfIterator = (iterator as unknown) === value;
-    if (isSelfIterator) seenIterables?.add(value);
+    const isSinglePassIterator =
+      (iterator as unknown) === value ||
+      Object.prototype.toString.call(iterator) === '[object Generator]';
+    if (isSinglePassIterator) seenIterables?.add(value);
     const items: ReactNode[] = [];
     for (;;) {
       const step = iterator.next();
@@ -475,10 +495,10 @@ function normalizeRenderableNode(
       items.push(step.value);
     }
     if (items.length > 0) {
-      if (isSelfIterator) drainedIterables?.set(value, items);
+      if (isSinglePassIterator) drainedIterables?.set(value, items);
       return normalizeRenderableNode(items, drainedIterables, seenIterables);
     }
-    const previousItems = isSelfIterator ? drainedIterables?.get(value) : undefined;
+    const previousItems = isSinglePassIterator ? drainedIterables?.get(value) : undefined;
     if (previousItems) {
       return normalizeRenderableNode(previousItems, drainedIterables, seenIterables);
     }
