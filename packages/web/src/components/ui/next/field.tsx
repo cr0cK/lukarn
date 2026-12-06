@@ -224,6 +224,29 @@ export const FieldControl = forwardRef<HTMLElement, FieldControlProps>(function 
 /** Props accepted by `FieldDescription`. */
 export type FieldDescriptionProps = HTMLAttributes<HTMLParagraphElement>;
 
+function isHiddenElement(el: Element): boolean {
+  if (el.hasAttribute('hidden')) return true;
+  if ('style' in el) {
+    const display = (el as HTMLElement).style?.display;
+    if (display === 'none') return true;
+  }
+  return false;
+}
+
+function hasVisibleDomContent(root: Node): boolean {
+  for (let child = root.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType === 3) {
+      if ((child.textContent?.trim().length ?? 0) > 0) return true;
+    } else if (child.nodeType === 1) {
+      const el = child as Element;
+      if (isHiddenElement(el)) continue;
+      if (el.localName === 'svg' || el.localName === 'img') return true;
+      if (hasVisibleDomContent(el)) return true;
+    }
+  }
+  return false;
+}
+
 function useRenderedElementPresence(
   active: boolean,
   hasElement: boolean,
@@ -238,7 +261,7 @@ function useRenderedElementPresence(
   const measure = () => {
     const el = nodeRef.current;
     if (!el) return;
-    const next = el.firstElementChild !== null || (el.textContent?.trim().length ?? 0) > 0;
+    const next = hasVisibleDomContent(el);
     setDomPresent((prev) => (prev === next ? prev : next));
   };
 
@@ -248,7 +271,13 @@ function useRenderedElementPresence(
     if (!el) return;
     measure();
     const observer = new MutationObserver(measure);
-    observer.observe(el, { childList: true, characterData: true, subtree: true });
+    observer.observe(el, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['hidden', 'style'],
+    });
     return () => observer.disconnect();
   });
 
@@ -285,11 +314,16 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
       id={hasContent ? effectiveId : undefined}
       hidden={!hasContent}
       data-slot="field-description"
-      className={cn('text-xs text-muted-foreground', className)}
+      className={cn('text-xs text-muted-foreground', !hasContent && 'hidden', className)}
       {...props}
     >
       {hasElement ? (
-        <span ref={elementPresence.ref} className="contents">
+        <span
+          ref={elementPresence.ref}
+          hidden={!hasContent}
+          aria-hidden={!hasContent || undefined}
+          className={hasContent ? 'contents' : 'hidden'}
+        >
           {normalized.node}
         </span>
       ) : (
@@ -334,29 +368,50 @@ function useNormalizedChildren(
   const committedRef = useRef<
     { props: object; renderToken: object; entry: NormalizedNode } | undefined
   >(undefined);
-  const mountScratchRef = useRef<
-    { props: object; renderToken: object; entry: NormalizedNode } | undefined
+  const pendingCacheRef = useRef<
+    WeakMap<object, { renderToken: object; entry: NormalizedNode }> | undefined
   >(undefined);
+  const pendingIterablesRef = useRef<WeakMap<object, NormalizedNode> | undefined>(undefined);
+  if (!pendingCacheRef.current) {
+    pendingCacheRef.current = new WeakMap();
+  }
+  if (!pendingIterablesRef.current) {
+    pendingIterablesRef.current = new WeakMap();
+  }
 
   let resolved: NormalizedNode;
+  const pendingEntry = pendingCacheRef.current.get(allProps);
+  const isTrackableIterable =
+    typeof allProps.children === 'object' &&
+    allProps.children !== null &&
+    !Array.isArray(allProps.children) &&
+    !isValidElement(allProps.children) &&
+    isIterableNode(allProps.children);
   if (
     committedRef.current?.props === allProps &&
     committedRef.current.renderToken === renderToken
   ) {
     resolved = committedRef.current.entry;
-  } else if (
-    mountScratchRef.current?.props === allProps &&
-    mountScratchRef.current.renderToken === renderToken
-  ) {
-    resolved = mountScratchRef.current.entry;
+  } else if (pendingEntry && pendingEntry.renderToken === renderToken) {
+    resolved = pendingEntry.entry;
   } else {
-    resolved = normalizeRenderableNode(allProps.children);
-    mountScratchRef.current = { props: allProps, renderToken, entry: resolved };
+    const fresh = normalizeRenderableNode(allProps.children);
+    const pendingIterable = isTrackableIterable
+      ? pendingIterablesRef.current.get(allProps.children as object)
+      : undefined;
+    resolved = !fresh.hasContent && pendingIterable ? pendingIterable : fresh;
+    pendingCacheRef.current.set(allProps, { renderToken, entry: resolved });
+    if (isTrackableIterable && resolved.hasContent) {
+      pendingIterablesRef.current.set(allProps.children as object, resolved);
+    }
   }
 
   useLayoutEffect(() => {
     committedRef.current = { props: allProps, renderToken, entry: resolved };
-    mountScratchRef.current = undefined;
+    pendingCacheRef.current?.delete(allProps);
+    if (typeof allProps.children === 'object' && allProps.children !== null) {
+      pendingIterablesRef.current?.delete(allProps.children);
+    }
   });
 
   return resolved;
@@ -443,12 +498,17 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
       role={hasContent ? 'alert' : undefined}
       hidden={!hasContent}
       data-slot="field-error"
-      className={cn('text-xs text-destructive-text', className)}
+      className={cn('text-xs text-destructive-text', !hasContent && 'hidden', className)}
       {...props}
     >
       {hasElement ? (
         <>
-          <span ref={inlinePresence.ref} className="contents">
+          <span
+            ref={inlinePresence.ref}
+            hidden={!hasInlineChildren}
+            aria-hidden={!hasInlineChildren || undefined}
+            className={hasInlineChildren ? 'contents' : 'hidden'}
+          >
             {normalizedInline.node}
           </span>
           {!hasInlineChildren ? fallback.node : null}

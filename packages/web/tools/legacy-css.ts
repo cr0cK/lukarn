@@ -515,8 +515,22 @@ function unwrapParens(value: string): string {
     let depth = 0;
     let wrapsWhole = true;
     for (let i = 0; i < s.length - 1; i++) {
-      if (s[i] === '(') depth++;
-      else if (s[i] === ')' && --depth === 0) {
+      const ch = s[i]!;
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        i = finDeChaine(s, i);
+        continue;
+      }
+      if (ch === '/' && s[i + 1] === '*') {
+        const close = s.indexOf('*/', i + 2);
+        i = close < 0 ? s.length : close + 1;
+        continue;
+      }
+      if (ch === '(') depth++;
+      else if (ch === ')' && --depth === 0) {
         wrapsWhole = false;
         break;
       }
@@ -578,6 +592,10 @@ function splitTopLevelSupportKeyword(condition: string, keyword: 'and' | 'or'): 
   const len = keyword.length;
   while (i < condition.length) {
     const ch = condition[i]!;
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
     if (ch === '"' || ch === "'") {
       i = finDeChaine(condition, i) + 1;
       continue;
@@ -626,8 +644,22 @@ function isColorMixSupportCondition(condition: string): boolean {
   if (!prefix) return false;
   let depth = 0;
   for (let i = prefix[0].length - 1; i < inner.length; i++) {
-    if (inner[i] === '(') depth++;
-    else if (inner[i] === ')' && --depth === 0) {
+    const ch = inner[i]!;
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = finDeChaine(inner, i);
+      continue;
+    }
+    if (ch === '/' && inner[i + 1] === '*') {
+      const close = inner.indexOf('*/', i + 2);
+      i = close < 0 ? inner.length : close + 1;
+      continue;
+    }
+    if (ch === '(') depth++;
+    else if (ch === ')' && --depth === 0) {
       return i === inner.length - 1;
     }
   }

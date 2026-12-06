@@ -919,14 +919,23 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       assert.equal(document.getElementById('susp-swap-description')?.textContent, 'Fresh hint');
       assert.equal(suspSwapView.getByRole('alert').textContent, 'Fresh error');
 
-      // A suspended startTransition updating FieldDescription with a new generator must never
-      // corrupt the committed FieldDescription cache when an urgent child id update commits.
+      // A suspended startTransition updating FieldDescription with a new generator must preserve
+      // the committed cache during urgent updates AND still commit the speculative generator on retry.
       cleanup();
       let setTransitionState!: (next: {
         suspendSibling: boolean;
         hintNode: Iterable<string>;
       }) => void;
       let setUrgentId!: (next: string) => void;
+      let resolveTransitionSusp!: () => void;
+      let transitionSuspReady = false;
+      const transitionSuspPromise = new Promise<void>((resolve) => {
+        resolveTransitionSusp = resolve;
+      });
+      const TransitionSuspender = (): null => {
+        if (!transitionSuspReady) throw transitionSuspPromise;
+        return null;
+      };
       const committedGen = textGenerator('Committed hint');
       const speculativeGen = textGenerator('Speculative hint');
       const UrgentControl = () => {
@@ -946,7 +955,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           h(FieldLabel, null, 'Transition field'),
           h(UrgentControl),
           h(FieldDescription, null, hintNode),
-          suspendSibling ? h(Suspender) : null,
+          suspendSibling ? h(TransitionSuspender) : null,
         );
       };
       const transitionView = render(
@@ -963,6 +972,13 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       });
       const renamedInput = transitionView.getByLabelText('Transition field');
       assert.equal(document.getElementById('renamed-description')?.textContent, 'Committed hint');
+      assert.equal(renamedInput.getAttribute('aria-describedby'), 'renamed-description');
+      transitionSuspReady = true;
+      await act(async () => {
+        resolveTransitionSusp();
+        await transitionSuspPromise;
+      });
+      assert.equal(document.getElementById('renamed-description')?.textContent, 'Speculative hint');
       assert.equal(renamedInput.getAttribute('aria-describedby'), 'renamed-description');
 
       // Composite child components inside FieldError and FieldDescription that initially return
@@ -1020,6 +1036,76 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       assert.equal(document.getElementById('inline-comp-description')?.outerHTML ?? null, null);
       assert.equal(inlineInput.hasAttribute('aria-invalid'), false);
       assert.equal(inlineInput.hasAttribute('aria-describedby'), false);
+
+      // Hidden elements (`hidden` or React Suspense hiding a previously-shown child with
+      // `display: none`) must fall back to Field's error prop instead of leaving an empty alert.
+      cleanup();
+      let triggerChildSusp!: (suspend: boolean) => void;
+      const SuspChild = ({ text }: { text: string }) => {
+        const [suspending, setSuspending] = useState(false);
+        triggerChildSusp = setSuspending;
+        if (suspending) throw pendingPromise;
+        return h('span', null, text);
+      };
+      const hiddenFallbackView = render(
+        wrapTree(
+          h(
+            Field,
+            { id: 'hidden-fb', error: 'Required' },
+            h(FieldLabel, null, 'Hidden fallback'),
+            h(FieldControl, null, h(Input)),
+            h(
+              FieldError,
+              null,
+              h(Suspense, { fallback: null }, h(SuspChild, { text: 'Inline live' })),
+            ),
+          ),
+        ),
+      );
+      assert.equal(hiddenFallbackView.getByRole('alert').textContent, 'Inline live');
+      await act(async () => {
+        triggerChildSusp(true);
+      });
+      const suspAlert = hiddenFallbackView.getByRole('alert');
+      assert.ok(suspAlert.textContent?.includes('Required'));
+      assert.equal(
+        suspAlert.querySelector('[data-slot="field-error"] > span')?.getAttribute('aria-hidden'),
+        'true',
+      );
+      assert.equal(suspAlert.firstElementChild?.hasAttribute('hidden'), true);
+
+      hiddenFallbackView.rerender(
+        wrapTree(
+          h(
+            Field,
+            { id: 'hidden-fb', error: 'Required' },
+            h(FieldLabel, null, 'Hidden fallback'),
+            h(FieldControl, null, h(Input)),
+            h(FieldError, null, h('span', { hidden: true }, 'Secret error')),
+          ),
+        ),
+      );
+      const hiddenAttrAlert = hiddenFallbackView.getByRole('alert');
+      assert.ok(hiddenAttrAlert.textContent?.includes('Required'));
+      assert.equal(hiddenAttrAlert.firstElementChild?.getAttribute('aria-hidden'), 'true');
+      assert.equal(hiddenAttrAlert.firstElementChild?.hasAttribute('hidden'), true);
+
+      hiddenFallbackView.rerender(
+        wrapTree(
+          h(
+            Field,
+            { id: 'hidden-fb' },
+            h(FieldLabel, null, 'Hidden fallback'),
+            h(FieldControl, null, h(Input)),
+            h(FieldError, null, h('span', { hidden: true }, 'Secret error')),
+          ),
+        ),
+      );
+      assert.equal(hiddenFallbackView.queryByRole('alert')?.outerHTML ?? null, null);
+      assert.equal(
+        hiddenFallbackView.getByLabelText('Hidden fallback').hasAttribute('aria-invalid'),
+        false,
+      );
     }
   });
 
@@ -1261,6 +1347,8 @@ describe('UIS Tier 1 display and toggle primitives', () => {
 
     const sw = getByRole('switch', { name: 'Prewarm' });
     const thumb = sw.querySelector('span');
+    assert.ok(thumb?.className.includes('bg-foreground'));
+    assert.equal(thumb?.className.includes('bg-white'), false);
     assert.ok(thumb?.className.includes('data-[state=checked]:bg-primary-foreground'));
     fireEvent.click(sw);
     assert.equal(switched, true);

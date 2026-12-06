@@ -126,6 +126,7 @@ describe('stylesheet lowering', () => {
   it('rejects color-mix() guarded by an OR condition, custom property check, quoted string spoof, CSS escapes/comments, or uppercase COLOR-MIX()', () => {
     for (const bad of [
       '@supports (color:color-mix(in lab,red,red)) or (display:grid){.a{color:color-mix(in srgb,var(--red),blue)}}',
+      '@supports ((font-family:\\)) and (color:color-mix(in srgb,red,blue)) and (font-family:\\(\\()) or (display:grid){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@supports not ((color:color-mix(in lab,red,red)) and (display:grid)){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@supports (--custom:color-mix(in lab,red,red)){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@supports (color:color-mix(in srgb,var(--tone),blue)){.a{color:color-mix(in srgb,var(--red),blue)}}',
