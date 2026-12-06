@@ -490,10 +490,13 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     assert.equal(onceInput.hasAttribute('aria-describedby'), false);
 
     // Outside StrictMode, registering a caller-supplied control id on mount still preserves
-    // one-shot wrapped iterators through the synchronous Field re-render.
+    // one-shot wrapped iterators (returning the same generator instance) through the
+    // synchronous Field re-render.
     cleanup();
-    const wrappedMountHint = { [Symbol.iterator]: () => textGenerator('Mount hint') };
-    const wrappedMountErr = { [Symbol.iterator]: () => textGenerator('Mount error') };
+    const mountHintGen = textGenerator('Mount hint');
+    const mountErrGen = textGenerator('Mount error');
+    const wrappedMountHint = { [Symbol.iterator]: () => mountHintGen };
+    const wrappedMountErr = { [Symbol.iterator]: () => mountErrGen };
     const customMount = render(
       h(
         Field,
@@ -512,6 +515,41 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       customMountInput.getAttribute('aria-describedby'),
       'custom-mount-error custom-mount-description',
     );
+
+    // Reusing the same FieldDescription and FieldError elements while emptying their cursors
+    // and changing the enclosing Field id must clear both nodes and ARIA wiring in both modes.
+    for (const useStrict of [false, true]) {
+      cleanup();
+      const reusedHint = makeOncePerUpdateCursor();
+      const reusedErr = makeOncePerUpdateCursor();
+      const reusedDescEl = h(FieldDescription, null, reusedHint.iterable);
+      const reusedErrEl = h(FieldError, null, reusedErr.iterable);
+      const renderReused = (fieldId: string, hint: string | null, err: string | null) => {
+        reusedHint.set(hint);
+        reusedErr.set(err);
+        const tree = h(
+          Field,
+          { id: fieldId },
+          h(FieldLabel, null, 'Reused field'),
+          h(FieldControl, null, h(Input)),
+          reusedDescEl,
+          reusedErrEl,
+        );
+        return useStrict ? h(StrictMode, null, tree) : tree;
+      };
+      const view = render(renderReused('field-a', 'Initial hint', 'Initial error'));
+      const reusedInput = view.getByLabelText('Reused field');
+      assert.equal(document.getElementById('field-a-description')?.textContent, 'Initial hint');
+      assert.equal(view.getByRole('alert').textContent, 'Initial error');
+      assert.equal(reusedInput.getAttribute('aria-invalid'), 'true');
+
+      view.rerender(renderReused('field-b', null, null));
+      assert.equal(document.getElementById('field-a-description'), null);
+      assert.equal(document.getElementById('field-b-description'), null);
+      assert.equal(view.queryByRole('alert'), null);
+      assert.equal(reusedInput.hasAttribute('aria-invalid'), false);
+      assert.equal(reusedInput.hasAttribute('aria-describedby'), false);
+    }
   });
 
   it('keeps keyboard focus outline on invalid inputs and uses local --color-accent-soft', () => {

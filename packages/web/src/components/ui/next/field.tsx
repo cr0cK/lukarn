@@ -24,6 +24,7 @@ interface FieldMetaValue {
   descriptionId: string;
   errorId: string;
   error: string | null | undefined;
+  renderToken: object;
 }
 
 interface FieldControlValue {
@@ -77,7 +78,8 @@ export interface FieldProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 /** Composable form field wrapper coordinating label association, hint/error descriptions, and invalid state. */
-export function Field({ id, error, className, children, ...props }: FieldProps): ReactElement {
+export function Field(allProps: FieldProps): ReactElement {
+  const { id, error, className, children, ...props } = allProps;
   const generatedId = useId();
   const [controlIdOverride, setControlIdOverride] = useState<string | undefined>(undefined);
   const [descriptionIdOverride, setDescriptionIdOverride] = useState<string | null>(null);
@@ -92,8 +94,8 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
   const activeErrorId = hasError ? errorIdOverride : null;
 
   const meta = useMemo<FieldMetaValue>(
-    () => ({ controlId, descriptionId, errorId, error }),
-    [controlId, descriptionId, errorId, error],
+    () => ({ controlId, descriptionId, errorId, error, renderToken: allProps }),
+    [controlId, descriptionId, errorId, error, allProps],
   );
 
   const control = useMemo<FieldControlValue>(
@@ -220,7 +222,7 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
   const { id, className, children: _children, ...props } = allProps;
   const ctx = useFieldMeta('FieldDescription');
   const actions = useFieldActions('FieldDescription');
-  const normalized = useNormalizedChildren(allProps);
+  const normalized = useNormalizedChildren(allProps, ctx.renderToken);
   const hasContent = normalized.hasContent;
   const effectiveId = id ?? ctx.descriptionId;
 
@@ -253,15 +255,26 @@ interface NormalizedNode {
 
 const oneShotSelfCache = new WeakMap<object, NormalizedNode>();
 const inFlightWrapperCache = new WeakMap<object, NormalizedNode>();
-const propsRenderCache = new WeakMap<object, { result: NormalizedNode; iterators: object[] }>();
+const propsRenderCache = new WeakMap<
+  object,
+  WeakMap<object, { result: NormalizedNode; iterators: object[] }>
+>();
 
-function useNormalizedChildren(allProps: { children?: ReactNode }): NormalizedNode {
-  let entry = propsRenderCache.get(allProps);
+function useNormalizedChildren(
+  allProps: { children?: ReactNode },
+  renderToken: object,
+): NormalizedNode {
+  let tokenMap = propsRenderCache.get(renderToken);
+  if (!tokenMap) {
+    tokenMap = new WeakMap();
+    propsRenderCache.set(renderToken, tokenMap);
+  }
+  let entry = tokenMap.get(allProps);
   if (!entry) {
     const iterators: object[] = [];
     const result = normalizeRenderableNode(allProps.children, iterators);
     entry = { result, iterators };
-    propsRenderCache.set(allProps, entry);
+    tokenMap.set(allProps, entry);
   }
 
   useEffect(() => {
@@ -341,7 +354,7 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
   const { id, className, children: _children, ...props } = allProps;
   const ctx = useFieldMeta('FieldError');
   const actions = useFieldActions('FieldError');
-  const normalizedInline = useNormalizedChildren(allProps);
+  const normalizedInline = useNormalizedChildren(allProps, ctx.renderToken);
   const hasInlineChildren = normalizedInline.hasContent;
   const resolved = hasInlineChildren ? normalizedInline : normalizeRenderableNode(ctx.error, []);
   const hasContent = resolved.hasContent;
