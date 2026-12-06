@@ -16,7 +16,7 @@ export const buttonVariants = cva(
         outline: 'border border-input-border bg-input text-foreground hover:bg-input-hover',
         ghost: 'bg-transparent text-foreground hover:bg-tint',
         destructive: 'bg-destructive text-destructive-foreground hover:bg-destructive-hover',
-        link: 'bg-transparent text-foreground underline decoration-ring underline-offset-4 hover:text-ring',
+        link: 'bg-transparent text-foreground underline decoration-ring underline-offset-4 hover:decoration-foreground',
       },
       size: {
         sm: 'h-8 px-3 text-sm [&_svg]:size-3.5',

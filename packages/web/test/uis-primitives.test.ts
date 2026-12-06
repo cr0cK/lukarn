@@ -130,7 +130,7 @@ describe('UIS Tier 1 Button', () => {
     const { getByRole } = render(h(Button, { ref }, 'Save'));
     const btn = getByRole('button', { name: 'Save' }) as HTMLButtonElement;
     assert.equal(btn.type, 'button');
-    assert.equal(ref.current, btn);
+    assert.ok(ref.current === btn, 'expected ref to match button element');
     assert.ok(btn.className.includes('hover:text-primary-hover-foreground'));
   });
 
@@ -152,7 +152,7 @@ describe('UIS Tier 1 Button', () => {
       ),
     );
     const link = getByRole('link', { name: 'Albums' }) as HTMLAnchorElement;
-    assert.equal(anchorRef.current, link);
+    assert.ok(anchorRef.current === link, 'expected ref to match anchor element');
     assert.equal(link.getAttribute('href'), '/albums');
     assert.equal(link.hasAttribute('disabled'), false);
     assert.equal(link.hasAttribute('type'), false);
@@ -160,11 +160,12 @@ describe('UIS Tier 1 Button', () => {
     assert.equal(link.getAttribute('data-slot'), 'button');
   });
 
-  it('uses surface-safe --color-ring for link hover instead of raw primary', () => {
+  it('preserves foreground text contrast on link hover while using --color-ring on the underline', () => {
     const { getByRole } = render(h(Button, { variant: 'link' }, 'Open'));
     const btn = getByRole('button', { name: 'Open' });
-    assert.ok(btn.className.includes('hover:text-ring'));
+    assert.ok(btn.className.includes('text-foreground'));
     assert.ok(btn.className.includes('decoration-ring'));
+    assert.equal(btn.className.includes('hover:text-ring'), false);
   });
 });
 
@@ -214,18 +215,18 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     assert.equal(getByRole('alert').id, 'custom-err');
   });
 
-  it('forces enclosing Field error aria-invalid over child aria-invalid={false}', () => {
+  it('forces enclosing Field error aria-invalid over child aria-invalid={false} and omits dangling error aria-describedby when FieldError is absent', () => {
     const { getByLabelText } = render(
       h(
         Field,
         { error: 'Invalid input' },
         h(FieldLabel, null, 'Email'),
         h(FieldControl, null, h(Input, { 'aria-invalid': false })),
-        h(FieldError),
       ),
     );
     const input = getByLabelText('Email') as HTMLInputElement;
     assert.equal(input.getAttribute('aria-invalid'), 'true');
+    assert.equal(input.hasAttribute('aria-describedby'), false);
   });
 
   it('keeps keyboard focus outline on invalid inputs and uses local --color-accent-soft', () => {
@@ -261,7 +262,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     );
 
     const input = getByLabelText('Password') as HTMLInputElement;
-    assert.equal(ref.current, input);
+    assert.ok(ref.current === input, 'expected ref to match PasswordInput inner input');
     assert.equal(input.type, 'password');
     assert.equal(input.getAttribute('aria-invalid'), 'true');
     assert.match(input.getAttribute('aria-describedby') ?? '', /-error$/);
@@ -301,8 +302,9 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
 });
 
 describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
-  it('supports sentinel all-option mapping, controlled-empty reset via value={null}, multiple options, and keyboard navigation', () => {
+  it('supports sentinel all-option mapping, controlled-empty reset via value={null}, multiple options, and keyboard navigation', async () => {
     let selected: string | null = 'a1';
+    const nextTick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
     const { getByRole, getAllByRole, queryByRole, rerender } = render(
       h(
         Select,
@@ -339,13 +341,46 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     // Escape closes the listbox and restores focus to the trigger.
     fireEvent.keyDown(listbox, { key: 'Escape' });
     assert.equal(queryByRole('listbox'), null);
-    assert.equal(document.activeElement, trigger);
+    assert.ok(document.activeElement === trigger, 'expected Escape to restore focus to trigger');
 
-    // Reopen via keyboard ArrowDown and select an option.
+    // Reopen via keyboard ArrowDown, move focus with ArrowUp/ArrowDown, and select via Enter.
     fireEvent.keyDown(trigger, { key: 'ArrowDown' });
-    assert.ok(getByRole('listbox'));
-    fireEvent.click(getByRole('option', { name: 'All albums' }));
+    await nextTick();
+    getByRole('listbox');
+    const allOption = getByRole('option', { name: 'All albums' });
+    const summerOption = getByRole('option', { name: 'Summer' });
+    const winterOption = getByRole('option', { name: 'Winter' });
+    assert.equal(allOption.className.includes('outline-none'), false);
+    assert.ok(allOption.className.includes('focus-visible:outline-ring'));
+    assert.ok(
+      document.activeElement === summerOption,
+      `expected initial focus on Summer, got ${document.activeElement?.textContent}`,
+    );
+
+    fireEvent.keyDown(summerOption, { key: 'ArrowDown' });
+    await nextTick();
+    assert.ok(
+      document.activeElement === winterOption,
+      `expected ArrowDown to move focus to Winter, got ${document.activeElement?.textContent}`,
+    );
+
+    fireEvent.keyDown(winterOption, { key: 'ArrowUp' });
+    await nextTick();
+    assert.ok(
+      document.activeElement === summerOption,
+      `expected ArrowUp to move focus to Summer, got ${document.activeElement?.textContent}`,
+    );
+
+    fireEvent.keyDown(summerOption, { key: 'ArrowUp' });
+    await nextTick();
+    assert.ok(
+      document.activeElement === allOption,
+      `expected ArrowUp to move focus to All albums, got ${document.activeElement?.textContent}`,
+    );
+
+    fireEvent.keyDown(allOption, { key: 'Enter' });
     assert.equal(selected, null);
+    assert.equal(queryByRole('listbox'), null);
 
     // Passing `value={null}` resets the Radix Select back to its placeholder.
     rerender(

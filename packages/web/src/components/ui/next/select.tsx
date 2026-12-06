@@ -33,13 +33,15 @@ export const SelectValue = SelectPrimitive.Value;
 export type SelectTriggerProps = Omit<
   ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>,
   'asChild'
->;
+> & {
+  asChild?: never;
+};
 
 /** Combobox trigger button for `Select` styled with input and `--color-ring` focus tokens. */
 export const SelectTrigger = forwardRef<
   ComponentRef<typeof SelectPrimitive.Trigger>,
   SelectTriggerProps
->(function SelectTrigger({ className, children, ...props }, ref): ReactElement {
+>(function SelectTrigger({ className, children, asChild: _asChild, ...props }, ref): ReactElement {
   return (
     <SelectPrimitive.Trigger
       ref={ref}
@@ -158,17 +160,19 @@ export const SelectLabel = forwardRef<
 export type SelectItemProps = Omit<
   ComponentPropsWithoutRef<typeof SelectPrimitive.Item>,
   'asChild'
->;
+> & {
+  asChild?: never;
+};
 
 /** Selectable option row inside `SelectContent`. */
 export const SelectItem = forwardRef<ComponentRef<typeof SelectPrimitive.Item>, SelectItemProps>(
-  function SelectItem({ className, children, ...props }, ref): ReactElement {
+  function SelectItem({ className, children, asChild: _asChild, ...props }, ref): ReactElement {
     return (
       <SelectPrimitive.Item
         ref={ref}
         data-slot="select-item"
         className={cn(
-          'relative flex w-full cursor-pointer items-center rounded-sm py-1.5 pr-8 pl-2 text-sm text-popover-foreground outline-none select-none focus:bg-tint focus:text-popover-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+          'relative flex w-full cursor-pointer items-center rounded-sm py-1.5 pr-8 pl-2 text-sm text-popover-foreground -outline-offset-2 select-none focus:bg-tint focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
           className,
         )}
         {...props}

@@ -11,11 +11,13 @@ import { cn } from '@/lib/cn';
 export type SwitchProps = Omit<
   ComponentPropsWithoutRef<typeof SwitchPrimitive.Root>,
   'asChild' | 'children'
->;
+> & {
+  asChild?: never;
+};
 
 /** Accessible toggle switch primitive built on `@radix-ui/react-switch` using `--color-primary` when checked. */
 export const Switch = forwardRef<ComponentRef<typeof SwitchPrimitive.Root>, SwitchProps>(
-  function Switch({ className, ...props }, ref): ReactElement {
+  function Switch({ className, asChild: _asChild, ...props }, ref): ReactElement {
     return (
       <SwitchPrimitive.Root
         ref={ref}

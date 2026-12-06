@@ -17,7 +17,7 @@ import {
 import { cn } from '@/lib/cn';
 import { Label, type LabelProps } from './label';
 
-interface FieldContextValue {
+interface FieldStateValue {
   controlId: string;
   descriptionId: string;
   errorId: string;
@@ -25,16 +25,28 @@ interface FieldContextValue {
   hasError: boolean;
   activeDescriptionId: string | null;
   activeErrorId: string | null;
+}
+
+interface FieldActionsValue {
   setControlIdOverride: (id: string | undefined) => void;
   setDescriptionIdOverride: (id: string | null) => void;
   setErrorIdOverride: (id: string | null) => void;
   setHasInlineError: (present: boolean) => void;
 }
 
-const FieldContext = createContext<FieldContextValue | null>(null);
+const FieldStateContext = createContext<FieldStateValue | null>(null);
+const FieldActionsContext = createContext<FieldActionsValue | null>(null);
 
-function useFieldContext(component: string): FieldContextValue {
-  const ctx = useContext(FieldContext);
+function useFieldState(component: string): FieldStateValue {
+  const ctx = useContext(FieldStateContext);
+  if (!ctx) {
+    throw new Error(`${component} must be rendered inside <Field>`);
+  }
+  return ctx;
+}
+
+function useFieldActions(component: string): FieldActionsValue {
+  const ctx = useContext(FieldActionsContext);
   if (!ctx) {
     throw new Error(`${component} must be rendered inside <Field>`);
   }
@@ -62,9 +74,9 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
   const errorId = `${controlId}-error`;
   const hasError = Boolean(error) || hasInlineError;
   const activeDescriptionId = descriptionIdOverride;
-  const activeErrorId = hasError ? (errorIdOverride ?? errorId) : null;
+  const activeErrorId = hasError ? errorIdOverride : null;
 
-  const value = useMemo<FieldContextValue>(
+  const state = useMemo<FieldStateValue>(
     () => ({
       controlId,
       descriptionId,
@@ -73,20 +85,30 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
       hasError,
       activeDescriptionId,
       activeErrorId,
+    }),
+    [controlId, descriptionId, errorId, error, hasError, activeDescriptionId, activeErrorId],
+  );
+
+  // Kept in a separate context with empty deps so child registration `useLayoutEffect`s
+  // never re-trigger cleanup when `FieldStateValue` updates.
+  const actions = useMemo<FieldActionsValue>(
+    () => ({
       setControlIdOverride,
       setDescriptionIdOverride,
       setErrorIdOverride,
       setHasInlineError,
     }),
-    [controlId, descriptionId, errorId, error, hasError, activeDescriptionId, activeErrorId],
+    [],
   );
 
   return (
-    <FieldContext.Provider value={value}>
-      <div data-slot="field" className={cn('grid gap-1.5', className)} {...props}>
-        {children}
-      </div>
-    </FieldContext.Provider>
+    <FieldActionsContext.Provider value={actions}>
+      <FieldStateContext.Provider value={state}>
+        <div data-slot="field" className={cn('grid gap-1.5', className)} {...props}>
+          {children}
+        </div>
+      </FieldStateContext.Provider>
+    </FieldActionsContext.Provider>
   );
 }
 
@@ -98,7 +120,7 @@ export const FieldLabel = forwardRef<HTMLLabelElement, FieldLabelProps>(function
   { htmlFor, ...props },
   ref,
 ): ReactElement {
-  const ctx = useFieldContext('FieldLabel');
+  const ctx = useFieldState('FieldLabel');
   return <Label ref={ref} htmlFor={htmlFor ?? ctx.controlId} {...props} />;
 });
 
@@ -132,7 +154,8 @@ export const FieldControl = forwardRef<HTMLElement, FieldControlProps>(function 
   { children, id, 'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalidProp, ...props },
   ref,
 ): ReactElement {
-  const ctx = useFieldContext('FieldControl');
+  const ctx = useFieldState('FieldControl');
+  const actions = useFieldActions('FieldControl');
   const singleChild = Children.only(children);
   const childProps = isValidElement<SlottableControlProps>(singleChild)
     ? singleChild.props
@@ -140,9 +163,9 @@ export const FieldControl = forwardRef<HTMLElement, FieldControlProps>(function 
   const ownId = id ?? childProps?.id;
 
   useLayoutEffect(() => {
-    ctx.setControlIdOverride(ownId);
-    return () => ctx.setControlIdOverride(undefined);
-  }, [ownId, ctx]);
+    actions.setControlIdOverride(ownId);
+    return () => actions.setControlIdOverride(undefined);
+  }, [ownId, actions]);
 
   const controlId = ownId ?? ctx.controlId;
   const mergedDescribedBy = mergeDescribedBy(
@@ -185,14 +208,15 @@ export function FieldDescription({
   children,
   ...props
 }: FieldDescriptionProps): ReactElement | null {
-  const ctx = useFieldContext('FieldDescription');
+  const ctx = useFieldState('FieldDescription');
+  const actions = useFieldActions('FieldDescription');
   const hasContent = children !== null && children !== undefined && children !== false;
   const effectiveId = id ?? ctx.descriptionId;
 
   useLayoutEffect(() => {
-    ctx.setDescriptionIdOverride(hasContent ? effectiveId : null);
-    return () => ctx.setDescriptionIdOverride(null);
-  }, [hasContent, effectiveId, ctx]);
+    actions.setDescriptionIdOverride(hasContent ? effectiveId : null);
+    return () => actions.setDescriptionIdOverride(null);
+  }, [hasContent, effectiveId, actions]);
 
   if (!hasContent) return null;
 
@@ -218,7 +242,8 @@ export function FieldError({
   children,
   ...props
 }: FieldErrorProps): ReactElement | null {
-  const ctx = useFieldContext('FieldError');
+  const ctx = useFieldState('FieldError');
+  const actions = useFieldActions('FieldError');
   const hasInlineChildren =
     children !== null && children !== undefined && children !== false && children !== '';
   const content = hasInlineChildren ? children : ctx.error;
@@ -226,13 +251,13 @@ export function FieldError({
   const effectiveId = id ?? ctx.errorId;
 
   useLayoutEffect(() => {
-    ctx.setHasInlineError(hasInlineChildren);
-    ctx.setErrorIdOverride(hasContent ? effectiveId : null);
+    actions.setHasInlineError(hasInlineChildren);
+    actions.setErrorIdOverride(hasContent ? effectiveId : null);
     return () => {
-      ctx.setHasInlineError(false);
-      ctx.setErrorIdOverride(null);
+      actions.setHasInlineError(false);
+      actions.setErrorIdOverride(null);
     };
-  }, [hasInlineChildren, hasContent, effectiveId, ctx]);
+  }, [hasInlineChildren, hasContent, effectiveId, actions]);
 
   if (!content) return null;
 

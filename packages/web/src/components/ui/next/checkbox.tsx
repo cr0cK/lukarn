@@ -12,11 +12,13 @@ import { cn } from '@/lib/cn';
 export type CheckboxProps = Omit<
   ComponentPropsWithoutRef<typeof CheckboxPrimitive.Root>,
   'asChild' | 'children'
->;
+> & {
+  asChild?: never;
+};
 
 /** Accessible checkbox primitive built on `@radix-ui/react-checkbox` with semantic brand tokens. */
 export const Checkbox = forwardRef<ComponentRef<typeof CheckboxPrimitive.Root>, CheckboxProps>(
-  function Checkbox({ className, ...props }, ref): ReactElement {
+  function Checkbox({ className, asChild: _asChild, ...props }, ref): ReactElement {
     return (
       <CheckboxPrimitive.Root
         ref={ref}

@@ -332,6 +332,24 @@ function isColorMixSupportCondition(condition: string): boolean {
   return false;
 }
 
+/** Replaces quoted CSS string literal bodies with empty quotes so string contents cannot spoof tokens. */
+function blankCssStrings(css: string): string {
+  let out = '';
+  let i = 0;
+  while (i < css.length) {
+    const c = css[i];
+    if (c === '"' || c === "'") {
+      const end = finDeChaine(css, i);
+      out += `${c}${c}`;
+      i = end + 1;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
 /**
  * Strips `@supports (...) { ... }` blocks whose condition checks `color-mix(`.
  *
@@ -375,11 +393,12 @@ function stripGuardedColorMixBlocks(css: string): string {
  */
 export function findUnloweredDeclarations(css: string): string[] {
   const problems: string[] = [];
+  const tokenSafeCss = blankCssStrings(css);
 
-  const oklch = css.match(/oklch\([^)]*\)/g);
+  const oklch = tokenSafeCss.match(/oklch\([^)]*\)/g);
   if (oklch) problems.push(`${oklch.length} oklch() call(s): ${oklch[0]}`);
 
-  const unguarded = stripGuardedColorMixBlocks(css);
+  const unguarded = stripGuardedColorMixBlocks(tokenSafeCss);
   const colorMix = [...unguarded.matchAll(/color-mix\(/gi)];
   if (colorMix.length > 0) {
     const first = colorMix[0]!;

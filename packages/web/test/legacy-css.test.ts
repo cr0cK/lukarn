@@ -115,10 +115,11 @@ describe('stylesheet lowering', () => {
     assert.deepEqual(findUnloweredDeclarations(guarded), []);
   });
 
-  it('rejects color-mix() guarded by an OR condition, custom property check, or uppercase COLOR-MIX()', () => {
+  it('rejects color-mix() guarded by an OR condition, custom property check, quoted string spoof, or uppercase COLOR-MIX()', () => {
     for (const bad of [
       '@supports (color:color-mix(in lab,red,red)) or (display:grid){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@supports (--custom:color-mix(in lab,red,red)){.a{color:color-mix(in srgb,var(--red),blue)}}',
+      '.x{content:"@supports (color:color-mix(in lab,red,red)){"};.a{color:color-mix(in srgb,var(--red),blue)}',
       '.a{color:COLOR-MIX(in srgb,var(--red),blue)}',
     ]) {
       const problems = findUnloweredDeclarations(bad);
