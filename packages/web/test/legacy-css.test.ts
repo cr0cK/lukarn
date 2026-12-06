@@ -126,6 +126,10 @@ describe('stylesheet lowering', () => {
       '@supports (color: color-mix(in srgb, red, blue) !important){.a{color:color-mix(in srgb,currentColor 50%,transparent)}}';
     assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(importantGuard)), []);
 
+    const uppercaseImportantGuard =
+      '@supports (color: color-mix(in srgb, red, blue) !IMPORTANT){.a{color:color-mix(in srgb,currentColor 50%,transparent)}}';
+    assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(uppercaseImportantGuard)), []);
+
     const containerQuery =
       '@container style(--brand:color-mix(in srgb,var(--tone),blue)){.a{color:red}}';
     assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(containerQuery)), []);

@@ -34,11 +34,15 @@ interface FieldControlValue {
   activeErrorId: string | null;
 }
 
+interface ErrorSlotRegistration {
+  id: string | null;
+  hasInline: boolean;
+}
+
 interface FieldActionsValue {
   setControlIdOverride: (id: string | undefined) => void;
-  setDescriptionIdOverride: (id: string | null) => void;
-  setErrorIdOverride: (id: string | null) => void;
-  setHasInlineError: (present: boolean) => void;
+  registerDescription: (slotId: string, domId: string | null) => void;
+  registerError: (slotId: string, domId: string | null, hasInline: boolean) => void;
 }
 
 const FieldMetaContext = createContext<FieldMetaValue | null>(null);
@@ -81,16 +85,35 @@ export interface FieldProps extends HTMLAttributes<HTMLDivElement> {
 export function Field({ id, error, className, children, ...props }: FieldProps): ReactElement {
   const generatedId = useId();
   const [controlIdOverride, setControlIdOverride] = useState<string | undefined>(undefined);
-  const [descriptionIdOverride, setDescriptionIdOverride] = useState<string | null>(null);
-  const [errorIdOverride, setErrorIdOverride] = useState<string | null>(null);
-  const [hasInlineError, setHasInlineError] = useState(false);
+  const [descriptionRegistry, setDescriptionRegistry] = useState<Map<string, string>>(
+    () => new Map(),
+  );
+  const [errorRegistry, setErrorRegistry] = useState<Map<string, ErrorSlotRegistration>>(
+    () => new Map(),
+  );
 
   const controlId = controlIdOverride ?? id ?? generatedId;
   const descriptionId = `${controlId}-description`;
   const errorId = `${controlId}-error`;
+  const hasInlineError = useMemo(() => {
+    for (const entry of errorRegistry.values()) {
+      if (entry.hasInline) return true;
+    }
+    return false;
+  }, [errorRegistry]);
   const hasError = (typeof error === 'string' && error.trim().length > 0) || hasInlineError;
-  const activeDescriptionId = descriptionIdOverride;
-  const activeErrorId = hasError ? errorIdOverride : null;
+  const activeDescriptionId = useMemo(() => {
+    const ids = [...new Set(descriptionRegistry.values())];
+    return ids.length > 0 ? ids.join(' ') : null;
+  }, [descriptionRegistry]);
+  const activeErrorId = useMemo(() => {
+    if (!hasError) return null;
+    const ids: string[] = [];
+    for (const entry of errorRegistry.values()) {
+      if (entry.id && !ids.includes(entry.id)) ids.push(entry.id);
+    }
+    return ids.length > 0 ? ids.join(' ') : null;
+  }, [hasError, errorRegistry]);
 
   const meta = useMemo<FieldMetaValue>(
     () => ({
@@ -112,9 +135,27 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
   const actions = useMemo<FieldActionsValue>(
     () => ({
       setControlIdOverride,
-      setDescriptionIdOverride,
-      setErrorIdOverride,
-      setHasInlineError,
+      registerDescription: (slotId, domId) => {
+        setDescriptionRegistry((prev) => {
+          const existing = prev.get(slotId) ?? null;
+          if (existing === domId) return prev;
+          const next = new Map(prev);
+          if (domId === null) next.delete(slotId);
+          else next.set(slotId, domId);
+          return next;
+        });
+      },
+      registerError: (slotId, domId, hasInline) => {
+        setErrorRegistry((prev) => {
+          const existing = prev.get(slotId);
+          if (existing && existing.id === domId && existing.hasInline === hasInline) return prev;
+          if (!existing && domId === null && !hasInline) return prev;
+          const next = new Map(prev);
+          if (domId === null && !hasInline) next.delete(slotId);
+          else next.set(slotId, { id: domId, hasInline });
+          return next;
+        });
+      },
     }),
     [],
   );
@@ -219,7 +260,7 @@ export const FieldControl = forwardRef<HTMLElement, FieldControlProps>(function 
 });
 
 /** Props accepted by `FieldDescription`. */
-export type FieldDescriptionProps = HTMLAttributes<HTMLParagraphElement>;
+export type FieldDescriptionProps = HTMLAttributes<HTMLElement>;
 
 function hasLoadedHiddenClassRule(doc: Document): boolean {
   for (let i = 0; i < doc.styleSheets.length; i++) {
@@ -328,6 +369,13 @@ function useRenderedElementPresence(
     for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
       observer.observe(ancestor, { attributes: true });
     }
+    if (el.ownerDocument?.head) {
+      observer.observe(el.ownerDocument.head, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+    }
     const win = el.ownerDocument?.defaultView;
     win?.addEventListener('resize', measure);
     return () => {
@@ -345,9 +393,64 @@ function useRenderedElementPresence(
   };
 }
 
+const BLOCK_ELEMENT_TAGS = new Set([
+  'address',
+  'article',
+  'aside',
+  'blockquote',
+  'dd',
+  'details',
+  'dialog',
+  'div',
+  'dl',
+  'dt',
+  'fieldset',
+  'figcaption',
+  'figure',
+  'footer',
+  'form',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'header',
+  'hgroup',
+  'hr',
+  'li',
+  'main',
+  'nav',
+  'ol',
+  'p',
+  'pre',
+  'section',
+  'table',
+  'ul',
+]);
+
+function containsBlockElementNode(value: ReactNode): boolean {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'boolean' ||
+    typeof value === 'string' ||
+    typeof value === 'number'
+  ) {
+    return false;
+  }
+  if (Array.isArray(value)) return value.some(containsBlockElementNode);
+  if (isValidElement<{ children?: ReactNode }>(value)) {
+    if (typeof value.type === 'string' && BLOCK_ELEMENT_TAGS.has(value.type)) return true;
+    return containsBlockElementNode(value.props.children);
+  }
+  return false;
+}
+
 /** Helper description linked to the field control via `aria-describedby`. */
 export function FieldDescription(allProps: FieldDescriptionProps): ReactElement | null {
   const { id, className, children: _children, ...props } = allProps;
+  const slotId = useId();
   const ctx = useFieldMeta('FieldDescription');
   const actions = useFieldActions('FieldDescription');
   const normalized = useNormalizedChildren(allProps);
@@ -358,14 +461,16 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
   const effectiveId = id ?? ctx.descriptionId;
 
   useLayoutEffect(() => {
-    actions.setDescriptionIdOverride(hasContent ? effectiveId : null);
-    return () => actions.setDescriptionIdOverride(null);
-  }, [hasContent, effectiveId, actions]);
+    actions.registerDescription(slotId, hasContent ? effectiveId : null);
+    return () => actions.registerDescription(slotId, null);
+  }, [slotId, hasContent, effectiveId, actions]);
 
   if (!hasStaticContent) return null;
 
+  const ContainerTag = containsBlockElementNode(normalized.node) ? 'div' : 'p';
+
   return (
-    <p
+    <ContainerTag
       id={hasContent ? effectiveId : undefined}
       hidden={!hasContent}
       data-slot="field-description"
@@ -384,12 +489,12 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
       ) : (
         normalized.node
       )}
-    </p>
+    </ContainerTag>
   );
 }
 
 /** Props accepted by `FieldError`. */
-export type FieldErrorProps = HTMLAttributes<HTMLParagraphElement>;
+export type FieldErrorProps = HTMLAttributes<HTMLElement>;
 
 interface NormalizedNode {
   hasContent: boolean;
@@ -520,14 +625,9 @@ function normalizeRenderableNode(
   }
   if (typeof value !== 'string' && isIterableNode(value)) {
     const iterator = value[Symbol.iterator]();
-    const iteratorFn = (iterator as unknown as { [Symbol.iterator]?: () => unknown })?.[
-      Symbol.iterator
-    ];
     const isSinglePassIterator =
-      (iterator as unknown) === value ||
-      (!(value instanceof Set || value instanceof Map) &&
-        typeof iteratorFn === 'function' &&
-        iteratorFn.call(iterator) === iterator);
+      !(value instanceof Set || value instanceof Map) &&
+      ((iterator as unknown) === value || (value[Symbol.iterator]() as unknown) === iterator);
     if (isSinglePassIterator) seenIterables?.add(value);
     const items: ReactNode[] = [];
     for (;;) {
@@ -551,6 +651,7 @@ function normalizeRenderableNode(
 /** Validation error message linked via `aria-describedby` and rendered in `--color-destructive-text`. */
 export function FieldError(allProps: FieldErrorProps): ReactElement | null {
   const { id, className, children: _children, ...props } = allProps;
+  const slotId = useId();
   const ctx = useFieldMeta('FieldError');
   const actions = useFieldActions('FieldError');
   const normalizedInline = useNormalizedChildren(allProps);
@@ -563,18 +664,20 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
   const effectiveId = id ?? ctx.errorId;
 
   useLayoutEffect(() => {
-    actions.setHasInlineError(hasInlineChildren);
-    actions.setErrorIdOverride(hasContent ? effectiveId : null);
-    return () => {
-      actions.setHasInlineError(false);
-      actions.setErrorIdOverride(null);
-    };
-  }, [hasInlineChildren, hasContent, effectiveId, actions]);
+    actions.registerError(slotId, hasContent ? effectiveId : null, hasInlineChildren);
+    return () => actions.registerError(slotId, null, false);
+  }, [slotId, hasInlineChildren, hasContent, effectiveId, actions]);
 
   if (!hasStaticInline && !fallback.hasContent) return null;
 
+  const ContainerTag = containsBlockElementNode(
+    hasInlineChildren ? normalizedInline.node : fallback.node,
+  )
+    ? 'div'
+    : 'p';
+
   return (
-    <p
+    <ContainerTag
       id={hasContent ? effectiveId : undefined}
       role={hasContent ? 'alert' : undefined}
       hidden={!hasContent}
@@ -599,6 +702,6 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
       ) : (
         fallback.node
       )}
-    </p>
+    </ContainerTag>
   );
 }

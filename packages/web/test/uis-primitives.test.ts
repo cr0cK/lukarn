@@ -1561,6 +1561,105 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       } finally {
         resizeStyle.remove();
       }
+
+      // Mutating a `<style>` element in `document.head` without window resize must also
+      // re-evaluate visibility and keep multiple FieldError/FieldDescription slots isolated.
+      const headStyle = document.createElement('style');
+      headStyle.textContent = '.head-css-feedback{display:none}';
+      document.head.appendChild(headStyle);
+      try {
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              Field,
+              { id: 'css-only-field', error: 'Required' },
+              h(FieldLabel, null, 'CSS only'),
+              h(FieldControl, null, h(Input)),
+              h(FieldError, null, h('span', { className: 'head-css-feedback' }, 'Head err')),
+            ),
+          ),
+        );
+        assert.ok(wrappedRetryView.getByRole('alert').textContent?.includes('Required'));
+        await act(async () => {
+          headStyle.textContent = '.head-css-feedback{display:inline}';
+        });
+        assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Head err');
+      } finally {
+        headStyle.remove();
+      }
+
+      // Next-only wrapped cursor `{ [Symbol.iterator]: () => ({ next }) }` survives transition retry.
+      let setNextOnlyState!: (next: { susp: boolean; node: ReactNode }) => void;
+      let resolveNextOnly!: () => void;
+      let nextOnlyReady = false;
+      const nextOnlyPromise = new Promise<void>((resolve) => {
+        resolveNextOnly = resolve;
+      });
+      const NextOnlySuspender = (): null => {
+        if (!nextOnlyReady) throw nextOnlyPromise;
+        return null;
+      };
+      let nextOnlyDone = false;
+      const nextOnlyCursor = {
+        next(): IteratorResult<string> {
+          if (nextOnlyDone) return { done: true, value: undefined };
+          nextOnlyDone = true;
+          return { done: false, value: 'Next-only error' };
+        },
+      };
+      const wrappedNextOnly = { [Symbol.iterator]: () => nextOnlyCursor };
+      const NextOnlyHarness = () => {
+        const [{ susp, node }, setState] = useState<{ susp: boolean; node: ReactNode }>(() => ({
+          susp: false,
+          node: 'Committed next-only',
+        }));
+        setNextOnlyState = setState;
+        return h(
+          Field,
+          { id: 'next-only' },
+          h(FieldLabel, null, 'Next only'),
+          h(FieldControl, null, h(Input)),
+          h(FieldError, null, node),
+          susp ? h(NextOnlySuspender) : null,
+        );
+      };
+      wrappedRetryView.rerender(
+        wrapTree(h(Suspense, { fallback: h('div', null, 'Busy next') }, h(NextOnlyHarness))),
+      );
+      await act(async () => {
+        startTransition(() => {
+          setNextOnlyState({ susp: true, node: wrappedNextOnly });
+        });
+      });
+      nextOnlyReady = true;
+      await act(async () => {
+        resolveNextOnly();
+        await nextOnlyPromise;
+      });
+      assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Next-only error');
+
+      // Sibling empty FieldError / FieldDescription slots must not wipe visible sibling registrations,
+      // and block children (such as `<div>`) must switch outer tag from `<p>` to `<div>`.
+      wrappedRetryView.rerender(
+        wrapTree(
+          h(
+            Field,
+            { id: 'multi-slot' },
+            h(FieldLabel, null, 'Multi slot'),
+            h(FieldControl, null, h(Input)),
+            h(FieldDescription, { id: 'hint-primary' }, 'Primary hint'),
+            h(FieldDescription, null, null),
+            h(FieldError, { id: 'specific-err' }, h('div', null, 'Specific block error')),
+            h(FieldError, null, null),
+          ),
+        ),
+      );
+      const multiInput = wrappedRetryView.getByLabelText('Multi slot');
+      const multiAlert = wrappedRetryView.getByRole('alert');
+      assert.equal(multiAlert.tagName, 'DIV');
+      assert.equal(multiAlert.textContent, 'Specific block error');
+      assert.equal(multiInput.getAttribute('aria-invalid'), 'true');
+      assert.equal(multiInput.getAttribute('aria-describedby'), 'specific-err hint-primary');
     }
   });
 
@@ -1576,6 +1675,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     );
     const input = getByLabelText('Name');
     assert.equal(input.className.includes('focus:outline-none'), false);
+    assert.ok(input.className.includes('font-medium'));
     assert.ok(input.className.includes('var(--color-accent-soft)'));
     assert.equal(getByRole('alert').textContent, 'Required');
   });

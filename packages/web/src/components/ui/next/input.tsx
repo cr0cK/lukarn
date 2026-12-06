@@ -15,7 +15,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
       type={type}
       data-slot="input"
       className={cn(
-        'flex h-9 w-full rounded-md border border-input-border bg-input px-3 py-1 text-base text-foreground transition-colors placeholder:text-muted-foreground hover:bg-input-hover focus:border-ring focus:shadow-[0_0_0_2px_var(--color-accent-soft)] disabled:cursor-not-allowed disabled:opacity-50 read-only:text-muted-foreground aria-[invalid=true]:border-destructive aria-[invalid=true]:shadow-[0_0_0_2px_var(--color-destructive-soft)] md:text-sm',
+        'flex h-9 w-full rounded-md border border-input-border bg-input px-3 py-1 text-base font-medium text-foreground transition-colors placeholder:text-muted-foreground hover:bg-input-hover focus:border-ring focus:shadow-[0_0_0_2px_var(--color-accent-soft)] disabled:cursor-not-allowed disabled:opacity-50 read-only:text-muted-foreground aria-[invalid=true]:border-destructive aria-[invalid=true]:shadow-[0_0_0_2px_var(--color-destructive-soft)] md:text-sm',
         className,
       )}
       {...props}
