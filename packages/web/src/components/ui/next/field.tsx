@@ -268,7 +268,7 @@ function normalizeRenderableNode(value: ReactNode | undefined): {
   }
   if (typeof value !== 'string' && isIterableNode(value)) {
     const iterator = value[Symbol.iterator]();
-    if (iterator && typeof iterator === 'object') {
+    if ((typeof iterator === 'object' && iterator !== null) || typeof iterator === 'function') {
       const cached = normalizedIteratorCache.get(iterator);
       if (cached) return cached;
       const items: ReactNode[] = [];

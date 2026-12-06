@@ -121,6 +121,9 @@ describe('cn utility', () => {
       cn('text-sm text-muted-foreground', 'text-base'),
       'text-muted-foreground text-base',
     );
+    assert.equal(cn('shadow-popover', 'shadow-none'), 'shadow-none');
+    assert.equal(cn('md:shadow-popover', 'md:shadow-none'), 'md:shadow-none');
+    assert.equal(cn('shadow-popover', 'shadow-dialog'), 'shadow-dialog');
   });
 });
 
@@ -344,6 +347,35 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     );
     assert.equal(document.getElementById('num-err-description')?.textContent, 'Wrapped hint');
     assert.equal(getByRole('alert').textContent, 'Wrapped error');
+
+    function callableIterable(text: string): Iterable<string> {
+      let emitted = false;
+      const fnIterator = Object.assign(() => undefined, {
+        next(): IteratorResult<string> {
+          if (emitted) return { done: true, value: undefined };
+          emitted = true;
+          return { done: false, value: text };
+        },
+      });
+      return { [Symbol.iterator]: () => fnIterator };
+    }
+
+    rerender(
+      h(
+        StrictMode,
+        null,
+        h(
+          Field,
+          { id: 'num-err', error: 'Fallback error' },
+          h(FieldLabel, null, 'Count'),
+          h(FieldControl, null, h(Input)),
+          h(FieldDescription, null, callableIterable('Callable hint')),
+          h(FieldError, null, callableIterable('Callable error')),
+        ),
+      ),
+    );
+    assert.equal(document.getElementById('num-err-description')?.textContent, 'Callable hint');
+    assert.equal(getByRole('alert').textContent, 'Callable error');
   });
 
   it('keeps keyboard focus outline on invalid inputs and uses local --color-accent-soft', () => {

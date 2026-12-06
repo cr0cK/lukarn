@@ -246,7 +246,13 @@ function readCssIdentChar(css: string, i: number): { ch: string; next: number } 
     j++;
   }
   if (hex.length > 0) {
-    if (j < css.length && /\s/.test(css[j]!)) j++;
+    if (css[j] === '\r' && css[j + 1] === '\n') j += 2;
+    else if (
+      j < css.length &&
+      (css[j] === ' ' || css[j] === '\t' || css[j] === '\n' || css[j] === '\r' || css[j] === '\f')
+    ) {
+      j++;
+    }
     const code = Number.parseInt(hex, 16);
     return {
       ch: code > 0 && code <= 0x10ffff ? String.fromCodePoint(code).toLowerCase() : '',
@@ -331,8 +337,11 @@ function scanAtLayerRules(
   let out = '';
   let i = 0;
   let atStatementStart = true;
+  let inCustomPropDecl = false;
+  let inCustomPropValue = false;
   let parenDepth = 0;
   let bracketDepth = 0;
+  let valueBraceDepth = 0;
 
   while (i < css.length) {
     const c = css[i]!;
@@ -370,6 +379,7 @@ function scanAtLayerRules(
     if (
       parenDepth === 0 &&
       bracketDepth === 0 &&
+      valueBraceDepth === 0 &&
       atStatementStart &&
       c === '@' &&
       css.startsWith('@layer', i) &&
@@ -389,12 +399,16 @@ function scanAtLayerRules(
           out += handled;
           i = index + 1;
           atStatementStart = true;
+          inCustomPropDecl = false;
+          inCustomPropValue = false;
           continue;
         }
         const closeBrace = accoladeFermante(css, index);
         out += handled;
         i = closeBrace + 1;
         atStatementStart = true;
+        inCustomPropDecl = false;
+        inCustomPropValue = false;
         continue;
       }
     }
@@ -413,8 +427,30 @@ function scanAtLayerRules(
       bracketDepth = Math.max(0, bracketDepth - 1);
       atStatementStart = false;
     } else if (parenDepth === 0 && bracketDepth === 0) {
-      if (c === '{' || c === '}' || c === ';') atStatementStart = true;
-      else if (!/\s/.test(c)) atStatementStart = false;
+      if (valueBraceDepth > 0) {
+        if (c === '{') valueBraceDepth++;
+        else if (c === '}') valueBraceDepth--;
+        atStatementStart = false;
+      } else if (c === '{') {
+        if (inCustomPropValue) {
+          valueBraceDepth++;
+          atStatementStart = false;
+        } else {
+          atStatementStart = true;
+          inCustomPropDecl = false;
+        }
+      } else if (c === '}' || c === ';') {
+        atStatementStart = true;
+        inCustomPropDecl = false;
+        inCustomPropValue = false;
+      } else {
+        if (atStatementStart && c === '-' && css[i + 1] === '-') {
+          inCustomPropDecl = true;
+        } else if (inCustomPropDecl && c === ':') {
+          inCustomPropValue = true;
+        }
+        if (!/\s/.test(c)) atStatementStart = false;
+      }
     }
     i++;
   }

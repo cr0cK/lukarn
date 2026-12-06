@@ -164,6 +164,17 @@ describe('stylesheet lowering', () => {
     const leadingEscapedProblems = findUnloweredDeclarations(leadingEscapedUrlComment);
     assert.equal(leadingEscapedProblems.length, 1);
     assert.match(leadingEscapedProblems[0]!, /unguarded color-mix\(\)/);
+
+    const crlfEscapedUrlComment =
+      '.a{background:\\75\r\nrl(/img/*/icon)}.b{color:color-mix(in srgb,var(--red),blue)}';
+    const crlfProblems = findUnloweredDeclarations(crlfEscapedUrlComment);
+    assert.equal(crlfProblems.length, 1);
+    assert.match(crlfProblems[0]!, /unguarded color-mix\(\)/);
+
+    const braceValueWithLayer = '.a{--x:{a;@layer data;};color:red}';
+    assert.equal(flattenLayers(braceValueWithLayer), braceValueWithLayer);
+    assert.equal(lowerForLegacyEngines(braceValueWithLayer), braceValueWithLayer);
+    assert.deepEqual(findUnloweredDeclarations(braceValueWithLayer), []);
   });
 });
 
