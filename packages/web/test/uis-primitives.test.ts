@@ -20,6 +20,7 @@ import {
   startTransition,
   StrictMode,
   Suspense,
+  useLayoutEffect,
   useState,
 } from 'react';
 import { compile as compileTailwind } from 'tailwindcss';
@@ -3167,12 +3168,79 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         assert.equal(document.getElementById(suspFirstErrId)?.textContent, 'Generator error');
         suspFirstView.unmount();
 
-        // Imperative attribute writes on an external sibling matching relational CSS (`~`)
-        // update FieldError visibility immediately without firing any DOM event, and unrelated
-        // input events outside 50 rich fields perform zero redundant getComputedStyle remeasures.
+        // Isolated Suspense roots sharing an exhausted generator keep suspended first-mount
+        // inline arrays isolated per React fiber without cross-root leaks or eviction.
+
+        const rootAContainer = document.createElement('div');
+        const rootBContainer = document.createElement('div');
+        document.body.append(rootAContainer, rootBContainer);
+        try {
+          let resolveRootA!: (v: string | null) => void;
+          const rootAPending = new Promise<string | null>((resolve) => {
+            resolveRootA = resolve;
+          });
+          const rootAGen = (function* () {
+            yield 'Root A exclusive error';
+          })();
+          const rootBGen = (function* () {
+            yield 'Root B exclusive error';
+          })();
+          let viewA!: ReturnType<typeof render>;
+          await act(async () => {
+            viewA = render(
+              h(
+                Suspense,
+                { fallback: h('div', null, 'Root A loading') },
+                h(
+                  Field,
+                  null,
+                  h(FieldLabel, null, 'Root A field'),
+                  h(FieldControl, null, h(Input)),
+                  h(FieldError, null, [rootAGen, rootAPending]),
+                ),
+              ),
+              { container: rootAContainer },
+            );
+          });
+          const viewB = render(
+            h(
+              Field,
+              null,
+              h(FieldLabel, null, 'Root B field'),
+              h(FieldControl, null, h(Input)),
+              h(FieldError, null, rootBGen),
+            ),
+            { container: rootBContainer },
+          );
+          const rootBInput = viewB.getByLabelText('Root B field');
+          assert.equal(rootBInput.getAttribute('aria-invalid'), 'true');
+          assert.equal(rootBContainer.textContent, 'Root B fieldRoot B exclusive error');
+          await act(async () => {
+            resolveRootA(null);
+            await rootAPending;
+          });
+          const rootAInput = viewA.getByLabelText('Root A field');
+          assert.equal(rootAInput.getAttribute('aria-invalid'), 'true');
+          const rootAErrId = rootAInput.getAttribute('aria-describedby');
+          assert.ok(rootAErrId);
+          assert.equal(document.getElementById(rootAErrId)?.textContent, 'Root A exclusive error');
+          viewB.unmount();
+          viewA.unmount();
+        } finally {
+          rootAContainer.remove();
+          rootBContainer.remove();
+        }
+
+        // Imperative attribute writes on an external sibling matching relational CSS (`~`),
+        // node replacement re-using DocumentPresenceCoordinator cleanly, `:disabled` property flips,
+        // `form.reset()` across external `form=` controls, and zero-overhead filtering when an
+        // unrelated input sits BEFORE 50 rich fields with `.driver:checked ~ ...` active.
         const relStyle = document.createElement('style');
         relStyle.textContent =
-          '.ext-open-btn[data-open="true"] ~ [data-slot="field"] .rel-feedback{display:inline}';
+          '.ext-open-btn[data-open="true"] ~ [data-slot="field"] .rel-feedback{display:inline}' +
+          '.ext-swap-btn[data-open="true"] ~ [data-slot="field"] .swap-feedback{display:none}' +
+          '.driver-disabled:disabled ~ [data-slot="field"] .disabled-feedback{display:none}' +
+          '.driver-reset:checked ~ [data-slot="field"] .reset-feedback{display:none}';
         document.head.appendChild(relStyle);
         const origRelGetComputedStyle = globalThis.getComputedStyle;
         let measuredStyleCalls = 0;
@@ -3189,6 +3257,42 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   if (prop === 'display') {
                     return btn?.getAttribute('data-open') === 'true' ? 'inline' : 'none';
                   }
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            if (elt.classList.contains('swap-feedback')) {
+              const btn = document.getElementById('ext-swap-trigger');
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') {
+                    return btn?.getAttribute('data-open') === 'true' ? 'none' : 'inline';
+                  }
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            if (elt.classList.contains('disabled-feedback')) {
+              const drv = document.getElementById(
+                'driver-disabled-input',
+              ) as HTMLInputElement | null;
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') return drv?.disabled ? 'none' : 'inline';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            if (elt.classList.contains('reset-feedback')) {
+              const drv = document.getElementById(
+                'driver-reset-checkbox',
+              ) as HTMLInputElement | null;
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') return drv?.checked ? 'none' : 'inline';
                   const v = Reflect.get(target, prop);
                   return typeof v === 'function' ? v.bind(target) : v;
                 },
@@ -3222,6 +3326,93 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           assert.ok(sibAttrInput.getAttribute('aria-describedby'));
           relView.unmount();
 
+          // Replacing the only rich child node (`<span>` -> `<div>`) keeps DocumentCoordinator alive.
+          const renderSwap = (useDiv: boolean) =>
+            h(
+              'div',
+              null,
+              h('button', { id: 'ext-swap-trigger', className: 'ext-swap-btn', type: 'button' }),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Swap child field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  null,
+                  h(useDiv ? 'div' : 'span', { className: 'swap-feedback' }, 'Swap err'),
+                ),
+              ),
+            );
+          const swapView = render(renderSwap(false));
+          swapView.rerender(renderSwap(true));
+          const swapInput = swapView.getByLabelText('Swap child field');
+          assert.equal(swapInput.getAttribute('aria-invalid'), 'true');
+          await act(async () => {
+            document.getElementById('ext-swap-trigger')!.setAttribute('data-open', 'true');
+          });
+          assert.equal(swapInput.getAttribute('aria-invalid'), null);
+          assert.equal(swapInput.getAttribute('aria-describedby'), null);
+          swapView.unmount();
+
+          // Imperative `disabled` flip (`:disabled ~ ...`) and external `form=` reset (`:checked ~ ...`).
+          const disabledAndResetView = render(
+            h(
+              'div',
+              null,
+              h('input', {
+                id: 'driver-disabled-input',
+                className: 'driver-disabled',
+                type: 'text',
+              }),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Disabled driver field'),
+                h(FieldControl, null, h(Input)),
+                h(FieldError, null, h('span', { className: 'disabled-feedback' }, 'Dis err')),
+              ),
+              h('input', {
+                id: 'driver-reset-checkbox',
+                className: 'driver-reset',
+                type: 'checkbox',
+                form: 'external-reset-form',
+              }),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'External reset field'),
+                h(FieldControl, null, h(Input)),
+                h(FieldError, null, h('span', { className: 'reset-feedback' }, 'Reset err')),
+              ),
+              h('form', { id: 'external-reset-form' }),
+            ),
+          );
+          const disabledFieldInput = disabledAndResetView.getByLabelText('Disabled driver field');
+          const resetFieldInput = disabledAndResetView.getByLabelText('External reset field');
+          assert.equal(disabledFieldInput.getAttribute('aria-invalid'), 'true');
+          await act(async () => {
+            (document.getElementById('driver-disabled-input') as HTMLInputElement).disabled = true;
+          });
+          assert.equal(disabledFieldInput.getAttribute('aria-invalid'), null);
+          assert.equal(disabledFieldInput.getAttribute('aria-describedby'), null);
+
+          const extResetCb = document.getElementById('driver-reset-checkbox') as HTMLInputElement;
+          assert.equal(resetFieldInput.getAttribute('aria-invalid'), 'true');
+          await act(async () => {
+            extResetCb.checked = true;
+            fireEvent.change(extResetCb);
+          });
+          assert.equal(resetFieldInput.getAttribute('aria-invalid'), null);
+          await act(async () => {
+            (document.getElementById('external-reset-form') as HTMLFormElement).reset();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          });
+          assert.equal(extResetCb.checked, false);
+          assert.equal(resetFieldInput.getAttribute('aria-invalid'), 'true');
+          disabledAndResetView.unmount();
+
+          // Unrelated `<input>` BEFORE 50 rich fields with `.driver-reset:checked ~ ...` active: 0 calls.
           const perfFields = Array.from({ length: 50 }, (_, idx) =>
             h(
               Field,
@@ -3232,7 +3423,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
             ),
           );
           const perfView = render(
-            h('div', null, ...perfFields, h('input', { id: 'unrelated-textbox', type: 'text' })),
+            h('div', null, h('input', { id: 'unrelated-textbox', type: 'text' }), ...perfFields),
           );
           const unrelatedBox = document.getElementById('unrelated-textbox') as HTMLInputElement;
           measuredStyleCalls = 0;
@@ -3470,27 +3661,105 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     );
     assert.match(getByRole('combobox', { name: 'Album filter' }).textContent ?? '', /Add album/);
 
-    // Disabling SelectTrigger keeps the hidden native select disabled so form validity/submission
-    // remain consistent even when `name` and `required` are set on Select.
-    const disabledFormView = render(
-      h(
-        'form',
-        { id: 'select-disabled-form' },
+    // Disabling SelectTrigger keeps the hidden native select disabled synchronously in the very
+    // first commit (`useLayoutEffect` on parent) and across re-renders so form validity and
+    // submission remain consistent even for populated or dynamically disabled Selects.
+    let mountEmptyValidity: boolean | undefined;
+    let mountEmptyHasAlbum: boolean | undefined;
+    let mountPopulatedHasAlbum: boolean | undefined;
+    let toggleDisabledHasAlbum: boolean | undefined;
+    let setDynDisabled!: (v: boolean) => void;
+    const SyncSelectMountHarness = () => {
+      const [dynDisabled, setDyn] = useState(false);
+      setDynDisabled = setDyn;
+      const emptyFormRef = { current: null as HTMLFormElement | null };
+      const populatedFormRef = { current: null as HTMLFormElement | null };
+      const dynamicFormRef = { current: null as HTMLFormElement | null };
+      useLayoutEffect(() => {
+        if (emptyFormRef.current) {
+          mountEmptyValidity = emptyFormRef.current.checkValidity();
+          mountEmptyHasAlbum = new window.FormData(emptyFormRef.current).has('album');
+        }
+        if (populatedFormRef.current) {
+          mountPopulatedHasAlbum = new window.FormData(populatedFormRef.current).has('album');
+        }
+        if (dynamicFormRef.current) {
+          toggleDisabledHasAlbum = new window.FormData(dynamicFormRef.current).has('album');
+        }
+      });
+      return h(
+        'div',
+        null,
         h(
-          Select,
-          { name: 'album', required: true, value: null },
+          'form',
+          {
+            id: 'select-disabled-form',
+            ref: (node: HTMLFormElement | null) => {
+              emptyFormRef.current = node;
+            },
+          },
           h(
-            SelectTrigger,
-            { disabled: true, 'aria-label': 'Disabled album picker' },
-            h(SelectValue, { placeholder: 'Pick album' }),
+            Select,
+            { name: 'album', required: true, value: null },
+            h(
+              SelectTrigger,
+              { disabled: true, 'aria-label': 'Disabled album picker' },
+              h(SelectValue, { placeholder: 'Pick album' }),
+            ),
+            h(SelectContent, null, h(SelectItem, { value: 'a1' }, 'Summer')),
           ),
-          h(SelectContent, null, h(SelectItem, { value: 'a1' }, 'Summer')),
         ),
-      ),
-    );
+        h(
+          'form',
+          {
+            ref: (node: HTMLFormElement | null) => {
+              populatedFormRef.current = node;
+            },
+          },
+          h(
+            Select,
+            { name: 'album', value: 'a1' },
+            h(
+              SelectTrigger,
+              { disabled: true, 'aria-label': 'Populated disabled album picker' },
+              h(SelectValue, { placeholder: 'Pick album' }),
+            ),
+            h(SelectContent, null, h(SelectItem, { value: 'a1' }, 'Summer')),
+          ),
+        ),
+        h(
+          'form',
+          {
+            ref: (node: HTMLFormElement | null) => {
+              dynamicFormRef.current = node;
+            },
+          },
+          h(
+            Select,
+            { name: 'album', value: 'a1' },
+            h(
+              SelectTrigger,
+              { disabled: dynDisabled, 'aria-label': 'Dynamic disabled album picker' },
+              h(SelectValue, { placeholder: 'Pick album' }),
+            ),
+            h(SelectContent, null, h(SelectItem, { value: 'a1' }, 'Summer')),
+          ),
+        ),
+      );
+    };
+    const disabledFormView = render(h(SyncSelectMountHarness));
+    assert.equal(mountEmptyValidity, true);
+    assert.equal(mountEmptyHasAlbum, false);
+    assert.equal(mountPopulatedHasAlbum, false);
+    const dynamicForm = disabledFormView
+      .getByLabelText('Dynamic disabled album picker')
+      .closest('form')!;
+    assert.equal(new window.FormData(dynamicForm).has('album'), true);
+    await act(async () => {
+      setDynDisabled(true);
+    });
+    assert.equal(toggleDisabledHasAlbum, false);
     const disabledForm = document.getElementById('select-disabled-form') as HTMLFormElement;
-    assert.equal(disabledForm.checkValidity(), true);
-    assert.equal(new window.FormData(disabledForm).has('album'), false);
     const nativeHiddenSelect = disabledForm.querySelector('select');
     assert.equal(nativeHiddenSelect?.disabled, true);
     disabledFormView.unmount();

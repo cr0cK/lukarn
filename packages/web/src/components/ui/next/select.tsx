@@ -1,11 +1,15 @@
 import * as SelectPrimitive from '@radix-ui/react-select';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react';
 import {
+  Children,
   type ComponentPropsWithoutRef,
   type ComponentRef,
   createContext,
+  Fragment,
   forwardRef,
+  isValidElement,
   type ReactElement,
+  type ReactNode,
   useCallback,
   useContext,
   useId,
@@ -19,6 +23,22 @@ const SelectDisabledSyncContext = createContext<
   ((slotId: string, disabled: boolean) => void) | null
 >(null);
 
+function hasDisabledSelectTriggerChild(nodes: ReactNode): boolean {
+  let found = false;
+  Children.forEach(nodes, (child) => {
+    if (found || !isValidElement<{ disabled?: boolean; children?: ReactNode }>(child)) return;
+    if (child.type === SelectTrigger) {
+      if (child.props.disabled) found = true;
+      return;
+    }
+    if (child.type === Select) return;
+    if (child.type === Fragment || typeof child.type === 'string') {
+      if (hasDisabledSelectTriggerChild(child.props.children)) found = true;
+    }
+  });
+  return found;
+}
+
 /** Props accepted by the UIS `Select` root, allowing `null` to reset controlled-empty pickers. */
 export interface SelectProps extends Omit<
   ComponentPropsWithoutRef<typeof SelectPrimitive.Root>,
@@ -29,7 +49,7 @@ export interface SelectProps extends Omit<
 }
 
 /** Keyboard-navigable select root supporting `value={null}` resets for controlled-empty pickers. */
-export function Select({ value, disabled, ...props }: SelectProps): ReactElement {
+export function Select({ value, disabled, children, ...props }: SelectProps): ReactElement {
   const rootValue = value === null ? '' : value;
   const disabledTriggersRef = useRef<Set<string>>(new Set());
   const [hasDisabledTrigger, setHasDisabledTrigger] = useState(false);
@@ -41,11 +61,15 @@ export function Select({ value, disabled, ...props }: SelectProps): ReactElement
     const nextHas = set.size > 0;
     if (nextHas !== prevHas) setHasDisabledTrigger(nextHas);
   }, []);
-  const effectiveDisabled = Boolean(disabled || hasDisabledTrigger);
+  const effectiveDisabled = Boolean(
+    disabled || hasDisabledTrigger || hasDisabledSelectTriggerChild(children),
+  );
 
   return (
     <SelectDisabledSyncContext.Provider value={syncTriggerDisabled}>
-      <SelectPrimitive.Root value={rootValue} disabled={effectiveDisabled} {...props} />
+      <SelectPrimitive.Root value={rootValue} disabled={effectiveDisabled} {...props}>
+        {children}
+      </SelectPrimitive.Root>
     </SelectDisabledSyncContext.Provider>
   );
 }

@@ -7,6 +7,7 @@ import {
   Fragment,
   type HTMLAttributes,
   isValidElement,
+  memo,
   type ReactElement,
   type ReactNode,
   use,
@@ -341,11 +342,10 @@ function getCachedComputedStyle(el: Element, styleCache?: StyleCache): CSSStyleD
   return computed;
 }
 
-interface ExternalCssInfo {
-  hasCrossOrigin: boolean;
-  hasHasSelector: boolean;
-  hasSiblingSelector: boolean;
-  hasHiddenClassRule: boolean;
+interface RelationalTrigger {
+  isHas: boolean;
+  lhsMatchSelector: string | null;
+  rhsMatchSelector: string | null;
   watchedAttributes: Set<string>;
   watchesClasses: boolean;
   watchesIds: boolean;
@@ -354,8 +354,79 @@ interface ExternalCssInfo {
   hasToggleStatePseudo: boolean;
 }
 
+interface ExternalCssInfo {
+  hasCrossOrigin: boolean;
+  hasHasSelector: boolean;
+  hasSiblingSelector: boolean;
+  hasHiddenClassRule: boolean;
+  triggers: RelationalTrigger[];
+}
+
+const PSEUDO_TO_ATTRS: Record<string, string[]> = {
+  disabled: ['disabled'],
+  enabled: ['disabled'],
+  required: ['required'],
+  optional: ['required'],
+  checked: ['checked'],
+  'read-only': ['readonly', 'contenteditable'],
+  'read-write': ['readonly', 'contenteditable'],
+  open: ['open'],
+  'popover-open': ['popover'],
+};
+
+const DYNAMIC_PSEUDO_PATTERN =
+  /:(?:checked|indeterminate|disabled|enabled|required|optional|read-only|read-write|valid|invalid|user-valid|user-invalid|placeholder-shown|empty|blank|in-range|out-of-range|default|focus|focus-visible|focus-within|open|popover-open|hover|active|target)\b/gi;
+
+function extractCompoundBeforeOp(part: string): string {
+  // Walk right-to-left outside (...) and [...] to extract the subject compound before `~` or `+`.
+  let depth = 0;
+  for (let i = part.length - 1; i >= 0; i--) {
+    const ch = part[i];
+    if (ch === ')' || ch === ']') depth++;
+    else if ((ch === '(' || ch === '[') && depth > 0) depth--;
+    else if (depth === 0 && (ch === ' ' || ch === '>' || ch === '\t' || ch === '\n')) {
+      return part.slice(i + 1).trim();
+    }
+  }
+  return part.trim();
+}
+
+function stripDynamicConditionsForMatching(
+  compound: string,
+  stripAllAttrs: boolean,
+): string | null {
+  let cleaned = compound.replace(DYNAMIC_PSEUDO_PATTERN, '');
+  if (stripAllAttrs) {
+    cleaned = cleaned.replace(/\[[^\]]*\]/g, '');
+  }
+  cleaned = cleaned
+    .replace(/:not\(\s*\)/gi, '')
+    .replace(/:where\(\s*\)/gi, '')
+    .replace(/:is\(\s*\)/gi, '')
+    .trim();
+  return cleaned || null;
+}
+
+function extractHasInnerText(part: string): string {
+  const idx = part.indexOf(':has(');
+  if (idx === -1) return part;
+  let depth = 0;
+  const inners: string[] = [];
+  for (let i = idx + 5; i < part.length; i++) {
+    const ch = part[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      if (depth === 0) {
+        inners.push(part.slice(idx + 5, i));
+        break;
+      }
+      depth--;
+    }
+  }
+  return inners.join(' ') || part;
+}
+
 function collectRelationalTriggerText(selectorText: string, info: ExternalCssInfo): void {
-  // Split comma-separated selector lists outside brackets/parens cleanly.
   const parts: string[] = [];
   let depth = 0;
   let start = 0;
@@ -379,28 +450,47 @@ function collectRelationalTriggerText(selectorText: string, info: ExternalCssInf
     if (!hasHas && !hasSibling) continue;
     if (hasHas) info.hasHasSelector = true;
     if (hasSibling) info.hasSiblingSelector = true;
-    const triggerText = hasHas ? part : part.slice(0, lastSiblingOp);
+
+    const lhsAll = hasHas ? extractHasInnerText(part) : part.slice(0, lastSiblingOp);
+    const rhsAll = hasHas
+      ? part.slice(0, part.indexOf(':has(')).trim()
+      : part.slice(lastSiblingOp + 1);
+    const lhsSubject = hasHas ? null : extractCompoundBeforeOp(lhsAll);
+    const rhsLeafRaw = rhsAll ? extractCompoundBeforeOp(rhsAll) : '';
+
+    const watchedAttributes = new Set<string>();
     let attrMatch: RegExpExecArray | null;
     const attrPattern = /\[([a-zA-Z_][a-zA-Z0-9_-]*)/g;
-    while ((attrMatch = attrPattern.exec(triggerText)) !== null) {
+    while ((attrMatch = attrPattern.exec(lhsAll)) !== null) {
       const attrName = attrMatch[1];
-      if (attrName) info.watchedAttributes.add(attrName.toLowerCase());
+      if (attrName) watchedAttributes.add(attrName.toLowerCase());
     }
-    if (/(?:^|[^\\])\.[a-zA-Z_-]/.test(triggerText)) info.watchesClasses = true;
-    if (triggerText.includes('#')) info.watchesIds = true;
-    if (
-      /:(?:checked|indeterminate|invalid|user-invalid|valid|user-valid|placeholder-shown|empty|blank|read-only|read-write|in-range|out-of-range|enabled|disabled|required|optional|default)\b/i.test(
-        triggerText,
-      )
-    ) {
-      info.hasInputStatePseudo = true;
+    let pseudoMatch: RegExpExecArray | null;
+    const pseudoPattern = /:([a-zA-Z-]+)/g;
+    while ((pseudoMatch = pseudoPattern.exec(lhsAll)) !== null) {
+      const pName = pseudoMatch[1]?.toLowerCase();
+      const mappedAttrs = pName ? PSEUDO_TO_ATTRS[pName] : undefined;
+      if (mappedAttrs) {
+        for (const a of mappedAttrs) watchedAttributes.add(a);
+      }
     }
-    if (/:(?:focus|focus-visible|focus-within|target)\b/i.test(triggerText)) {
-      info.hasFocusStatePseudo = true;
-    }
-    if (/:(?:open|popover-open)\b/i.test(triggerText) || info.watchedAttributes.has('open')) {
-      info.hasToggleStatePseudo = true;
-    }
+
+    const trigger: RelationalTrigger = {
+      isHas: hasHas,
+      lhsMatchSelector: lhsSubject ? stripDynamicConditionsForMatching(lhsSubject, true) : null,
+      rhsMatchSelector: rhsLeafRaw ? stripDynamicConditionsForMatching(rhsLeafRaw, false) : null,
+      watchedAttributes,
+      watchesClasses: /(?:^|[^\\])\.[a-zA-Z_-]/.test(lhsAll),
+      watchesIds: lhsAll.includes('#'),
+      hasInputStatePseudo:
+        /:(?:checked|indeterminate|invalid|user-invalid|valid|user-valid|placeholder-shown|empty|blank|read-only|read-write|in-range|out-of-range|enabled|disabled|required|optional|default)\b/i.test(
+          lhsAll,
+        ),
+      hasFocusStatePseudo: /:(?:focus|focus-visible|focus-within|target)\b/i.test(lhsAll),
+      hasToggleStatePseudo:
+        /:(?:open|popover-open)\b/i.test(lhsAll) || watchedAttributes.has('open'),
+    };
+    info.triggers.push(trigger);
   }
 }
 
@@ -436,12 +526,7 @@ function inspectDocumentCss(doc: Document): ExternalCssInfo {
     hasHasSelector: false,
     hasSiblingSelector: false,
     hasHiddenClassRule: false,
-    watchedAttributes: new Set(),
-    watchesClasses: false,
-    watchesIds: false,
-    hasInputStatePseudo: false,
-    hasFocusStatePseudo: false,
-    hasToggleStatePseudo: false,
+    triggers: [],
   };
   for (let i = 0; i < doc.styleSheets.length; i++) {
     try {
@@ -789,6 +874,7 @@ interface DocumentPresenceCoordinator {
   observedTargets: WeakSet<Node>;
   pendingEntries: Set<PresenceCoordinatorEntry>;
   timer: ReturnType<typeof setTimeout> | undefined;
+  destroyed: boolean;
   cssInfo: ExternalCssInfo | null;
   cssSignature: string;
   getCssInfo: () => ExternalCssInfo;
@@ -817,6 +903,27 @@ function computeStyleSheetsSignature(doc: Document): string {
 const DOCUMENT_COORDINATORS = new WeakMap<Document, DocumentPresenceCoordinator>();
 const PRESENCE_STATE_EVENTS = ['change', 'input', 'toggle', 'focusin', 'focusout'] as const;
 
+function safeMatchesSelector(el: Element, selector: string): boolean {
+  try {
+    return el.matches(selector);
+  } catch {
+    return true;
+  }
+}
+
+function entryMatchesRhsLeaf(entryEl: Element, rhsSelector: string | null): boolean {
+  if (!rhsSelector) return true;
+  try {
+    return (
+      entryEl.matches(rhsSelector) ||
+      entryEl.closest(rhsSelector) !== null ||
+      entryEl.querySelector(rhsSelector) !== null
+    );
+  } catch {
+    return true;
+  }
+}
+
 function isNodeAffected(
   entry: PresenceCoordinatorEntry,
   target: Node,
@@ -842,36 +949,75 @@ function isNodeAffected(
     return true;
   }
   if (kind === 'reset') {
+    if (
+      typeof HTMLFormElement !== 'undefined' &&
+      target instanceof HTMLFormElement &&
+      (css.hasCrossOrigin || css.hasHasSelector || css.hasSiblingSelector)
+    ) {
+      const elements = target.elements;
+      for (let i = 0; i < elements.length; i++) {
+        const ctrl = elements[i];
+        if (ctrl && !fieldRoot.contains(ctrl) && isNodeAffected(entry, ctrl, css, 'input', null)) {
+          return true;
+        }
+      }
+    }
     return false;
   }
-  if (!css.hasCrossOrigin && !css.hasHasSelector && !css.hasSiblingSelector) {
+  if (css.hasCrossOrigin) {
+    return true;
+  }
+  if (css.triggers.length === 0) {
     return false;
   }
-  if (kind === 'input') {
-    if (!css.hasInputStatePseudo && !css.hasCrossOrigin) return false;
-  } else if (kind === 'focus') {
-    if (!css.hasFocusStatePseudo && !css.hasCrossOrigin) return false;
-  } else if (kind === 'toggle') {
-    if (!css.hasToggleStatePseudo && !css.hasCrossOrigin) return false;
-  } else {
-    // External DOM mutation: skip attribute writes not referenced by relational CSS.
-    if (attributeName !== null && !css.hasCrossOrigin) {
-      const attrLower = attributeName.toLowerCase();
-      const matchesWatched =
-        css.watchedAttributes.has(attrLower) ||
-        (attrLower === 'class' && css.watchesClasses) ||
-        (attrLower === 'id' && css.watchesIds);
-      if (!matchesWatched) return false;
+  const targetEl = target.nodeType === 1 ? (target as Element) : target.parentElement;
+  if (!targetEl) return false;
+
+  const isFollowing = Boolean(
+    target.compareDocumentPosition(fieldRoot) & Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  const sharesSiblingAncestor = Boolean(targetEl.parentNode?.contains(fieldRoot));
+
+  for (const trigger of css.triggers) {
+    if (!trigger.isHas) {
+      if (!isFollowing || !sharesSiblingAncestor) continue;
+      if (trigger.lhsMatchSelector && !safeMatchesSelector(targetEl, trigger.lhsMatchSelector)) {
+        continue;
+      }
+      if (!entryMatchesRhsLeaf(entry.el, trigger.rhsMatchSelector)) {
+        continue;
+      }
+    }
+    if (kind === 'input') {
+      if (trigger.hasInputStatePseudo) return true;
+      continue;
+    }
+    if (kind === 'focus') {
+      if (trigger.hasFocusStatePseudo) return true;
+      continue;
+    }
+    if (kind === 'toggle') {
+      if (trigger.hasToggleStatePseudo) return true;
+      continue;
+    }
+    if (attributeName === null) {
+      return true;
+    }
+    const attrLower = attributeName.toLowerCase();
+    if (
+      trigger.watchedAttributes.has(attrLower) ||
+      (attrLower === 'class' && trigger.watchesClasses) ||
+      (attrLower === 'id' && trigger.watchesIds)
+    ) {
+      return true;
     }
   }
-  if (css.hasHasSelector || css.hasCrossOrigin) return true;
-  // Sibling combinators (`+`, `~`) only flow forward in document order.
-  return Boolean(target.compareDocumentPosition(fieldRoot) & Node.DOCUMENT_POSITION_FOLLOWING);
+  return false;
 }
 
 function getDocumentCoordinator(doc: Document): DocumentPresenceCoordinator {
   const existing = DOCUMENT_COORDINATORS.get(doc);
-  if (existing) return existing;
+  if (existing && !existing.destroyed) return existing;
 
   const entries = new Set<PresenceCoordinatorEntry>();
   const observedTargets = new WeakSet<Node>();
@@ -884,6 +1030,7 @@ function getDocumentCoordinator(doc: Document): DocumentPresenceCoordinator {
     observedTargets,
     pendingEntries,
     timer: undefined,
+    destroyed: false,
     cssInfo: null,
     cssSignature: '',
     getCssInfo() {
@@ -1083,6 +1230,8 @@ function getDocumentCoordinator(doc: Document): DocumentPresenceCoordinator {
   win?.addEventListener('resize', handleResize);
 
   const destroy = () => {
+    if (coordinator.destroyed) return;
+    coordinator.destroyed = true;
     if (coordinator.timer !== undefined) {
       clearTimeout(coordinator.timer);
       coordinator.timer = undefined;
@@ -1096,7 +1245,9 @@ function getDocumentCoordinator(doc: Document): DocumentPresenceCoordinator {
     doc.removeEventListener('load', handleStylesheetSettled, true);
     doc.removeEventListener('error', handleStylesheetSettled, true);
     win?.removeEventListener('resize', handleResize);
-    DOCUMENT_COORDINATORS.delete(doc);
+    if (DOCUMENT_COORDINATORS.get(doc) === coordinator) {
+      DOCUMENT_COORDINATORS.delete(doc);
+    }
   };
 
   DOCUMENT_COORDINATORS.set(doc, coordinator);
@@ -1145,18 +1296,19 @@ function useRenderedElementPresence(
       return;
     }
     const doc = currentNode.ownerDocument;
-    const coordinator = getDocumentCoordinator(doc);
+    let entry = coordinatorEntryRef.current;
     if (
       activeCoordinatorRef.current &&
-      activeCoordinatorRef.current !== coordinator &&
-      coordinatorEntryRef.current
+      entry &&
+      (entry.el !== currentNode || activeCoordinatorRef.current.doc !== doc)
     ) {
-      activeCoordinatorRef.current.unregisterEntry(coordinatorEntryRef.current);
+      activeCoordinatorRef.current.unregisterEntry(entry);
+      activeCoordinatorRef.current = null;
       coordinatorEntryRef.current = null;
+      entry = null;
     }
-    let entry = coordinatorEntryRef.current;
-    if (!entry || entry.el !== currentNode) {
-      if (entry) coordinator.unregisterEntry(entry);
+    const coordinator = getDocumentCoordinator(doc);
+    if (!entry) {
       entry = {
         el: currentNode,
         active: true,
@@ -1242,9 +1394,9 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
   const slotId = useId();
   const ctx = useFieldMeta('FieldDescription');
   const actions = useFieldActions('FieldDescription');
-  const normalized = useNormalizedChildren(allProps);
-  const hasStaticContent = normalized.hasContent;
-  const hasElement = hasStaticContent && containsElementNode(normalized.node);
+  const feedback = useFieldFeedbackChildren(allProps);
+  const hasStaticContent = feedback.kind !== 'empty';
+  const hasElement = feedback.kind === 'dynamic';
   const effectiveId = id ?? ctx.resolvedDescriptionIds.get(slotId) ?? ctx.descriptionId;
   const elementPresence = useRenderedElementPresence(hasStaticContent, hasElement);
   const hasContent = elementPresence.present;
@@ -1259,7 +1411,7 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
 
   if (!hasStaticContent) return null;
 
-  const ContainerTag = containsBlockElementNode(normalized.node) ? 'div' : 'p';
+  const ContainerTag = containsBlockElementNode(feedback.node) ? 'div' : 'p';
 
   return (
     <ContainerTag
@@ -1277,10 +1429,10 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
           aria-hidden={!hasContent || undefined}
           className={hasContent ? 'contents' : 'hidden'}
         >
-          {normalized.node}
+          <MemoizedFeedbackSlot revision={feedback.revision}>{feedback.node}</MemoizedFeedbackSlot>
         </span>
       ) : (
-        normalized.node
+        feedback.node
       )}
     </ContainerTag>
   );
@@ -1292,6 +1444,136 @@ export type FieldErrorProps = HTMLAttributes<HTMLElement>;
 interface NormalizedNode {
   hasContent: boolean;
   node: ReactNode;
+}
+
+type FeedbackClassification = 'empty' | 'text' | 'dynamic';
+
+function classifyFeedbackNode(value: ReactNode): FeedbackClassification {
+  if (value === null || value === undefined || typeof value === 'boolean' || value === '') {
+    return 'empty';
+  }
+  if (typeof value === 'string') {
+    return value.trim() === '' ? 'empty' : 'text';
+  }
+  if (typeof value === 'number') {
+    return 'text';
+  }
+  if (Array.isArray(value)) {
+    let hasText = false;
+    for (const item of value) {
+      const sub = classifyFeedbackNode(item);
+      if (sub === 'dynamic') return 'dynamic';
+      if (sub === 'text') hasText = true;
+    }
+    return hasText ? 'text' : 'empty';
+  }
+  if (isValidElement<{ children?: ReactNode }>(value)) {
+    if (value.type === Fragment) {
+      return classifyFeedbackNode(value.props.children);
+    }
+    return 'dynamic';
+  }
+  return 'dynamic';
+}
+
+const MemoizedFeedbackSlot = memo(
+  function MemoizedFeedbackSlot({
+    children,
+  }: {
+    revision: number;
+    children: ReactNode;
+  }): ReactElement {
+    return <>{children}</>;
+  },
+  (prev, next) => prev.revision === next.revision,
+);
+
+interface FieldFeedbackState {
+  kind: FeedbackClassification;
+  node: ReactNode;
+  revision: number;
+}
+
+function useFieldFeedbackChildren(allProps: { children?: ReactNode }): FieldFeedbackState {
+  const hasCommittedRef = useRef(false);
+  const committedPropsRef = useRef<object | undefined>(undefined);
+  const committedStateRef = useRef<FieldFeedbackState | undefined>(undefined);
+  const revisionRef = useRef(0);
+  const pendingPropsRef = useRef<WeakMap<object, FieldFeedbackState> | undefined>(undefined);
+  const drainedIterablesRef = useRef<WeakMap<object, ReactNode[][]> | undefined>(undefined);
+  if (!pendingPropsRef.current) pendingPropsRef.current = new WeakMap();
+  if (!drainedIterablesRef.current) drainedIterablesRef.current = new WeakMap();
+
+  let state: FieldFeedbackState;
+  let iterablesForCommit: Set<object> | undefined;
+
+  if (committedPropsRef.current === allProps && committedStateRef.current) {
+    state = committedStateRef.current;
+  } else {
+    const sameTurn = pendingPropsRef.current.get(allProps);
+    if (sameTurn) {
+      state = sameTurn;
+    } else if (!hasCommittedRef.current) {
+      // On initial mount before the fiber commits, let React's own reconciler evaluate
+      // non-static children (including Suspense promises and generators) inside its fiber tree
+      // so suspended first-mount work never leaks across roots or gets lost on sibling throws.
+      const kind = classifyFeedbackNode(allProps.children);
+      revisionRef.current += 1;
+      state = {
+        kind,
+        node: kind === 'empty' ? null : allProps.children,
+        revision: revisionRef.current,
+      };
+      const cache = pendingPropsRef.current;
+      cache.set(allProps, state);
+      const clearPending = () => cache.delete(allProps);
+      if (typeof queueMicrotask === 'function') queueMicrotask(clearPending);
+      else void Promise.resolve().then(clearPending);
+    } else {
+      const seenIterables = new Set<object>();
+      const nextDrained = new Map<object, ReactNode[][]>();
+      const passCounts = new WeakMap<object, number>();
+      let normalized: NormalizedNode;
+      try {
+        normalized = normalizeRenderableNode(
+          allProps.children,
+          drainedIterablesRef.current,
+          nextDrained,
+          passCounts,
+          seenIterables,
+        );
+      } finally {
+        mergeIterablePasses(drainedIterablesRef.current, nextDrained);
+      }
+      iterablesForCommit = seenIterables;
+      const kind: FeedbackClassification = !normalized.hasContent
+        ? 'empty'
+        : containsElementNode(normalized.node)
+          ? 'dynamic'
+          : 'text';
+      revisionRef.current += 1;
+      state = { kind, node: normalized.node, revision: revisionRef.current };
+      const cache = pendingPropsRef.current;
+      cache.set(allProps, state);
+      const clearPending = () => cache.delete(allProps);
+      if (typeof queueMicrotask === 'function') queueMicrotask(clearPending);
+      else void Promise.resolve().then(clearPending);
+    }
+  }
+
+  useLayoutEffect(() => {
+    hasCommittedRef.current = true;
+    committedPropsRef.current = allProps;
+    committedStateRef.current = state;
+    pendingPropsRef.current?.delete(allProps);
+    if (iterablesForCommit) {
+      for (const iterable of iterablesForCommit) {
+        drainedIterablesRef.current?.delete(iterable);
+      }
+    }
+  });
+
+  return state;
 }
 
 function containsElementNode(value: ReactNode): boolean {
@@ -1314,8 +1596,6 @@ function containsElementNode(value: ReactNode): boolean {
   return typeof value === 'object' && '$$typeof' in value;
 }
 
-const PENDING_SINGLE_PASS_ITERABLES = new WeakMap<object, ReactNode[][]>();
-
 function mergeIterablePasses(
   target: WeakMap<object, ReactNode[][]>,
   nextDrained: Map<object, ReactNode[][]>,
@@ -1330,77 +1610,6 @@ function mergeIterablePasses(
       target.set(iterable, passes);
     }
   }
-}
-
-function useNormalizedChildren(allProps: { children?: ReactNode }): NormalizedNode {
-  const committedRef = useRef<{ props: object; entry: NormalizedNode } | undefined>(undefined);
-  const pendingCacheRef = useRef<
-    WeakMap<object, { entry: NormalizedNode; iterables: Set<object> }> | undefined
-  >(undefined);
-  const drainedIterablesRef = useRef<WeakMap<object, ReactNode[][]> | undefined>(undefined);
-  if (!pendingCacheRef.current) {
-    pendingCacheRef.current = new WeakMap();
-  }
-  if (!drainedIterablesRef.current) {
-    drainedIterablesRef.current = new WeakMap();
-  }
-
-  let iterablesForCommit: Set<object> | undefined;
-  let resolved: NormalizedNode;
-  const pendingEntry = pendingCacheRef.current.get(allProps);
-  if (committedRef.current?.props === allProps) {
-    resolved = committedRef.current.entry;
-  } else if (pendingEntry) {
-    resolved = pendingEntry.entry;
-    iterablesForCommit = pendingEntry.iterables;
-  } else {
-    const seenIterables = new Set<object>();
-    const nextDrained = new Map<object, ReactNode[][]>();
-    const passCounts = new WeakMap<object, number>();
-    let suspendedInNormalize = false;
-    try {
-      resolved = normalizeRenderableNode(
-        allProps.children,
-        drainedIterablesRef.current,
-        PENDING_SINGLE_PASS_ITERABLES,
-        nextDrained,
-        passCounts,
-        seenIterables,
-      );
-    } catch (error) {
-      suspendedInNormalize = true;
-      // Preserve single-pass iterables consumed before an inline `use(thenable)` suspension
-      // even if React discards the uncommitted first-mount fiber before retrying.
-      mergeIterablePasses(PENDING_SINGLE_PASS_ITERABLES, nextDrained);
-      throw error;
-    } finally {
-      if (!suspendedInNormalize) {
-        mergeIterablePasses(drainedIterablesRef.current, nextDrained);
-      }
-    }
-    iterablesForCommit = seenIterables;
-    const pendingCache = pendingCacheRef.current;
-    pendingCache.set(allProps, { entry: resolved, iterables: seenIterables });
-    // Keep same-turn props cache only across synchronous StrictMode double-invocations;
-    // single-pass iterables use `drainedIterablesRef` across async Suspense retries so
-    // any co-located repeatable iterables still re-evaluate live mutations.
-    const clearPending = () => pendingCache.delete(allProps);
-    if (typeof queueMicrotask === 'function') queueMicrotask(clearPending);
-    else void Promise.resolve().then(clearPending);
-  }
-
-  useLayoutEffect(() => {
-    committedRef.current = { props: allProps, entry: resolved };
-    pendingCacheRef.current?.delete(allProps);
-    if (iterablesForCommit) {
-      for (const iterable of iterablesForCommit) {
-        drainedIterablesRef.current?.delete(iterable);
-        PENDING_SINGLE_PASS_ITERABLES.delete(iterable);
-      }
-    }
-  });
-
-  return resolved;
 }
 
 const ITERATOR_PROTOTYPE: object | null = (() => {
@@ -1490,20 +1699,12 @@ function recordIterablePass(
 function normalizeRenderableNode(
   value: ReactNode | PromiseLike<ReactNode> | undefined,
   prevDrained?: WeakMap<object, ReactNode[][]>,
-  pendingSuspendedDrained?: WeakMap<object, ReactNode[][]>,
   nextDrained?: Map<object, ReactNode[][]>,
   passCounts?: WeakMap<object, number>,
   seenIterables?: Set<object>,
 ): NormalizedNode {
   if (isThenableNode(value)) {
-    return normalizeRenderableNode(
-      use(value),
-      prevDrained,
-      pendingSuspendedDrained,
-      nextDrained,
-      passCounts,
-      seenIterables,
-    );
+    return normalizeRenderableNode(use(value), prevDrained, nextDrained, passCounts, seenIterables);
   }
   if (value === null || value === undefined || typeof value === 'boolean' || value === '') {
     return { hasContent: false, node: null };
@@ -1515,14 +1716,7 @@ function normalizeRenderableNode(
   }
   if (Array.isArray(value)) {
     const items = value.map((item) =>
-      normalizeRenderableNode(
-        item,
-        prevDrained,
-        pendingSuspendedDrained,
-        nextDrained,
-        passCounts,
-        seenIterables,
-      ),
+      normalizeRenderableNode(item, prevDrained, nextDrained, passCounts, seenIterables),
     );
     const hasContent = items.some((entry) => entry.hasContent);
     if (!hasContent) return { hasContent: false, node: null };
@@ -1540,7 +1734,6 @@ function normalizeRenderableNode(
     const normalized = normalizeRenderableNode(
       value.props.children,
       prevDrained,
-      pendingSuspendedDrained,
       nextDrained,
       passCounts,
       seenIterables,
@@ -1557,7 +1750,7 @@ function normalizeRenderableNode(
     const occIndex = passCounts?.get(value) ?? 0;
     if (canCacheForRetry && passCounts) passCounts.set(value, occIndex + 1);
     if (canCacheForRetry) {
-      const prevPasses = prevDrained?.get(value) ?? pendingSuspendedDrained?.get(value);
+      const prevPasses = prevDrained?.get(value);
       const cachedItems = prevPasses?.[occIndex];
       if (cachedItems !== undefined) {
         seenIterables?.add(value);
@@ -1565,7 +1758,6 @@ function normalizeRenderableNode(
         return normalizeRenderableNode(
           cachedItems,
           prevDrained,
-          pendingSuspendedDrained,
           nextDrained,
           passCounts,
           seenIterables,
@@ -1587,14 +1779,7 @@ function normalizeRenderableNode(
       recordIterablePass(nextDrained, value, occIndex, items);
     }
     if (items.length > 0) {
-      return normalizeRenderableNode(
-        items,
-        prevDrained,
-        pendingSuspendedDrained,
-        nextDrained,
-        passCounts,
-        seenIterables,
-      );
+      return normalizeRenderableNode(items, prevDrained, nextDrained, passCounts, seenIterables);
     }
     return { hasContent: false, node: null };
   }
@@ -1607,9 +1792,9 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
   const slotId = useId();
   const ctx = useFieldMeta('FieldError');
   const actions = useFieldActions('FieldError');
-  const normalizedInline = useNormalizedChildren(allProps);
-  const hasStaticInline = normalizedInline.hasContent;
-  const hasElement = hasStaticInline && containsElementNode(normalizedInline.node);
+  const feedback = useFieldFeedbackChildren(allProps);
+  const hasStaticInline = feedback.kind !== 'empty';
+  const hasElement = feedback.kind === 'dynamic';
   const effectiveId = id ?? ctx.resolvedErrorIds.get(slotId) ?? ctx.errorId;
   const inlinePresence = useRenderedElementPresence(hasStaticInline, hasElement);
   const hasInlineChildren = inlinePresence.present;
@@ -1627,7 +1812,7 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
   if (!hasStaticInline && !fallback.hasContent) return null;
 
   const ContainerTag =
-    containsBlockElementNode(normalizedInline.node) || containsBlockElementNode(fallback.node)
+    containsBlockElementNode(feedback.node) || containsBlockElementNode(fallback.node)
       ? 'div'
       : 'p';
 
@@ -1649,12 +1834,14 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
             aria-hidden={!hasInlineChildren || undefined}
             className={hasInlineChildren ? 'contents' : 'hidden'}
           >
-            {normalizedInline.node}
+            <MemoizedFeedbackSlot revision={feedback.revision}>
+              {feedback.node}
+            </MemoizedFeedbackSlot>
           </span>
           {!hasInlineChildren ? fallback.node : null}
         </>
       ) : hasInlineChildren ? (
-        normalizedInline.node
+        feedback.node
       ) : (
         fallback.node
       )}
