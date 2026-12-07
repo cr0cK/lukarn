@@ -2192,6 +2192,126 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     view.unmount();
     assert.deepEqual(log, ['A-mount', 'A-cleanup', 'B-mount', 'B-cleanup']);
   });
+
+  it('restores detached masked controls on modal close, re-masks attribute mutations and inline SVGs in shared hosts, and keeps sibling Popover hidden outside nested modal Dialog', async () => {
+    const sharedHost = document.createElement('main');
+    const initiallyVisibleBtn = document.createElement('button');
+    initiallyVisibleBtn.type = 'button';
+    initiallyVisibleBtn.textContent = 'Detachable Shared Action';
+
+    const initiallyHiddenBtn = document.createElement('button');
+    initiallyHiddenBtn.type = 'button';
+    initiallyHiddenBtn.textContent = 'Attribute Toggled Action';
+    initiallyHiddenBtn.setAttribute('aria-hidden', 'true');
+
+    const bgSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    bgSvg.setAttribute('role', 'img');
+    bgSvg.setAttribute('aria-label', 'Background diagram');
+
+    sharedHost.append(initiallyVisibleBtn, initiallyHiddenBtn, bgSvg);
+    document.body.appendChild(sharedHost);
+
+    const view = render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Host Dialog'),
+            h(
+              Popover,
+              { open: true },
+              h(PopoverTrigger, null, 'Open'),
+              h(
+                PopoverContent,
+                { portalContainer: sharedHost },
+                h(Button, null, 'Inside Shared Pop'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    assert.ok(screen.getByRole('button', { name: 'Inside Shared Pop' }));
+    assert.equal(screen.queryByRole('img', { name: 'Background diagram' }) === null, true);
+    assert.equal(screen.queryByRole('button', { name: 'Detachable Shared Action' }) === null, true);
+
+    initiallyHiddenBtn.setAttribute('aria-hidden', 'false');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(
+      screen.queryByRole('button', { name: 'Attribute Toggled Action' }) === null,
+      true,
+      'Attribute-only reveal inside revealed shared portal host must be re-masked while modal is open',
+    );
+
+    // Detach the masked button before the modal closes, then reattach after unmount.
+    sharedHost.removeChild(initiallyVisibleBtn);
+    view.unmount();
+    sharedHost.appendChild(initiallyVisibleBtn);
+    assert.ok(
+      screen.getByRole('button', { name: 'Detachable Shared Action' }),
+      'Detached masked control must be restored on modal close before later reattach',
+    );
+    assert.ok(screen.getByRole('img', { name: 'Background diagram' }));
+
+    cleanup();
+
+    const extHost = document.createElement('aside');
+    document.body.appendChild(extHost);
+    render(
+      h(
+        Providers,
+        null,
+        h(ResponsiveDialog, {
+          open: true,
+          title: 'Outer Responsive',
+          onClose: () => {},
+          children: h(
+            'div',
+            null,
+            h(
+              Dialog,
+              { open: true },
+              h(
+                DialogContent,
+                null,
+                h(DialogTitle, null, 'Active Nested Modal'),
+                h(Button, null, 'Nested Modal Action'),
+              ),
+            ),
+            h(
+              Popover,
+              { open: true },
+              h(PopoverTrigger, null, 'Sibling trigger'),
+              h(
+                PopoverContent,
+                { portalContainer: extHost },
+                h(Button, null, 'Sibling Popover Action'),
+              ),
+            ),
+          ),
+        }),
+      ),
+    );
+
+    assert.ok(screen.getByRole('button', { name: 'Nested Modal Action' }));
+    assert.equal(
+      screen.queryByRole('button', { name: 'Sibling Popover Action' }) === null,
+      true,
+      'Sibling non-modal Popover outside the active nested modal must remain hidden from AT',
+    );
+    assert.ok(
+      document.activeElement?.closest('[data-slot="dialog-content"]') !== null,
+      'Focus must stay inside active nested modal Dialog instead of sibling Popover',
+    );
+  });
 });
 
 describe('UIS-P2 Toaster and toast', () => {

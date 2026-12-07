@@ -9,6 +9,7 @@ import { cn } from '@/lib/cn';
 import {
   delegateEscapeToDescendant,
   getDefaultPortalContainer,
+  isHiddenBehindActiveModal,
   OverlayCloseProvider,
   stopOverlayKeyPropagation,
   useControllableOpen,
@@ -76,6 +77,7 @@ export const PopoverContent = forwardRef<
     align = 'center',
     sideOffset = 6,
     portalContainer,
+    onOpenAutoFocus,
     onEscapeKeyDown,
     onKeyDown,
     ...props
@@ -105,6 +107,13 @@ export const PopoverContent = forwardRef<
         align={align}
         sideOffset={sideOffset}
         data-slot="popover-content"
+        onOpenAutoFocus={(event) => {
+          if (!overlay?.isModal && isHiddenBehindActiveModal(overlay?.ancestorIds)) {
+            event.preventDefault();
+            return;
+          }
+          onOpenAutoFocus?.(event);
+        }}
         onEscapeKeyDown={(event) => {
           stopOverlayKeyPropagation(event);
           if (delegateEscapeToDescendant(overlay?.overlayId, event)) {

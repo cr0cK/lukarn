@@ -55,8 +55,8 @@ interface ActiveOverlayEntry {
 }
 
 const activeOverlays: ActiveOverlayEntry[] = [];
-const managedHiddenEls = new Set<HTMLElement>();
-const managedRevealedEls = new Set<HTMLElement>();
+const managedHiddenEls = new Set<Element>();
+const managedRevealedEls = new Set<Element>();
 const managedHostObservers: MutationObserver[] = [];
 
 function collectOverlayDescendants(rootId: symbol): ActiveOverlayEntry[] {
@@ -74,32 +74,23 @@ function collectOverlayDescendants(rootId: symbol): ActiveOverlayEntry[] {
   return activeOverlays.filter((item) => item.id !== rootId && subtreeIds.has(item.id));
 }
 
-function syncOverlayAriaVisibility(): void {
-  for (const observer of managedHostObservers) {
-    observer.disconnect();
-  }
-  managedHostObservers.length = 0;
-
-  for (const el of managedHiddenEls) {
-    if (el.isConnected && el.getAttribute('data-uis-hidden') === 'true') {
-      el.removeAttribute('aria-hidden');
-      el.removeAttribute('data-uis-hidden');
+function getLastModalOverlay(): ActiveOverlayEntry | undefined {
+  for (let i = activeOverlays.length - 1; i >= 0; i -= 1) {
+    if (activeOverlays[i]!.isModal) {
+      return activeOverlays[i];
     }
   }
-  managedHiddenEls.clear();
+  return undefined;
+}
 
-  for (const el of managedRevealedEls) {
-    if (el.isConnected) {
-      el.removeAttribute('data-uis-revealed');
-      if (el.getAttribute('data-aria-hidden') === 'true') {
-        el.setAttribute('aria-hidden', 'true');
-      }
-    }
-  }
-  managedRevealedEls.clear();
-
+function getExposedOverlays(): ActiveOverlayEntry[] {
   const topmost = activeOverlays[activeOverlays.length - 1];
-  if (!topmost || typeof document === 'undefined') return;
+  if (!topmost) return [];
+
+  const lastModal = getLastModalOverlay();
+  if (lastModal) {
+    return [lastModal, ...collectOverlayDescendants(lastModal.id)];
+  }
 
   const byId = new Map(activeOverlays.map((entry) => [entry.id, entry]));
   let rootId = topmost.id;
@@ -115,29 +106,47 @@ function syncOverlayAriaVisibility(): void {
   }
 
   const rootEntry = byId.get(rootId);
-  const branchEntries = [...(rootEntry ? [rootEntry] : []), ...collectOverlayDescendants(rootId)];
+  return [...(rootEntry ? [rootEntry] : []), ...collectOverlayDescendants(rootId)];
+}
 
-  let deepestModalIndex = -1;
-  for (let i = 0; i < branchEntries.length; i += 1) {
-    if (branchEntries[i]!.isModal) {
-      deepestModalIndex = i;
+function syncOverlayAriaVisibility(): void {
+  for (const observer of managedHostObservers) {
+    observer.disconnect();
+  }
+  managedHostObservers.length = 0;
+
+  for (const el of managedHiddenEls) {
+    if (el.getAttribute('data-uis-hidden') === 'true') {
+      el.removeAttribute('aria-hidden');
+      el.removeAttribute('data-uis-hidden');
     }
   }
-  const exposedEntries =
-    deepestModalIndex !== -1 ? branchEntries.slice(deepestModalIndex) : branchEntries;
+  managedHiddenEls.clear();
 
-  const revealedChain = new Set<HTMLElement>();
-  const rootsToHideSiblingsUnder = new Set<HTMLElement>();
-  const leafContentEls = new Set<HTMLElement>();
+  for (const el of managedRevealedEls) {
+    el.removeAttribute('data-uis-revealed');
+    if (el.getAttribute('data-aria-hidden') === 'true') {
+      el.setAttribute('aria-hidden', 'true');
+    }
+  }
+  managedRevealedEls.clear();
+
+  if (typeof document === 'undefined') return;
+  const exposedEntries = getExposedOverlays();
+  if (exposedEntries.length === 0) return;
+
+  const revealedChain = new Set<Element>();
+  const rootsToHideSiblingsUnder = new Set<Element>();
+  const leafContentEls = new Set<Element>();
 
   for (const entry of exposedEntries) {
     const target = entry.contentEl;
     if (!target || !target.isConnected) continue;
     leafContentEls.add(target);
 
-    let highestHiddenAncestor: HTMLElement | null = null;
+    let highestHiddenAncestor: Element | null = null;
     for (
-      let el: HTMLElement | null = target;
+      let el: Element | null = target;
       el && el !== document.body && el !== document.documentElement;
       el = el.parentElement
     ) {
@@ -166,7 +175,6 @@ function syncOverlayAriaVisibility(): void {
       if (el !== host && !host.contains(el)) continue;
       if (leafContentEls.has(el)) continue;
       for (const child of Array.from(el.children)) {
-        if (!(child instanceof HTMLElement)) continue;
         if (revealedChain.has(child)) continue;
         if (child.localName === 'script' || child.localName === 'style') continue;
         if (child.getAttribute('aria-hidden') === 'true') continue;
@@ -179,11 +187,20 @@ function syncOverlayAriaVisibility(): void {
       host.ownerDocument.defaultView?.MutationObserver ?? globalThis.MutationObserver;
     if (typeof ObserverCtor === 'function') {
       const observer = new ObserverCtor((mutations) => {
-        if (mutations.some((mutation) => mutation.addedNodes.length > 0)) {
+        if (
+          mutations.some(
+            (mutation) => mutation.addedNodes.length > 0 || mutation.type === 'attributes',
+          )
+        ) {
           syncOverlayAriaVisibility();
         }
       });
-      observer.observe(host, { childList: true, subtree: true });
+      observer.observe(host, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['aria-hidden'],
+      });
       managedHostObservers.push(observer);
     }
   }
@@ -194,14 +211,33 @@ interface OverlayControlValue {
   close: () => void;
   overlayId: symbol;
   parentId: symbol | null;
+  ancestorIds: readonly symbol[];
   isModal: boolean;
 }
 
 const OverlayParentContext = createContext<symbol | null>(null);
+const OverlayParentChainContext = createContext<readonly symbol[]>([]);
 const OverlayCloseContext = createContext<OverlayControlValue | null>(null);
 
-/** Provider binding descendants to an enclosing overlay's registration ID. */
-export const OverlayParentProvider = OverlayParentContext.Provider;
+/** Provider binding descendants to an enclosing overlay's registration ID and ancestor chain. */
+export function OverlayParentProvider({
+  value,
+  children,
+}: {
+  value: symbol | null;
+  children?: ReactNode;
+}): ReactElement {
+  const parentChain = useContext(OverlayParentChainContext);
+  const nextChain = useMemo(
+    () => (value ? [...parentChain, value] : parentChain),
+    [parentChain, value],
+  );
+  return createElement(
+    OverlayParentChainContext.Provider,
+    { value: nextChain },
+    createElement(OverlayParentContext.Provider, { value }, children),
+  );
+}
 
 /** Reads the enclosing overlay's registration ID, or `null` at top level. */
 export function useOverlayParentId(): symbol | null {
@@ -217,17 +253,19 @@ export function OverlayCloseProvider({
   children: ReactNode;
 }): ReactElement {
   const parentId = useContext(OverlayParentContext);
+  const parentChain = useContext(OverlayParentChainContext);
   const [overlayId] = useState(() => Symbol('overlay'));
   const isModal = value.isModal ?? false;
+  const ancestorIds = useMemo(() => [...parentChain, overlayId], [parentChain, overlayId]);
   const contextValue = useMemo<OverlayControlValue>(
-    () => ({ open: value.open, close: value.close, overlayId, parentId, isModal }),
-    [value.open, value.close, overlayId, parentId, isModal],
+    () => ({ open: value.open, close: value.close, overlayId, parentId, ancestorIds, isModal }),
+    [value.open, value.close, overlayId, parentId, ancestorIds, isModal],
   );
 
   return createElement(
     OverlayCloseContext.Provider,
     { value: contextValue },
-    createElement(OverlayParentContext.Provider, { value: overlayId }, children),
+    createElement(OverlayParentProvider, { value: overlayId }, children),
   );
 }
 
@@ -489,11 +527,23 @@ export function hasFocusedDescendantOverlay(overlayId: symbol | undefined): bool
 }
 
 /**
- * Forwards `Escape` from a `Toast` or `Tooltip` layer to the topmost active
- * overlay when one is open. Returns `true` when an overlay was present.
+ * Returns `true` when an active modal overlay exists outside `ancestorIds` so a
+ * concurrent non-modal sibling overlay does not pull focus out of the active modal.
+ */
+export function isHiddenBehindActiveModal(ancestorIds: readonly symbol[] | undefined): boolean {
+  const lastModal = getLastModalOverlay();
+  if (!lastModal) return false;
+  if (!ancestorIds) return true;
+  return !ancestorIds.includes(lastModal.id);
+}
+
+/**
+ * Forwards `Escape` from a `Toast` or `Tooltip` layer to the topmost exposed
+ * active overlay when one is open. Returns `true` when an overlay was present.
  */
 export function dispatchEscapeToTopOverlay(event: KeyboardEvent): boolean {
-  const top = activeOverlays[activeOverlays.length - 1];
+  const exposed = getExposedOverlays();
+  const top = exposed[exposed.length - 1] ?? activeOverlays[activeOverlays.length - 1];
   if (!top) return false;
   top.onEscape(event);
   return true;
