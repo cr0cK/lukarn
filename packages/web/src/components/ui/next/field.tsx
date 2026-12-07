@@ -378,6 +378,12 @@ interface RelationalTrigger {
   hasToggleStatePseudo: boolean;
 }
 
+interface AncestorInteractiveTrigger {
+  kind: 'hover' | 'focus';
+  ancestorSelector: string | null;
+  rhsMatchSelector: string | null;
+}
+
 interface ExternalCssInfo {
   hasCrossOrigin: boolean;
   hasHasSelector: boolean;
@@ -385,6 +391,7 @@ interface ExternalCssInfo {
   hasPositionalSelector: boolean;
   hasHiddenClassRule: boolean;
   triggers: RelationalTrigger[];
+  ancestorTriggers: AncestorInteractiveTrigger[];
 }
 
 const POSITIONAL_PSEUDO_PATTERN =
@@ -569,6 +576,72 @@ function collectRelationalTriggerText(selectorText: string, info: ExternalCssInf
   }
 }
 
+function splitTopLevelCompounds(selector: string): string[] {
+  const compounds: string[] = [];
+  let depth = 0;
+  let tokenStart = -1;
+  for (let i = 0; i < selector.length; i++) {
+    const ch = selector[i]!;
+    if (ch === '(' || ch === '[') {
+      if (tokenStart === -1) tokenStart = i;
+      depth++;
+    } else if ((ch === ')' || ch === ']') && depth > 0) {
+      depth--;
+    } else if (
+      depth === 0 &&
+      (ch === ' ' || ch === '\t' || ch === '\n' || ch === '>' || ch === '+' || ch === '~')
+    ) {
+      if (tokenStart !== -1) {
+        compounds.push(selector.slice(tokenStart, i));
+        tokenStart = -1;
+      }
+    } else if (tokenStart === -1) {
+      tokenStart = i;
+    }
+  }
+  if (tokenStart !== -1) {
+    compounds.push(selector.slice(tokenStart));
+  }
+  return compounds;
+}
+
+function collectAncestorInteractiveTriggers(selectorText: string, info: ExternalCssInfo): void {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < selectorText.length; i++) {
+    const ch = selectorText[i];
+    if (ch === '(' || ch === '[') depth++;
+    else if ((ch === ')' || ch === ']') && depth > 0) depth--;
+    else if (ch === ',' && depth === 0) {
+      parts.push(selectorText.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(selectorText.slice(start));
+
+  for (const rawPart of parts) {
+    const part = rawPart.trim();
+    if (!part) continue;
+    const compounds = splitTopLevelCompounds(part);
+    if (compounds.length < 2) continue;
+    const rhsMatchSelector = stripDynamicConditionsForMatching(
+      compounds[compounds.length - 1]!,
+      false,
+    );
+    for (let i = 0; i < compounds.length - 1; i++) {
+      const c = compounds[i]!;
+      const ancestorSelector = stripDynamicConditionsForMatching(c, false);
+      if (/:hover(?![a-zA-Z0-9_-])/i.test(c)) {
+        info.ancestorTriggers.push({ kind: 'hover', ancestorSelector, rhsMatchSelector });
+      }
+      if (/:focus-within(?![a-zA-Z0-9_-])/i.test(c)) {
+        info.ancestorTriggers.push({ kind: 'focus', ancestorSelector, rhsMatchSelector });
+      }
+    }
+  }
+}
+
 function scanCssRules(rules: CSSRuleList, info: ExternalCssInfo): void {
   for (let i = 0; i < rules.length; i++) {
     const rule = rules[i];
@@ -583,6 +656,9 @@ function scanCssRules(rules: CSSRuleList, info: ExternalCssInfo): void {
         selectorText.includes(':has(')
       ) {
         collectRelationalTriggerText(selectorText, info);
+      }
+      if (/:(?:hover|focus-within)(?![a-zA-Z0-9_-])/i.test(selectorText)) {
+        collectAncestorInteractiveTriggers(selectorText, info);
       }
     }
     if ('cssRules' in rule) {
@@ -604,6 +680,7 @@ function inspectDocumentCss(doc: Document): ExternalCssInfo {
     hasPositionalSelector: false,
     hasHiddenClassRule: false,
     triggers: [],
+    ancestorTriggers: [],
   };
   for (let i = 0; i < doc.styleSheets.length; i++) {
     try {
@@ -1111,11 +1188,27 @@ function isNodeAffected(
   if (css.hasCrossOrigin) {
     return true;
   }
-  if (css.triggers.length === 0) {
+  if (css.triggers.length === 0 && css.ancestorTriggers.length === 0) {
     return false;
   }
   const targetEl = target.nodeType === 1 ? (target as Element) : target.parentElement;
   if (!targetEl) return false;
+
+  if ((kind === 'hover' || kind === 'focus') && css.ancestorTriggers.length > 0) {
+    for (const ancestorTrigger of css.ancestorTriggers) {
+      if (ancestorTrigger.kind !== kind) continue;
+      if (!entryMatchesRhsLeaf(entry.el, ancestorTrigger.rhsMatchSelector)) continue;
+      if (!ancestorTrigger.ancestorSelector) return true;
+      try {
+        const ancestor = entry.el.closest(ancestorTrigger.ancestorSelector);
+        if (ancestor && (ancestor === targetEl || ancestor.contains(targetEl))) {
+          return true;
+        }
+      } catch {
+        return true;
+      }
+    }
+  }
 
   // Locate the ancestor-or-self sibling inside the shared container with `fieldRoot`.
   let siblingCandidate: Element | null = targetEl;

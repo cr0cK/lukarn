@@ -4089,6 +4089,40 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       assert.equal(hoverDesc.hidden, true);
       assert.equal(hoverInput.getAttribute('aria-describedby'), null);
       hoverView.unmount();
+
+      hoverStyleTag.textContent =
+        '.hover-group:hover [data-slot="field-description"] { display: block; }';
+      const hoverGroupView = render(
+        h(
+          'div',
+          { className: 'hover-group' },
+          h('button', { type: 'button', className: 'group-btn' }, 'Sibling'),
+          h(
+            Field,
+            null,
+            h(FieldControl, null, h(Input)),
+            h(FieldDescription, null, 'Group hover help'),
+          ),
+        ),
+      );
+      const groupDesc = document.querySelector('[data-slot="field-description"]') as HTMLElement;
+      const groupInput = hoverGroupView.getByRole('textbox');
+      assert.equal(groupDesc.hidden, true);
+      assert.equal(groupInput.getAttribute('aria-describedby'), null);
+      hoverActive = true;
+      await act(async () => {
+        fireEvent.mouseOver(document.querySelector('.group-btn') as Element);
+      });
+      assert.equal(groupDesc.hidden, false);
+      assert.equal(groupDesc.style.display, '');
+      assert.ok(groupInput.getAttribute('aria-describedby')?.includes('description'));
+      hoverActive = false;
+      await act(async () => {
+        fireEvent.mouseOut(document.querySelector('.group-btn') as Element);
+      });
+      assert.equal(groupDesc.hidden, true);
+      assert.equal(groupInput.getAttribute('aria-describedby'), null);
+      hoverGroupView.unmount();
     } finally {
       hoverStyleTag.remove();
       window.getComputedStyle = savedHoverGcs;
@@ -5399,6 +5433,82 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     assert.deepEqual(siblingHiddenChanges, ['y']);
     siblingIsolationView.unmount();
 
+    const lateLinkedForm = document.createElement('form');
+    lateLinkedForm.id = 'late-linked-ctrl-form';
+    document.body.appendChild(lateLinkedForm);
+    try {
+      const lateLinkedView = render(
+        h(
+          Select,
+          { name: 'picker', value: 'b', onValueChange: () => {} },
+          h(SelectTrigger, { 'aria-label': 'Late linked picker' }, h(SelectValue)),
+          h(
+            SelectContent,
+            null,
+            h(SelectItem, { value: 'a' }, 'Alpha'),
+            h(SelectItem, { value: 'b' }, 'Beta'),
+          ),
+        ),
+      );
+      lateLinkedView.rerender(
+        h(
+          Select,
+          { form: 'late-linked-ctrl-form', name: 'picker', value: 'b', onValueChange: () => {} },
+          h(SelectTrigger, { 'aria-label': 'Late linked picker' }, h(SelectValue)),
+          h(
+            SelectContent,
+            null,
+            h(SelectItem, { value: 'a' }, 'Alpha'),
+            h(SelectItem, { value: 'b' }, 'Beta'),
+          ),
+        ),
+      );
+      lateLinkedForm.reset();
+      assert.equal(new window.FormData(lateLinkedForm).get('picker'), 'b');
+      await act(async () => {
+        await Promise.resolve();
+      });
+      assert.equal(new window.FormData(lateLinkedForm).get('picker'), 'b');
+      lateLinkedView.unmount();
+    } finally {
+      lateLinkedForm.remove();
+    }
+
+    const portalTriggerFormChanges: string[] = [];
+    const portalPrecedingView = render(
+      h(
+        'form',
+        { id: 'portal-preceding-select-form' },
+        h(
+          'select',
+          {
+            id: 'preceding-hidden-select',
+            'aria-hidden': 'true',
+            tabIndex: -1,
+            defaultValue: 'x',
+            onChange: (e) =>
+              portalTriggerFormChanges.push((e.currentTarget as HTMLSelectElement).value),
+            style: { position: 'absolute', width: '1px', height: '1px', overflow: 'hidden' },
+          },
+          h('option', { value: 'x' }, 'X'),
+          h('option', { value: 'y' }, 'Y'),
+        ),
+        h(
+          Select,
+          { form: 'portal-preceding-select-form', name: 'picker', defaultValue: 'a' },
+          h(SelectTrigger, { 'aria-label': 'Preceding sibling isolation picker' }, h(SelectValue)),
+          h(SelectContent, null, h(SelectItem, { value: 'a' }, 'Alpha')),
+        ),
+      ),
+    );
+    const precedingHiddenSelect = document.getElementById(
+      'preceding-hidden-select',
+    ) as HTMLSelectElement;
+    precedingHiddenSelect.value = 'y';
+    precedingHiddenSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.deepEqual(portalTriggerFormChanges, ['y']);
+    portalPrecedingView.unmount();
+
     const validityView = render(
       h(
         'form',
@@ -5415,8 +5525,16 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     const validityForm = document.getElementById('select-validity-form') as HTMLFormElement;
     const otherField = validityView.getByRole('textbox', { name: 'Other field' });
     const requiredCombobox = validityView.getByRole('combobox', { name: 'Required focus picker' });
+    const hiddenRequiredNativeSelect = validityForm.querySelector(
+      'select[name="picker"]',
+    ) as HTMLSelectElement;
     otherField.focus();
+    assert.equal(validityForm.checkValidity(), false);
+    assert.equal(document.activeElement, otherField);
+    validityForm.addEventListener('invalid', (e) => e.preventDefault(), { capture: true });
     assert.equal(validityForm.reportValidity(), false);
+    assert.equal(document.activeElement, otherField);
+    hiddenRequiredNativeSelect.focus();
     assert.equal(document.activeElement, requiredCombobox);
     validityView.unmount();
 

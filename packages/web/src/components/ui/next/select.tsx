@@ -10,7 +10,6 @@ import {
   forwardRef,
   type ReactElement,
   type SetStateAction,
-  type SyntheticEvent,
   useCallback,
   useContext,
   useEffect,
@@ -154,12 +153,12 @@ export function Select({
   const prevOpenRef = useRef(effectiveOpen);
   const ownSelectRef = useRef<HTMLSelectElement | null>(null);
   const radixBubbleMarkerRef = useRef<HTMLSpanElement | null>(null);
+  const radixAfterMarkerRef = useRef<HTMLSpanElement | null>(null);
   const syncTriggerElRef = useRef<HTMLButtonElement | null>(null);
   const initialDefaultValueRef = useRef(defaultValue ?? '');
   const resolvedValueRef = useRef(resolvedValue);
   const isValueControlledRef = useRef(isValueControlled);
   const effectiveDisabledRef = useRef(effectiveDisabled);
-  const legendPortalTargetRef = useRef(legendPortalTarget);
   const onValueChangeRef = useRef(onValueChange);
   const isInternalSelectSyncRef = useRef(false);
   const skipNextEffectChangeRef = useRef(false);
@@ -179,9 +178,8 @@ export function Select({
     resolvedValueRef.current = resolvedValue;
     isValueControlledRef.current = isValueControlled;
     effectiveDisabledRef.current = effectiveDisabled;
-    legendPortalTargetRef.current = legendPortalTarget;
     onValueChangeRef.current = onValueChange;
-  }, [resolvedValue, isValueControlled, effectiveDisabled, legendPortalTarget, onValueChange]);
+  }, [resolvedValue, isValueControlled, effectiveDisabled, onValueChange]);
 
   useLayoutEffect(() => {
     const wasOpen = prevOpenRef.current;
@@ -191,6 +189,9 @@ export function Select({
       onOpenChange?.(false);
     }
   }, [effectiveDisabled, effectiveOpen, isOpenControlled, onOpenChange]);
+
+  const hasEmptyOption = nativeOptions.some((o) => o.value === '');
+  const isFormControl = Boolean(form) || triggerHasFormControl;
 
   useLayoutEffect(() => {
     const selectEl = ownSelectRef.current;
@@ -205,7 +206,7 @@ export function Select({
     if (selectEl.value !== resolvedValue) {
       selectEl.value = resolvedValue;
     }
-  }, [resolvedValue, isValueControlled, nativeOptions, legendPortalTarget]);
+  }, [resolvedValue, isValueControlled, nativeOptions, legendPortalTarget, isFormControl, form]);
 
   useEffect(() => {
     const selectEl = ownSelectRef.current;
@@ -271,10 +272,17 @@ export function Select({
       if (!isElementWithLocalName(target, 'select')) return;
       const sel = target as HTMLSelectElement;
       if (sel === ownSelectRef.current) return;
-      // Only suppress this Select's own unnamed Radix bubble proxy, never unrelated sibling selects.
-      const expectedRadixBubbleSelect = legendPortalTargetRef.current
-        ? radixBubbleMarkerRef.current?.nextElementSibling
-        : ownSelectRef.current?.previousElementSibling;
+      // Only suppress Radix's own unnamed bubble proxy strictly bracketed between Root markers.
+      const beforeEl = radixBubbleMarkerRef.current;
+      const afterEl = radixAfterMarkerRef.current;
+      const expectedRadixBubbleSelect =
+        beforeEl &&
+        afterEl &&
+        beforeEl.nextElementSibling &&
+        beforeEl.nextElementSibling !== afterEl &&
+        beforeEl.nextElementSibling === afterEl.previousElementSibling
+          ? beforeEl.nextElementSibling
+          : null;
       if (!expectedRadixBubbleSelect || sel !== expectedRadixBubbleSelect) return;
       const associatedForm = resolveAssociatedForm();
       if (associatedForm && sel.form !== associatedForm) return;
@@ -383,25 +391,6 @@ export function Select({
     syncTriggerElRef.current = el;
   }, []);
 
-  const handleNativeSelectInvalid = useCallback((event: SyntheticEvent<HTMLSelectElement>) => {
-    const selectEl = event.currentTarget;
-    const triggerEl = syncTriggerElRef.current;
-    if (!triggerEl || effectiveDisabledRef.current) return;
-    const associatedForm = selectEl.form;
-    if (associatedForm) {
-      for (let i = 0; i < associatedForm.elements.length; i++) {
-        const el = associatedForm.elements[i] as
-          (Element & { willValidate?: boolean; validity?: ValidityState }) | undefined;
-        if (!el) continue;
-        if (el === selectEl) break;
-        if (el.willValidate && el.validity && !el.validity.valid) {
-          return;
-        }
-      }
-    }
-    triggerEl.focus();
-  }, []);
-
   const handleNativeSelectFocus = useCallback(() => {
     if (!effectiveDisabledRef.current) {
       syncTriggerElRef.current?.focus();
@@ -422,8 +411,6 @@ export function Select({
     [rootRequired, registerTriggerEl, registerOption],
   );
 
-  const hasEmptyOption = nativeOptions.some((o) => o.value === '');
-  const isFormControl = Boolean(form) || triggerHasFormControl;
   const nativeSelectElement = isFormControl ? (
     <select
       ref={ownSelectRef}
@@ -436,7 +423,6 @@ export function Select({
       form={form}
       value={resolvedValue}
       onChange={handleNativeSelectChange}
-      onInvalid={handleNativeSelectInvalid}
       onFocus={handleNativeSelectFocus}
       style={VISUALLY_HIDDEN_SELECT_STYLE}
     >
@@ -462,10 +448,13 @@ export function Select({
         {...props}
       >
         {children}
-        {legendPortalTarget ? (
+        {isFormControl ? (
           <span ref={radixBubbleMarkerRef} hidden aria-hidden="true" style={{ display: 'none' }} />
         ) : null}
       </SelectPrimitive.Root>
+      {isFormControl ? (
+        <span ref={radixAfterMarkerRef} hidden aria-hidden="true" style={{ display: 'none' }} />
+      ) : null}
       {nativeSelectElement && legendPortalTarget
         ? createPortal(nativeSelectElement, legendPortalTarget)
         : nativeSelectElement}
