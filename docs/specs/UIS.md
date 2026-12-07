@@ -218,6 +218,25 @@ name="theme-color">`, checks `--color-ink-*` ordering, and asserts numerical WCA
     `DropdownMenuContent` / `PopoverContent` call `e.stopPropagation()` on `Escape`, navigation
     keys (`Arrow*`, `Home`, `End`, `Enter`, `' '`), and single-letter lightbox shortcuts so
     `Lightbox`'s `window` keydown listener never navigates or closes the viewer underneath (`GAL`).
+  - Strict `portalContainer` containment: when a caller passes a concrete non-null `HTMLElement` as
+    `portalContainer` to a tooltip (`TooltipContent`, or `IconButton` for its tooltip bubble) or
+    modal content primitive (`DialogContent`, `AlertDialogContent`, `ui/sheet.tsx` `SheetContent`,
+    `ResponsiveDialog`), the settled portaled overlay stays inside that container without
+    reparenting to `document.body` or mutating unrelated external page chrome such as `BottomTabs`
+    (`z-30`) (portal hosts append inside `portalContainer`, managed overlay layers such as
+    `[data-slot="toast-viewport"]` coordinate through the overlay stack, temporary modal
+    `aria-hidden` background masking and `body` scroll/pointer locking remain permitted, and `null`
+    or `undefined` resolves to `document.body`). With default styling (not overridden by caller
+    `style`/`className`), foreground body-portaled modals stay at `>= z-50` above `BottomTabs`, and
+    tooltips rendered inside an active modal's overlay parent context (`Dialog`, `AlertDialog`,
+    `ui/sheet.tsx` `Sheet`, or `ResponsiveDialog` `children`/`footer`, excluding
+    `ResponsiveDialog`'s header `description`) layer above that dialog when default-portaled or
+    portaled into a stacking-compatible enclosing/shared container whose ancestor stacking contexts
+    are not altered by external stylesheet-only rules. Callers supplying a concrete
+    `portalContainer` are responsible for its effective stacking context and containing-block
+    geometry (such as avoiding `transform` or `overflow: hidden` when viewport coverage or painting
+    above surrounding chrome or an owning dialog is required, as `Lightbox`'s `.theme-dark` island
+    does inside its `z-50` viewer).
   - `Tabs`: horizontal tab list with clear active state and keyboard arrow navigation.
   - `Table` (`Table`, `TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell`): uniform
     `54px` minimum row heights, `--color-border` hairlines, and `--color-tint` row hover.
