@@ -3244,6 +3244,32 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                 },
               });
             }
+            if (elt.classList.contains('susp-validity-msg')) {
+              const input = document.getElementById(
+                'susp-validity-driver',
+              ) as HTMLInputElement | null;
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display')
+                    return input?.validity.valid === false ? 'inline' : 'none';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            if (elt.classList.contains('sibling-mut-msg')) {
+              const input = document.getElementById(
+                'sibling-mut-driver',
+              ) as HTMLInputElement | null;
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display')
+                    return input?.classList.contains('bad') ? 'inline' : 'none';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
             return base;
           },
         });
@@ -3464,6 +3490,87 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           });
           assert.equal(validityInput.getAttribute('aria-invalid'), null);
           assert.equal(validityInput.getAttribute('aria-describedby'), null);
+
+          // An uncommitted Suspense transition clearing FieldError children must not overwrite
+          // committed measurement state or cancel the pending post-dispatch validity timer, and
+          // sibling input class mutations inside Field must trigger immediate remeasurement.
+          const stuckPending = new Promise<void>(() => {});
+          let setSiblingBad!: (bad: boolean) => void;
+          const PendingValiditySuspender = ({ hide }: { hide: boolean }) => {
+            if (hide) throw stuckPending;
+            return null;
+          };
+          const SiblingAndPendingHarness = () => {
+            const [hide, setHide] = useState(false);
+            const [bad, setBad] = useState(false);
+            setSiblingBad = setBad;
+            return h(
+              'div',
+              null,
+              h(
+                Suspense,
+                { fallback: h('div', null, 'Pending transition') },
+                h(
+                  Field,
+                  null,
+                  h(FieldLabel, null, 'Susp validity field'),
+                  h(
+                    FieldControl,
+                    null,
+                    h(Input, {
+                      id: 'susp-validity-driver',
+                      onInput: (e) => {
+                        startTransition(() => setHide(true));
+                        e.currentTarget.setCustomValidity('Bad');
+                      },
+                    }),
+                  ),
+                  h(
+                    FieldError,
+                    { id: 'susp-validity-err' },
+                    hide ? null : h('span', { className: 'susp-validity-msg' }, 'Transition error'),
+                  ),
+                ),
+                h(PendingValiditySuspender, { hide }),
+              ),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Sibling mut field'),
+                h(
+                  FieldControl,
+                  null,
+                  h(Input, { id: 'sibling-mut-driver', className: bad ? 'bad' : '' }),
+                ),
+                h(
+                  FieldError,
+                  { id: 'sibling-mut-err' },
+                  h('span', { className: 'sibling-mut-msg' }, 'Sibling class error'),
+                ),
+              ),
+            );
+          };
+          wrappedRetryView.rerender(wrapTree(h(SiblingAndPendingHarness)));
+          const suspValidityInput = wrappedRetryView.getByLabelText(
+            'Susp validity field',
+          ) as HTMLInputElement;
+          const siblingMutInput = wrappedRetryView.getByLabelText(
+            'Sibling mut field',
+          ) as HTMLInputElement;
+          assert.equal(suspValidityInput.getAttribute('aria-describedby'), null);
+          assert.equal(siblingMutInput.getAttribute('aria-describedby'), null);
+          await act(async () => {
+            suspValidityInput.value = 'x';
+            suspValidityInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          });
+          assert.equal(suspValidityInput.getAttribute('aria-invalid'), 'true');
+          assert.equal(suspValidityInput.getAttribute('aria-describedby'), 'susp-validity-err');
+          await act(async () => {
+            setSiblingBad(true);
+          });
+          assert.equal(siblingMutInput.getAttribute('aria-invalid'), 'true');
+          assert.equal(siblingMutInput.getAttribute('aria-describedby'), 'sibling-mut-err');
 
           Object.defineProperty(globalThis, 'CSS', {
             configurable: true,
@@ -3733,6 +3840,11 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     const allOption = getByRole('option', { name: 'All albums' });
     const summerOption = getByRole('option', { name: 'Summer' });
     const winterOption = getByRole('option', { name: 'Winter' });
+    const selectedCheck = summerOption.querySelector('svg');
+    assert.ok(selectedCheck, 'expected selected option indicator svg');
+    const indicatorClass = selectedCheck.getAttribute('class') ?? '';
+    assert.ok(indicatorClass.includes('text-popover-foreground'));
+    assert.equal(indicatorClass.includes('text-ring'), false);
     assert.equal(allOption.className.includes('outline-none'), false);
     assert.ok(allOption.className.includes('focus-visible:outline-ring'));
     assert.ok(allOption.className.includes('focus:outline-ring'));

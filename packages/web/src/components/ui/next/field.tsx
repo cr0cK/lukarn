@@ -905,9 +905,7 @@ function useRenderedElementPresence(
 } {
   const nodeRef = useRef<HTMLSpanElement | null>(null);
   const selfSlotIdRef = useRef<string | undefined>(selfSlotId);
-  selfSlotIdRef.current = selfSlotId;
   const measurementStateRef = useRef({ active, hasElement });
-  measurementStateRef.current = { active, hasElement };
   const postEventTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const lastPropsRef = useRef<object | undefined>(propsIdentity);
   const recentSelfIdsRef = useRef<Set<string>>(new Set());
@@ -934,7 +932,6 @@ function useRenderedElementPresence(
     setDomPresent((prev) => (prev === next ? prev : next));
   };
   const measureRef = useRef(measure);
-  measureRef.current = measure;
 
   useEffect(() => {
     return () => {
@@ -946,6 +943,11 @@ function useRenderedElementPresence(
   }, []);
 
   useLayoutEffect(() => {
+    // Publish committed measurement state inside layout effect so uncommitted
+    // concurrent/Suspense renders never overwrite active timer or slot metadata.
+    selfSlotIdRef.current = selfSlotId;
+    measurementStateRef.current = { active, hasElement };
+    measureRef.current = measure;
     const recent = recentSelfIdsRef.current;
     let unmounted = false;
     const clearStale = () => {
@@ -988,6 +990,11 @@ function useRenderedElementPresence(
         characterData: true,
         subtree: true,
         attributes: true,
+      });
+      addObserveTarget(registrations, el.closest('[data-slot="field"]'), {
+        childList: true,
+        attributes: true,
+        subtree: true,
       });
       for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
         addObserveTarget(registrations, ancestor, { attributes: true });
