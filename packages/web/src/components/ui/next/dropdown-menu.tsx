@@ -29,6 +29,7 @@ export function DropdownMenu({
   open,
   defaultOpen,
   onOpenChange,
+  modal = true,
   ...props
 }: DropdownMenuProps): ReactElement {
   const { resolvedOpen, handleOpenChange, close } = useControllableOpen(
@@ -37,8 +38,13 @@ export function DropdownMenu({
     onOpenChange,
   );
   return (
-    <OverlayCloseProvider value={{ open: resolvedOpen, close }}>
-      <DropdownMenuPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
+    <OverlayCloseProvider value={{ open: resolvedOpen, close, isModal: modal }}>
+      <DropdownMenuPrimitive.Root
+        open={resolvedOpen}
+        onOpenChange={handleOpenChange}
+        modal={modal}
+        {...props}
+      />
     </OverlayCloseProvider>
   );
 }

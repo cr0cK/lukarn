@@ -445,7 +445,9 @@ export function Select({
 
   return (
     <SelectDisabledSyncContext.Provider value={syncCtx}>
-      <OverlayCloseProvider value={{ open: effectiveOpen, close: () => handleOpenChange(false) }}>
+      <OverlayCloseProvider
+        value={{ open: effectiveOpen, close: () => handleOpenChange(false), isModal: true }}
+      >
         <SelectPrimitive.Root
           value={resolvedValue}
           disabled={effectiveDisabled}

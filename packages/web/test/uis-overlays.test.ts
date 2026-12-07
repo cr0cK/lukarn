@@ -1999,6 +1999,199 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
 
     assert.deepEqual(events, ['pop-mount', 'dlg-mount', 'pop-cleanup', 'dlg-cleanup']);
   });
+
+  it('masks dynamic controls added to a revealed shared portal host and hides parent dialogs under modal child menus/popovers/selects', async () => {
+    const sharedMain = document.createElement('main');
+    document.body.appendChild(sharedMain);
+
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Host Modal'),
+            h(
+              Popover,
+              { open: true },
+              h(PopoverTrigger, null, 'Trigger'),
+              h(
+                PopoverContent,
+                { portalContainer: sharedMain },
+                h(Button, null, 'Nested Popover Control'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    const lateBtn = document.createElement('button');
+    lateBtn.type = 'button';
+    lateBtn.textContent = 'Late Appended Action';
+    sharedMain.appendChild(lateBtn);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    assert.ok(
+      screen.getByRole('button', { name: 'Nested Popover Control' }),
+      'Nested overlay inside shared portal host stays reachable',
+    );
+    assert.equal(
+      screen.queryByRole('button', { name: 'Late Appended Action' }) === null,
+      true,
+      'Controls appended to a revealed shared portal host while modal is open must stay hidden from AT',
+    );
+
+    cleanup();
+
+    const renderWithChild = (child: ReactElement) =>
+      h(
+        Providers,
+        null,
+        h(ResponsiveDialog, {
+          open: true,
+          title: 'Parent Dialog',
+          onClose: () => {},
+          children: h('div', null, h(Button, null, 'Parent Dialog Action'), child),
+        }),
+      );
+
+    render(
+      renderWithChild(
+        h(
+          Popover,
+          { open: true, modal: true },
+          h(PopoverTrigger, null, 'Open modal popover'),
+          h(PopoverContent, null, h(Button, null, 'Modal Popover Action')),
+        ),
+      ),
+    );
+    assert.ok(screen.getByRole('button', { name: 'Modal Popover Action' }));
+    assert.equal(
+      screen.queryByRole('button', { name: 'Parent Dialog Action' }) === null,
+      true,
+      'Modal Popover inside ResponsiveDialog must hide parent dialog controls',
+    );
+
+    cleanup();
+
+    render(
+      renderWithChild(
+        h(
+          DropdownMenu,
+          { open: true },
+          h(DropdownMenuTrigger, { asChild: true }, h(Button, null, 'Open menu')),
+          h(DropdownMenuContent, null, h(DropdownMenuItem, null, 'Modal Menu Item')),
+        ),
+      ),
+    );
+    assert.ok(screen.getByRole('menuitem', { name: 'Modal Menu Item' }));
+    assert.equal(
+      screen.queryByRole('button', { name: 'Parent Dialog Action' }) === null,
+      true,
+      'Default modal DropdownMenu inside ResponsiveDialog must hide parent dialog controls',
+    );
+
+    cleanup();
+
+    render(
+      renderWithChild(
+        h(
+          Select,
+          { open: true, defaultValue: 'a' },
+          h(SelectTrigger, { 'aria-label': 'Nested role' }, h(SelectValue, null)),
+          h(SelectContent, null, h(SelectItem, { value: 'a' }, 'Option A')),
+        ),
+      ),
+    );
+    assert.ok(screen.getByRole('option', { name: 'Option A' }));
+    assert.equal(
+      screen.queryByRole('button', { name: 'Parent Dialog Action' }) === null,
+      true,
+      'Select inside ResponsiveDialog must hide parent dialog controls',
+    );
+  });
+
+  it('attaches the new DOM node to ref B when DialogContent changes callback ref and portalContainer together', () => {
+    const hostA = document.createElement('div');
+    const hostB = document.createElement('div');
+    document.body.append(hostA, hostB);
+
+    const log: string[] = [];
+    const attachedA: HTMLElement[] = [];
+    const attachedB: HTMLElement[] = [];
+
+    const refA = (node: HTMLElement | null) => {
+      if (node) {
+        attachedA.push(node);
+        log.push('A-mount');
+        return () => {
+          log.push('A-cleanup');
+        };
+      }
+      log.push('A-null');
+      return undefined;
+    };
+    const refB = (node: HTMLElement | null) => {
+      if (node) {
+        attachedB.push(node);
+        log.push('B-mount');
+        return () => {
+          log.push('B-cleanup');
+        };
+      }
+      log.push('B-null');
+      return undefined;
+    };
+
+    const view = render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: hostA, ref: refA },
+            h(DialogTitle, null, 'Move Ref'),
+            'Body',
+          ),
+        ),
+      ),
+    );
+
+    view.rerender(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: hostB, ref: refB },
+            h(DialogTitle, null, 'Move Ref'),
+            'Body',
+          ),
+        ),
+      ),
+    );
+
+    assert.deepEqual(log, ['A-mount', 'A-cleanup', 'B-mount']);
+    assert.equal(attachedA.length, 1);
+    assert.equal(attachedB.length, 1);
+    assert.ok(attachedA[0] !== attachedB[0]);
+
+    view.unmount();
+    assert.deepEqual(log, ['A-mount', 'A-cleanup', 'B-mount', 'B-cleanup']);
+  });
 });
 
 describe('UIS-P2 Toaster and toast', () => {

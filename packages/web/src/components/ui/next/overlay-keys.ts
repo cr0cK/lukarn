@@ -57,6 +57,7 @@ interface ActiveOverlayEntry {
 const activeOverlays: ActiveOverlayEntry[] = [];
 const managedHiddenEls = new Set<HTMLElement>();
 const managedRevealedEls = new Set<HTMLElement>();
+const managedHostObservers: MutationObserver[] = [];
 
 function collectOverlayDescendants(rootId: symbol): ActiveOverlayEntry[] {
   const subtreeIds = new Set<symbol>([rootId]);
@@ -74,6 +75,11 @@ function collectOverlayDescendants(rootId: symbol): ActiveOverlayEntry[] {
 }
 
 function syncOverlayAriaVisibility(): void {
+  for (const observer of managedHostObservers) {
+    observer.disconnect();
+  }
+  managedHostObservers.length = 0;
+
   for (const el of managedHiddenEls) {
     if (el.isConnected && el.getAttribute('data-uis-hidden') === 'true') {
       el.removeAttribute('aria-hidden');
@@ -168,6 +174,17 @@ function syncOverlayAriaVisibility(): void {
         child.setAttribute('data-uis-hidden', 'true');
         managedHiddenEls.add(child);
       }
+    }
+    const ObserverCtor =
+      host.ownerDocument.defaultView?.MutationObserver ?? globalThis.MutationObserver;
+    if (typeof ObserverCtor === 'function') {
+      const observer = new ObserverCtor((mutations) => {
+        if (mutations.some((mutation) => mutation.addedNodes.length > 0)) {
+          syncOverlayAriaVisibility();
+        }
+      });
+      observer.observe(host, { childList: true, subtree: true });
+      managedHostObservers.push(observer);
     }
   }
 }
@@ -311,40 +328,35 @@ export function useMergedRef<T>(
   forwardedRef: ForwardedRef<T>,
   localRef: RefCallback<T>,
 ): RefCallback<T> {
-  const forwardedRefLatest = useRef(forwardedRef);
-  const localRefLatest = useRef(localRef);
-  useLayoutEffect(() => {
-    forwardedRefLatest.current = forwardedRef;
-    localRefLatest.current = localRef;
-  });
-
-  return useCallback((node: T | null) => {
-    const localCleanup = localRefLatest.current(node);
-    const current = forwardedRefLatest.current;
-    let forwardedCleanup: (() => void) | void;
-    if (typeof current === 'function') {
-      forwardedCleanup = current(node);
-    } else if (current) {
-      current.current = node;
-    }
-    if (node === null) {
-      return undefined;
-    }
-    return () => {
-      if (typeof localCleanup === 'function') {
-        localCleanup();
-      } else {
-        localRefLatest.current(null);
+  return useCallback(
+    (node: T | null) => {
+      const localCleanup = localRef(node);
+      let forwardedCleanup: (() => void) | void;
+      if (typeof forwardedRef === 'function') {
+        forwardedCleanup = forwardedRef(node);
+      } else if (forwardedRef) {
+        forwardedRef.current = node;
       }
-      if (typeof forwardedCleanup === 'function') {
-        forwardedCleanup();
-      } else if (typeof current === 'function') {
-        current(null);
-      } else if (current) {
-        current.current = null;
+      if (node === null) {
+        return undefined;
       }
-    };
-  }, []);
+      return () => {
+        if (typeof localCleanup === 'function') {
+          localCleanup();
+        } else {
+          localRef(null);
+        }
+        if (typeof forwardedCleanup === 'function') {
+          forwardedCleanup();
+        } else if (typeof forwardedRef === 'function') {
+          forwardedRef(null);
+        } else if (forwardedRef) {
+          forwardedRef.current = null;
+        }
+      };
+    },
+    [forwardedRef, localRef],
+  );
 }
 
 /**

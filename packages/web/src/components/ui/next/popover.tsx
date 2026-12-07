@@ -22,15 +22,26 @@ import {
 export type PopoverProps = ComponentPropsWithoutRef<typeof PopoverPrimitive.Root>;
 
 /** Root anchored popover controller built on `@radix-ui/react-popover`. */
-export function Popover({ open, defaultOpen, onOpenChange, ...props }: PopoverProps): ReactElement {
+export function Popover({
+  open,
+  defaultOpen,
+  onOpenChange,
+  modal = false,
+  ...props
+}: PopoverProps): ReactElement {
   const { resolvedOpen, handleOpenChange, close } = useControllableOpen(
     open,
     defaultOpen,
     onOpenChange,
   );
   return (
-    <OverlayCloseProvider value={{ open: resolvedOpen, close }}>
-      <PopoverPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
+    <OverlayCloseProvider value={{ open: resolvedOpen, close, isModal: modal }}>
+      <PopoverPrimitive.Root
+        open={resolvedOpen}
+        onOpenChange={handleOpenChange}
+        modal={modal}
+        {...props}
+      />
     </OverlayCloseProvider>
   );
 }
