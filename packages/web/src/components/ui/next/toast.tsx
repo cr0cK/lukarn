@@ -179,17 +179,15 @@ export function Toaster(): ReactElement {
       }
       return;
     }
-    if (recovery === 'viewport') {
-      const viewport = viewportRef.current;
-      if (!viewport) return;
-      const nextTarget = viewport.querySelector<HTMLElement>(
-        '[data-slot="toast"] button, [data-slot="toast"]',
-      );
-      if (nextTarget) {
-        nextTarget.focus();
-      } else {
-        viewport.focus();
-      }
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const nextTarget = viewport.querySelector<HTMLElement>(
+      '[data-slot="toast"] button, [data-slot="toast"]',
+    );
+    if (nextTarget) {
+      nextTarget.focus();
+    } else {
+      viewport.focus();
     }
   }, [items]);
 

@@ -10,10 +10,10 @@ import { cn } from '@/lib/cn';
 import { buttonVariants } from './button';
 import {
   OverlayCloseProvider,
+  OverlayEscapeRegistration,
   stopOverlayKeyPropagation,
   useControllableOpen,
   useOverlayClose,
-  useRegisterOverlayEscape,
 } from './overlay-keys';
 
 /** Props accepted by `AlertDialog`. */
@@ -78,21 +78,17 @@ export const AlertDialogContent = forwardRef<
   ComponentRef<typeof AlertDialogPrimitive.Content>,
   AlertDialogContentProps
 >(function AlertDialogContent(
-  { className, portalContainer, onEscapeKeyDown, 'aria-describedby': ariaDescribedby, ...props },
+  {
+    className,
+    portalContainer,
+    children,
+    onEscapeKeyDown,
+    'aria-describedby': ariaDescribedby,
+    ...props
+  },
   ref,
 ): ReactElement {
   const overlay = useOverlayClose();
-
-  useRegisterOverlayEscape(
-    (event) => {
-      onEscapeKeyDown?.(event);
-      if (!event.defaultPrevented) {
-        overlay?.close();
-      }
-    },
-    undefined,
-    portalContainer,
-  );
 
   return (
     <AlertDialogPortal container={portalContainer ?? undefined}>
@@ -110,7 +106,18 @@ export const AlertDialogContent = forwardRef<
           className,
         )}
         {...props}
-      />
+      >
+        {children}
+        <OverlayEscapeRegistration
+          onEscape={(event) => {
+            onEscapeKeyDown?.(event);
+            if (!event.defaultPrevented) {
+              overlay?.close();
+            }
+          }}
+          layerKey={portalContainer}
+        />
+      </AlertDialogPrimitive.Content>
     </AlertDialogPortal>
   );
 });

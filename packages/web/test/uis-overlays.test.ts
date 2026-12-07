@@ -981,11 +981,26 @@ describe('UIS-P2 AccountMenu', () => {
       assert.ok(phoneInstallItem);
       fireEvent.click(phoneInstallItem);
       const phoneInstallDialog = document.querySelector('[data-slot="responsive-dialog"]')!;
-      fireEvent.keyDown(phoneInstallDialog, { key: 'Escape', bubbles: true });
+      const phoneInstallClose = phoneInstallDialog.querySelector<HTMLButtonElement>(
+        'button[aria-label="Close"]',
+      )!;
+      phoneInstallClose.focus();
 
+      // Crossing md while manual Install dialog is open must keep the exact same DOM dialog and focus.
       act(() => {
         mediaController.setPhone(false);
       });
+      const afterCrossDialog = document.querySelector('[data-slot="responsive-dialog"]')!;
+      assert.ok(
+        afterCrossDialog === phoneInstallDialog,
+        'Crossing md with open AccountMenu Install dialog must preserve the single-tree dialog node',
+      );
+      assert.ok(
+        document.activeElement === phoneInstallClose,
+        'Crossing md with open AccountMenu Install dialog must keep focus intact',
+      );
+      fireEvent.keyDown(afterCrossDialog, { key: 'Escape', bubbles: true });
+
       const desktopTrigger = document.querySelector<HTMLButtonElement>(
         'button[aria-label="Account"]',
       )!;
@@ -1557,6 +1572,49 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     assert.equal(fgDialogOpen, false, 'Foreground Dialog B must receive Escape');
     assert.equal(bgSelectOpen, true, 'Background Select inside Dialog A must stay open');
     assert.equal(bgDialogOpen, true, 'Background Dialog A must stay open');
+
+    // Concurrent mount of default-portal Dialog A and explicit-portal Dialog B:
+    // Toast Escape closes Dialog A (Radix mounted A after B on Render 2) rather than B.
+    toast.dismiss();
+    cleanup();
+    let mixOpenA = true;
+    let mixOpenB = true;
+    const explicitHost = document.createElement('div');
+    document.body.appendChild(explicitHost);
+    render(
+      h(
+        Providers,
+        null,
+        h(ResponsiveDialog, {
+          open: mixOpenA,
+          title: 'Mixed Default A',
+          onClose: () => {
+            mixOpenA = false;
+          },
+          children: h('div', null, 'Default A'),
+        }),
+        h(ResponsiveDialog, {
+          open: mixOpenB,
+          title: 'Mixed Explicit B',
+          portalContainer: explicitHost,
+          onClose: () => {
+            mixOpenB = false;
+          },
+          children: h('div', null, 'Explicit B'),
+        }),
+        h(Toaster),
+      ),
+    );
+    act(() => {
+      toast.success('Mixed portal');
+    });
+    fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
+    assert.equal(
+      mixOpenA,
+      false,
+      'Toast Escape must match Radix layer order when default and explicit portals mount together',
+    );
+    assert.equal(mixOpenB, true, 'Sibling explicit-portal Dialog B must stay open');
   });
 
   it('respects DropdownMenuSub cancellable onEscapeKeyDown with active Toast', () => {
@@ -1764,6 +1822,36 @@ describe('UIS-P2 Toaster and toast', () => {
     assert.ok(
       document.activeElement === focusBtn,
       'Dismissing final stacked toast must restore focus to prior page control',
+    );
+
+    // Replacing the last toast in one React batch must keep focus inside replacement toast, not body.
+    let replaceId1 = '';
+    let replaceId2 = '';
+    act(() => {
+      replaceId1 = toast.success('Before replace');
+    });
+    const beforeReplaceClose = document.querySelector<HTMLButtonElement>(
+      '[data-slot="toast"] button[aria-label="Close"]',
+    )!;
+    assert.ok(beforeReplaceClose);
+    focusBtn.focus();
+    fireEvent.keyDown(document, { key: 'F8', code: 'F8', bubbles: true });
+    beforeReplaceClose.focus();
+    act(() => {
+      toast.dismiss(replaceId1);
+      replaceId2 = toast.success('Saved');
+    });
+    assert.match(document.querySelector('[data-slot="toast"]')?.textContent ?? '', /Saved/);
+    assert.ok(
+      viewport.contains(document.activeElement),
+      'Same-batch toast replacement must keep focus inside replacement toast rather than dropping to body',
+    );
+    act(() => {
+      toast.dismiss(replaceId2);
+    });
+    assert.ok(
+      document.activeElement === focusBtn,
+      'Dismissing replaced toast restores focus to prior page control',
     );
 
     // Switch to French locale on a fresh LocaleProvider and verify localized labels

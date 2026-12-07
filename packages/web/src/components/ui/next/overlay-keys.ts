@@ -201,6 +201,25 @@ export function useRegisterOverlayEscape(
 }
 
 /**
+ * Mount-scoped Escape bridge rendered inside Radix `<Portal>` so overlay stacking
+ * matches Radix's actual mounted portal layer order.
+ */
+export function OverlayEscapeRegistration({
+  onEscape,
+  enabled,
+  layerKey,
+  identity,
+}: {
+  onEscape: (event: KeyboardEvent) => void;
+  enabled?: boolean;
+  layerKey?: unknown;
+  identity?: { id: symbol; parentId: symbol | null };
+}): null {
+  useRegisterOverlayEscape(onEscape, enabled, layerKey, identity);
+  return null;
+}
+
+/**
  * Forwards `Escape` from a `Toast` or `Tooltip` layer to the topmost active
  * overlay when one is open. Returns `true` when an overlay was present.
  */

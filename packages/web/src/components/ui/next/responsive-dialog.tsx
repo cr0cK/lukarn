@@ -12,10 +12,10 @@ import {
   DialogTitle,
 } from './dialog';
 import {
+  OverlayEscapeRegistration,
   OverlayParentProvider,
   stopOverlayKeyPropagation,
   useOverlayParentId,
-  useRegisterOverlayEscape,
   useRestoreOpenerFocus,
 } from './overlay-keys';
 
@@ -62,17 +62,6 @@ export function ResponsiveDialog({
   const restoreOpenerFocus = useRestoreOpenerFocus(open, openerRef);
   const parentId = useOverlayParentId();
   const [overlayId] = useState(() => Symbol('responsive-dialog'));
-
-  useRegisterOverlayEscape(
-    (event) => {
-      if (!event.defaultPrevented && open) {
-        onClose();
-      }
-    },
-    open,
-    portalContainer,
-    { id: overlayId, parentId },
-  );
 
   return (
     <Dialog
@@ -121,6 +110,16 @@ export function ResponsiveDialog({
           </header>
 
           <OverlayParentProvider value={overlayId}>
+            <OverlayEscapeRegistration
+              onEscape={(event) => {
+                if (!event.defaultPrevented && open) {
+                  onClose();
+                }
+              }}
+              enabled={open}
+              layerKey={portalContainer}
+              identity={{ id: overlayId, parentId }}
+            />
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">{children}</div>
 
             {footer && (

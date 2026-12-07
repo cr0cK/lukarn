@@ -270,131 +270,127 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
     </ResponsiveDialog>
   );
 
-  if (phone) {
-    return (
-      <>
-        <button
-          ref={triggerRef}
-          type="button"
-          onClick={() => setSheetOpen((open) => !open)}
-          className={triggerClassName}
-          aria-label={t('topbar.account')}
-          aria-haspopup="menu"
-          aria-expanded={sheetOpen}
-        >
-          {trigger}
-        </button>
-
-        {sheetOpen && (
-          <Sheet
-            stops={SHEET_STOPS}
-            stop={0}
-            onStopChange={() => {
-              closingSheetRef.current = true;
-              setSheetOpen(false);
-              triggerRef.current?.focus();
-            }}
-            label={t('topbar.account')}
-          >
-            <div className="pb-2">
-              {identityHeader && (
-                <>
-                  {identityHeader}
-                  <Separator className="mb-1" />
-                </>
-              )}
-
-              <div
-                ref={phoneMenuRef}
-                role="menu"
-                onKeyDown={handlePhoneMenuKeyDown}
-                className="py-1"
-              >
-                {entries.map((entry) => (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      closingSheetRef.current = true;
-                      setSheetOpen(false);
-                      triggerRef.current?.focus();
-                      entry.onSelect();
-                    }}
-                    className="flex min-h-12 w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-tint focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
-                  >
-                    <span className="shrink-0">{entry.icon}</span>
-                    {entry.label}
-                  </button>
-                ))}
-              </div>
-
-              <Separator className="mt-1" />
-              <div className="px-4 py-3">
-                <PoweredBy />
-              </div>
-            </div>
-          </Sheet>
-        )}
-
-        {installModal}
-      </>
-    );
-  }
-
   return (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
+      {phone ? (
+        <>
           <button
             ref={triggerRef}
             type="button"
+            onClick={() => setSheetOpen((open) => !open)}
             className={triggerClassName}
             aria-label={t('topbar.account')}
+            aria-haspopup="menu"
+            aria-expanded={sheetOpen}
           >
             {trigger}
           </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          ref={desktopContentRef}
-          align="end"
-          onCloseAutoFocus={(event) => {
-            // Keep Radix DropdownMenu from returning focus to the trigger while
-            // the manual Install ResponsiveDialog is opening.
-            if (openingInstallModalRef.current) {
-              openingInstallModalRef.current = false;
-              event.preventDefault();
-            }
-          }}
-          onKeyDown={handleDesktopContentKeyDown}
-          className="w-64 p-0"
-        >
-          {identityHeader && (
-            <>
-              {identityHeader}
-              <DropdownMenuSeparator className="mx-0 my-0" />
-            </>
+
+          {sheetOpen && (
+            <Sheet
+              stops={SHEET_STOPS}
+              stop={0}
+              onStopChange={() => {
+                closingSheetRef.current = true;
+                setSheetOpen(false);
+                triggerRef.current?.focus();
+              }}
+              label={t('topbar.account')}
+            >
+              <div className="pb-2">
+                {identityHeader && (
+                  <>
+                    {identityHeader}
+                    <Separator className="mb-1" />
+                  </>
+                )}
+
+                <div
+                  ref={phoneMenuRef}
+                  role="menu"
+                  onKeyDown={handlePhoneMenuKeyDown}
+                  className="py-1"
+                >
+                  {entries.map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        closingSheetRef.current = true;
+                        setSheetOpen(false);
+                        triggerRef.current?.focus();
+                        entry.onSelect();
+                      }}
+                      className="flex min-h-12 w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-tint focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
+                    >
+                      <span className="shrink-0">{entry.icon}</span>
+                      {entry.label}
+                    </button>
+                  ))}
+                </div>
+
+                <Separator className="mt-1" />
+                <div className="px-4 py-3">
+                  <PoweredBy />
+                </div>
+              </div>
+            </Sheet>
           )}
+        </>
+      ) : (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              ref={triggerRef}
+              type="button"
+              className={triggerClassName}
+              aria-label={t('topbar.account')}
+            >
+              {trigger}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            ref={desktopContentRef}
+            align="end"
+            onCloseAutoFocus={(event) => {
+              // Keep Radix DropdownMenu from returning focus to the trigger while
+              // the manual Install ResponsiveDialog is opening.
+              if (openingInstallModalRef.current) {
+                openingInstallModalRef.current = false;
+                event.preventDefault();
+              }
+            }}
+            onKeyDown={handleDesktopContentKeyDown}
+            className="w-64 p-0"
+          >
+            {identityHeader && (
+              <>
+                {identityHeader}
+                <DropdownMenuSeparator className="mx-0 my-0" />
+              </>
+            )}
 
-          <DropdownMenuGroup className="p-1">
-            {entries.map((entry) => (
-              <DropdownMenuItem
-                key={entry.id}
-                onSelect={entry.onSelect}
-                className="gap-3 px-3 py-2"
-              >
-                {entry.icon}
-                {entry.label}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuGroup>
+            <DropdownMenuGroup className="p-1">
+              {entries.map((entry) => (
+                <DropdownMenuItem
+                  key={entry.id}
+                  onSelect={entry.onSelect}
+                  className="gap-3 px-3 py-2"
+                >
+                  {entry.icon}
+                  {entry.label}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
 
-          <DropdownMenuSeparator className="mx-0 my-0" />
-          <div ref={desktopFooterRef} className="px-4 py-3">
-            <PoweredBy />
-          </div>
-        </DropdownMenuContent>
-      </DropdownMenu>
+            <DropdownMenuSeparator className="mx-0 my-0" />
+            <div ref={desktopFooterRef} className="px-4 py-3">
+              <PoweredBy />
+            </div>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
 
       {installModal}
     </>

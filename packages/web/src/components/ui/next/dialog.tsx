@@ -11,10 +11,10 @@ import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
 import {
   OverlayCloseProvider,
+  OverlayEscapeRegistration,
   stopOverlayKeyPropagation,
   useControllableOpen,
   useOverlayClose,
-  useRegisterOverlayEscape,
 } from './overlay-keys';
 
 /** Props accepted by `Dialog`. */
@@ -96,17 +96,6 @@ export const DialogContent = forwardRef<
   const t = useT();
   const overlay = useOverlayClose();
 
-  useRegisterOverlayEscape(
-    (event) => {
-      onEscapeKeyDown?.(event);
-      if (!event.defaultPrevented) {
-        overlay?.close();
-      }
-    },
-    undefined,
-    portalContainer,
-  );
-
   return (
     <DialogPortal container={portalContainer ?? undefined}>
       <DialogOverlay />
@@ -125,6 +114,15 @@ export const DialogContent = forwardRef<
         {...props}
       >
         {children}
+        <OverlayEscapeRegistration
+          onEscape={(event) => {
+            onEscapeKeyDown?.(event);
+            if (!event.defaultPrevented) {
+              overlay?.close();
+            }
+          }}
+          layerKey={portalContainer}
+        />
         {showCloseButton && (
           <DialogPrimitive.Close
             aria-label={t('common.close')}

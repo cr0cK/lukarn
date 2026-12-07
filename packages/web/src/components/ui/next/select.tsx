@@ -21,7 +21,7 @@ import {
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { cn } from '@/lib/cn';
-import { OverlayCloseProvider, useOverlayClose, useRegisterOverlayEscape } from './overlay-keys';
+import { OverlayCloseProvider, OverlayEscapeRegistration, useOverlayClose } from './overlay-keys';
 
 interface RegisteredOptionEntry {
   slotId: string;
@@ -721,17 +721,6 @@ export const SelectContent = forwardRef<
 ): ReactElement {
   const overlay = useOverlayClose();
 
-  useRegisterOverlayEscape(
-    (event) => {
-      props.onEscapeKeyDown?.(event);
-      if (!event.defaultPrevented) {
-        overlay?.close();
-      }
-    },
-    undefined,
-    portalContainer,
-  );
-
   return (
     <SelectPrimitive.Portal container={portalContainer ?? undefined}>
       <SelectPrimitive.Content
@@ -755,6 +744,15 @@ export const SelectContent = forwardRef<
           {children}
         </SelectPrimitive.Viewport>
         <SelectScrollDownButton />
+        <OverlayEscapeRegistration
+          onEscape={(event) => {
+            props.onEscapeKeyDown?.(event);
+            if (!event.defaultPrevented) {
+              overlay?.close();
+            }
+          }}
+          layerKey={portalContainer}
+        />
       </SelectPrimitive.Content>
     </SelectPrimitive.Portal>
   );

@@ -11,10 +11,10 @@ import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
 import {
   OverlayCloseProvider,
+  OverlayEscapeRegistration,
   stopOverlayKeyPropagation,
   useControllableOpen,
   useOverlayClose,
-  useRegisterOverlayEscape,
 } from './overlay-keys';
 
 /** Props accepted by `Sheet`. */
@@ -111,17 +111,6 @@ export const SheetContent = forwardRef<
   const t = useT();
   const overlay = useOverlayClose();
 
-  useRegisterOverlayEscape(
-    (event) => {
-      onEscapeKeyDown?.(event);
-      if (!event.defaultPrevented) {
-        overlay?.close();
-      }
-    },
-    undefined,
-    portalContainer,
-  );
-
   return (
     <SheetPortal container={portalContainer ?? undefined}>
       <SheetOverlay />
@@ -152,6 +141,15 @@ export const SheetContent = forwardRef<
           </div>
         )}
         {children}
+        <OverlayEscapeRegistration
+          onEscape={(event) => {
+            onEscapeKeyDown?.(event);
+            if (!event.defaultPrevented) {
+              overlay?.close();
+            }
+          }}
+          layerKey={portalContainer}
+        />
         {showCloseButton && (
           <DialogPrimitive.Close
             aria-label={t('common.close')}
