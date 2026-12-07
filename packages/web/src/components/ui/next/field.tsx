@@ -22,18 +22,13 @@ import { cn } from '@/lib/cn';
 import { Label, type LabelProps } from './label';
 
 interface FieldMetaValue {
-  fieldScope: object;
   controlId: string;
   descriptionId: string;
   errorId: string;
   resolvedDescriptionIds: Map<string, string>;
   resolvedErrorIds: Map<string, string>;
-  predictDescriptionId: (slotId: string, requestedId?: string) => string;
-  predictErrorId: (slotId: string, requestedId?: string) => string;
   error: string | null | undefined;
 }
-
-const SLOT_FIELD_SCOPES = new WeakMap<Element, object>();
 
 interface FieldControlValue {
   controlId: string;
@@ -169,63 +164,16 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
   }, [errorRegistry, errorId, resolvedDescriptionSet]);
   const activeErrorId = hasError ? registeredErrorIds : null;
 
-  const fieldScope = useMemo(() => ({}), []);
   const meta = useMemo<FieldMetaValue>(
     () => ({
-      fieldScope,
       controlId,
       descriptionId,
       errorId,
       resolvedDescriptionIds,
       resolvedErrorIds,
-      predictDescriptionId: (slotId, requestedId) => {
-        if (requestedId) return requestedId;
-        const currentRequested = descriptionRegistry.get(slotId);
-        if (currentRequested === null) {
-          const existing = resolvedDescriptionIds.get(slotId);
-          if (existing) return existing;
-        }
-        const nextRegistry = new Map(descriptionRegistry);
-        nextRegistry.set(slotId, null);
-        return (
-          resolveRegisteredIds(nextRegistry, descriptionId, explicitErrorIds).resolvedIds.get(
-            slotId,
-          ) ?? descriptionId
-        );
-      },
-      predictErrorId: (slotId, requestedId) => {
-        if (requestedId) return requestedId;
-        const currentEntry = errorRegistry.get(slotId);
-        if (currentEntry && currentEntry.requestedId === null) {
-          const existing = resolvedErrorIds.get(slotId);
-          if (existing) return existing;
-        }
-        const nextEntries = new Map<string, string | null>();
-        for (const [idKey, entry] of errorRegistry) {
-          nextEntries.set(idKey, entry.requestedId);
-        }
-        nextEntries.set(slotId, null);
-        return (
-          resolveRegisteredIds(nextEntries, errorId, resolvedDescriptionSet).resolvedIds.get(
-            slotId,
-          ) ?? errorId
-        );
-      },
       error,
     }),
-    [
-      fieldScope,
-      controlId,
-      descriptionId,
-      errorId,
-      descriptionRegistry,
-      errorRegistry,
-      explicitErrorIds,
-      resolvedDescriptionIds,
-      resolvedDescriptionSet,
-      resolvedErrorIds,
-      error,
-    ],
+    [controlId, descriptionId, errorId, resolvedDescriptionIds, resolvedErrorIds, error],
   );
 
   const control = useMemo<FieldControlValue>(
@@ -440,24 +388,6 @@ function areContentsSkippedByContentVisibility(el: Element): boolean {
   return true;
 }
 
-function hasSkippedContentVisibilityTarget(
-  el: Element,
-  selfSlotContainer?: Element,
-  selfSlotIds?: ReadonlySet<string>,
-): boolean {
-  if (
-    !isMeasurementWrapper(el, selfSlotContainer, selfSlotIds) &&
-    areContentsSkippedByContentVisibility(el)
-  ) {
-    return true;
-  }
-  for (let anc = el.parentElement; anc; anc = anc.parentElement) {
-    if (isMeasurementWrapper(anc, selfSlotContainer, selfSlotIds)) continue;
-    if (areContentsSkippedByContentVisibility(anc)) return true;
-  }
-  return false;
-}
-
 function isSubtreeCollapsed(el: Element): boolean {
   if (el.getAttribute('aria-hidden') === 'true') return true;
   const inlineDisplay = 'style' in el ? (el as HTMLElement).style?.display : undefined;
@@ -489,87 +419,6 @@ function isSelfInvisible(el: Element): boolean {
   }
   const inlineVisibility = 'style' in el ? (el as HTMLElement).style?.visibility : undefined;
   return inlineVisibility === 'hidden' || inlineVisibility === 'collapse';
-}
-
-function getSlotInlineWrapper(node: Element): Element | null {
-  for (let child = node.firstElementChild; child; child = child.nextElementSibling) {
-    if (child.hasAttribute('data-field-inline')) return child;
-  }
-  return null;
-}
-
-function reachesSlotContainer(
-  node: Element,
-  selfSlotContainer: Element,
-  selfSlotIds?: ReadonlySet<string>,
-  seen: Set<Element> = new Set(),
-): boolean {
-  if (node === selfSlotContainer) return true;
-  if (seen.has(node)) return false;
-  seen.add(node);
-  const doc = node.ownerDocument;
-  if (!doc) return false;
-  const checkTree = (el: Element): boolean => {
-    const canExposeLabel = el.hasAttribute('data-field-inline') || !isSelfInvisible(el);
-    const labelledBy = canExposeLabel ? el.getAttribute('aria-labelledby')?.trim() : undefined;
-    if (labelledBy) {
-      for (const token of labelledBy.split(/\s+/)) {
-        if (!token) continue;
-        if (selfSlotIds?.has(token)) return true;
-        const nextTarget = doc.getElementById(token);
-        if (!nextTarget) continue;
-        if (reachesSlotContainer(nextTarget, selfSlotContainer, selfSlotIds, seen)) return true;
-      }
-    }
-    for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
-      if (child === selfSlotContainer) return true;
-      // Ignore collapsed branches except our own `[data-field-inline]` measurement wrapper.
-      if (!child.hasAttribute('data-field-inline') && isSubtreeCollapsed(child)) continue;
-      if (checkTree(child)) return true;
-    }
-    return false;
-  };
-  return checkTree(node);
-}
-
-function isMeasurementWrapper(
-  node: Element,
-  selfSlotContainer?: Element,
-  selfSlotIds?: ReadonlySet<string>,
-): boolean {
-  if (node.hasAttribute('data-field-inline')) return true;
-  if (selfSlotContainer === undefined) return false;
-  if (node === selfSlotContainer) return true;
-  return (
-    getSlotInlineWrapper(node) !== null &&
-    reachesSlotContainer(node, selfSlotContainer, selfSlotIds)
-  );
-}
-
-function isElementHiddenForAccName(
-  el: Element,
-  selfSlotContainer?: Element,
-  selfSlotIds?: ReadonlySet<string>,
-): boolean {
-  if (
-    !isMeasurementWrapper(el, selfSlotContainer, selfSlotIds) &&
-    (isSubtreeCollapsed(el) || isSelfInvisible(el))
-  ) {
-    return true;
-  }
-  const canUseComputed = el.isConnected && typeof getComputedStyle === 'function';
-  let visibilityOverridden =
-    canUseComputed || ('style' in el && (el as HTMLElement).style?.visibility === 'visible');
-  for (let anc = el.parentElement; anc; anc = anc.parentElement) {
-    if (isMeasurementWrapper(anc, selfSlotContainer, selfSlotIds)) continue;
-    if (isSubtreeCollapsed(anc)) return true;
-    if (!visibilityOverridden) {
-      const vis = 'style' in anc ? (anc as HTMLElement).style?.visibility : undefined;
-      if (vis === 'visible') visibilityOverridden = true;
-      else if (vis === 'hidden' || vis === 'collapse') return true;
-    }
-  }
-  return false;
 }
 
 const CONCRETE_ARIA_ROLES = new Set([
@@ -662,6 +511,31 @@ const CONCRETE_ARIA_ROLES = new Set([
   'treeitem',
 ]);
 
+const GLOBAL_ARIA_ATTRS = new Set([
+  'aria-atomic',
+  'aria-busy',
+  'aria-controls',
+  'aria-current',
+  'aria-describedby',
+  'aria-description',
+  'aria-details',
+  'aria-disabled',
+  'aria-dropeffect',
+  'aria-errormessage',
+  'aria-flowto',
+  'aria-grabbed',
+  'aria-haspopup',
+  'aria-hidden',
+  'aria-invalid',
+  'aria-keyshortcuts',
+  'aria-label',
+  'aria-labelledby',
+  'aria-live',
+  'aria-owns',
+  'aria-relevant',
+  'aria-roledescription',
+]);
+
 function getEffectiveAriaRole(el: Element): string | null {
   const raw = el.getAttribute('role');
   if (!raw) return null;
@@ -671,9 +545,42 @@ function getEffectiveAriaRole(el: Element): string | null {
   return null;
 }
 
+function isElementFocusableForRoleConflict(el: Element): boolean {
+  if (el.hasAttribute('disabled')) return false;
+  const tabIndexAttr = el.getAttribute('tabindex');
+  if (tabIndexAttr !== null && /^-?\d+$/.test(tabIndexAttr.trim())) return true;
+  if (
+    el.localName === 'button' ||
+    el.localName === 'input' ||
+    el.localName === 'select' ||
+    el.localName === 'textarea' ||
+    el.localName === 'summary' ||
+    el.localName === 'iframe' ||
+    el.localName === 'details'
+  ) {
+    return true;
+  }
+  if ((el.localName === 'a' || el.localName === 'area') && el.hasAttribute('href')) return true;
+  if ((el.localName === 'audio' || el.localName === 'video') && el.hasAttribute('controls')) {
+    return true;
+  }
+  const contentEditable = el.getAttribute('contenteditable');
+  return contentEditable !== null && contentEditable.toLowerCase() !== 'false';
+}
+
+function hasPresentationConflict(el: Element): boolean {
+  if (isElementFocusableForRoleConflict(el)) return true;
+  for (let i = 0; i < el.attributes.length; i++) {
+    const name = el.attributes[i]?.name.toLowerCase();
+    if (name && GLOBAL_ARIA_ATTRS.has(name)) return true;
+  }
+  return false;
+}
+
 function isPresentationalRole(el: Element): boolean {
   const role = getEffectiveAriaRole(el);
-  return role === 'presentation' || role === 'none';
+  if (role !== 'presentation' && role !== 'none') return false;
+  return !hasPresentationConflict(el);
 }
 
 function hasImageAltLabel(el: Element): boolean {
@@ -682,11 +589,9 @@ function hasImageAltLabel(el: Element): boolean {
   );
 }
 
-function hasSvgDirectTitle(el: Element, allowNestedSvgElement = false): boolean {
-  if (el.localName !== 'svg' && (!allowNestedSvgElement || el.closest('svg') === null)) {
-    return false;
-  }
-  for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
+function hasSvgDirectTitle(svg: Element): boolean {
+  if (svg.localName !== 'svg') return false;
+  for (let child = svg.firstElementChild; child; child = child.nextElementSibling) {
     if (child.localName !== 'title') continue;
     if (child.hasAttribute('hidden') || child.getAttribute('aria-hidden') === 'true') {
       continue;
@@ -694,138 +599,6 @@ function hasSvgDirectTitle(el: Element, allowNestedSvgElement = false): boolean 
     if (child.textContent?.trim()) return true;
   }
   return false;
-}
-
-function hasLabelledByTargetContent(
-  target: Element,
-  visited: Set<Element>,
-  includeHiddenSubtree: boolean,
-  selfSlotContainer?: Element,
-  selfSlotIds?: ReadonlySet<string>,
-  isReferencedRoot = true,
-): boolean {
-  if (visited.has(target)) return false;
-  if (!includeHiddenSubtree && isElementHiddenForAccName(target, selfSlotContainer, selfSlotIds)) {
-    return false;
-  }
-  visited.add(target);
-  if (target.getAttribute('aria-label')?.trim()) return true;
-  if (hasImageAltLabel(target)) return true;
-  if (hasSkippedContentVisibilityTarget(target, selfSlotContainer, selfSlotIds)) {
-    return false;
-  }
-  if (hasSvgDirectTitle(target, isReferencedRoot)) {
-    return true;
-  }
-  if (isClosedDetailsElement(target)) {
-    const summary = getClosedDetailsSummary(target);
-    if (!summary) return false;
-    return hasLabelledByTargetContent(
-      summary,
-      visited,
-      includeHiddenSubtree,
-      selfSlotContainer,
-      selfSlotIds,
-      false,
-    );
-  }
-  const inlineWrapper = getSlotInlineWrapper(target);
-  const ignoreSlotFallback =
-    inlineWrapper !== null &&
-    selfSlotContainer !== undefined &&
-    reachesSlotContainer(target, selfSlotContainer, selfSlotIds);
-  for (let child = target.firstChild; child; child = child.nextSibling) {
-    // Ignore transient fallback siblings only on self or cyclic slots referencing back to
-    // `selfSlotContainer` so independent fallback labels still satisfy external `aria-labelledby`.
-    if (ignoreSlotFallback && child !== inlineWrapper) continue;
-    if (child.nodeType === 3) {
-      if ((child.textContent?.trim().length ?? 0) > 0) return true;
-    } else if (child.nodeType === 1) {
-      const childEl = child as Element;
-      // Only direct SVG `<title>` children name an SVG element via `hasSvgDirectTitle`.
-      if (childEl.localName === 'title' && childEl.closest('svg') !== null) continue;
-      if (
-        hasLabelledByTargetContent(
-          childEl,
-          visited,
-          includeHiddenSubtree,
-          selfSlotContainer,
-          selfSlotIds,
-          false,
-        )
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function hasResolvedAccessibleLabel(
-  el: Element,
-  visited: Set<Element>,
-  selfSlotContainer?: Element,
-  selfSlotIds?: ReadonlySet<string>,
-): boolean {
-  if (el.getAttribute('aria-label')?.trim()) return true;
-  const labelledBy = el.getAttribute('aria-labelledby')?.trim();
-  if (!labelledBy || !el.ownerDocument) return false;
-  const selfScope = selfSlotContainer ? SLOT_FIELD_SCOPES.get(selfSlotContainer) : undefined;
-  for (const token of labelledBy.split(/\s+/)) {
-    if (!token) continue;
-    const target = el.ownerDocument.getElementById(token);
-    if (!target) continue;
-    if (
-      target !== selfSlotContainer &&
-      selfScope !== undefined &&
-      selfSlotIds?.has(token) &&
-      SLOT_FIELD_SCOPES.get(target) === selfScope
-    ) {
-      // `token` is our own candidate ID currently held by a colliding sibling slot in the same
-      // `Field`; activating this slot would claim `token` and drop that target label.
-      continue;
-    }
-    // Per WAI-ARIA AccName 4.3.1, if the directly referenced target is hidden,
-    // its hidden descendants also contribute; if visible, hidden descendants stay excluded.
-    if (
-      hasLabelledByTargetContent(
-        target,
-        visited,
-        isElementHiddenForAccName(target, selfSlotContainer, selfSlotIds),
-        selfSlotContainer,
-        selfSlotIds,
-      )
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function collectLabelledByTargets(root: Element): {
-  targets: Set<Element>;
-  hasMissingTarget: boolean;
-} {
-  const targets = new Set<Element>();
-  let hasMissingTarget = false;
-  const doc = root.ownerDocument;
-  if (!doc) return { targets, hasMissingTarget };
-  const visit = (el: Element) => {
-    const labelledBy = el.getAttribute('aria-labelledby')?.trim();
-    if (labelledBy) {
-      for (const token of labelledBy.split(/\s+/)) {
-        if (!token) continue;
-        const target = doc.getElementById(token);
-        if (target) targets.add(target);
-        else hasMissingTarget = true;
-      }
-    }
-    for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
-      visit(child);
-    }
-  };
-  visit(root);
-  return { targets, hasMissingTarget };
 }
 
 function addObserveTarget(
@@ -852,30 +625,30 @@ function hasDirectTitleLabel(el: Element): boolean {
   return Boolean(el.getAttribute('title')?.trim());
 }
 
-function hasVisibleDomContent(
-  root: Node,
-  parentInvisible = false,
-  visited: Set<Element> = new Set(),
-  selfSlotContainer: Element | undefined = root.nodeType === 1
-    ? ((root as Element).parentElement ?? undefined)
-    : undefined,
-  selfSlotIds?: ReadonlySet<string>,
-): boolean {
+function hasDirectAriaLabel(el: Element): boolean {
+  // WAI-ARIA AccName 1.2 Step 2B stops nested `aria-labelledby` traversal inside `aria-describedby`,
+  // so only direct `aria-label` (not `aria-labelledby`) contributes to the field control description.
+  return Boolean(el.getAttribute('aria-label')?.trim());
+}
+
+function hasControlReachableElementLabel(el: Element): boolean {
+  return (
+    hasDirectAriaLabel(el) ||
+    hasDirectTitleLabel(el) ||
+    (!areContentsSkippedByContentVisibility(el) && hasSvgDirectTitle(el)) ||
+    hasImageAltLabel(el)
+  );
+}
+
+function hasVisibleDomContent(root: Node, parentInvisible = false): boolean {
   const selfEl = root.nodeType === 1 ? (root as Element) : null;
   if (selfEl && areContentsSkippedByContentVisibility(selfEl)) return false;
   if (selfEl && isClosedDetailsElement(selfEl)) {
     const summary = getClosedDetailsSummary(selfEl);
     if (!summary || isSubtreeCollapsed(summary)) return false;
     const summaryInvisible = isSelfInvisible(summary);
-    if (
-      !summaryInvisible &&
-      (hasResolvedAccessibleLabel(summary, visited, selfSlotContainer, selfSlotIds) ||
-        hasDirectTitleLabel(summary) ||
-        hasImageAltLabel(summary))
-    ) {
-      return true;
-    }
-    return hasVisibleDomContent(summary, summaryInvisible, visited, selfSlotContainer, selfSlotIds);
+    if (!summaryInvisible && hasControlReachableElementLabel(summary)) return true;
+    return hasVisibleDomContent(summary, summaryInvisible);
   }
   const currentInvisible = selfEl ? isSelfInvisible(selfEl) : parentInvisible;
   for (let child = root.firstChild; child; child = child.nextSibling) {
@@ -886,18 +659,8 @@ function hasVisibleDomContent(
       if (el.localName === 'title' && el.closest('svg') !== null) continue;
       if (isSubtreeCollapsed(el)) continue;
       const childInvisible = isSelfInvisible(el);
-      if (
-        !childInvisible &&
-        (hasResolvedAccessibleLabel(el, visited, selfSlotContainer, selfSlotIds) ||
-          hasDirectTitleLabel(el) ||
-          (!areContentsSkippedByContentVisibility(el) && hasSvgDirectTitle(el)) ||
-          hasImageAltLabel(el))
-      ) {
-        return true;
-      }
-      if (hasVisibleDomContent(el, childInvisible, visited, selfSlotContainer, selfSlotIds)) {
-        return true;
-      }
+      if (!childInvisible && hasControlReachableElementLabel(el)) return true;
+      if (hasVisibleDomContent(el, childInvisible)) return true;
     }
   }
   return false;
@@ -906,34 +669,20 @@ function hasVisibleDomContent(
 function useRenderedElementPresence(
   active: boolean,
   hasElement: boolean,
-  selfSlotId?: string,
-  propsIdentity?: object,
 ): {
   present: boolean;
   ref: (node: HTMLSpanElement | null) => void;
   nodeRef: { current: HTMLSpanElement | null };
 } {
   const nodeRef = useRef<HTMLSpanElement | null>(null);
-  const selfSlotIdRef = useRef<string | undefined>(undefined);
   const measurementStateRef = useRef({ active, hasElement });
   const postEventTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const lastPropsRef = useRef<object | undefined>(undefined);
-  const recentSelfIdsRef = useRef<Set<string>>(new Set());
   const [domPresent, setDomPresent] = useState(false);
 
   const measure = () => {
     const currentNode = nodeRef.current;
     if (!currentNode) return;
-    const el: HTMLSpanElement = currentNode;
-    const activeIds = new Set(recentSelfIdsRef.current);
-    if (selfSlotIdRef.current) activeIds.add(selfSlotIdRef.current);
-    const next = hasVisibleDomContent(
-      el,
-      false,
-      new Set(),
-      el.parentElement ?? undefined,
-      activeIds,
-    );
+    const next = hasVisibleDomContent(currentNode);
     setDomPresent((prev) => (prev === next ? prev : next));
   };
   const measureRef = useRef(measure);
@@ -949,139 +698,43 @@ function useRenderedElementPresence(
 
   useLayoutEffect(() => {
     // Publish committed measurement state inside layout effect so uncommitted
-    // concurrent/Suspense renders never overwrite active timer or slot metadata.
-    if (propsIdentity !== undefined && lastPropsRef.current !== propsIdentity) {
-      lastPropsRef.current = propsIdentity;
-      recentSelfIdsRef.current.clear();
-    }
-    if (selfSlotId) recentSelfIdsRef.current.add(selfSlotId);
-    selfSlotIdRef.current = selfSlotId;
+    // concurrent/Suspense renders never overwrite active timer state.
     measurementStateRef.current = { active, hasElement };
     measureRef.current = measure;
-    const recent = recentSelfIdsRef.current;
-    let unmounted = false;
-    const clearStale = () => {
-      if (unmounted) return;
-      const hadExtra =
-        recent.size > 1 ||
-        (recent.size === 1 &&
-          selfSlotIdRef.current !== undefined &&
-          !recent.has(selfSlotIdRef.current));
-      recent.clear();
-      if (selfSlotIdRef.current) recent.add(selfSlotIdRef.current);
-      if (
-        hadExtra &&
-        measurementStateRef.current.active &&
-        measurementStateRef.current.hasElement &&
-        nodeRef.current?.isConnected
-      ) {
-        measure();
-      }
-    };
-    if (typeof queueMicrotask === 'function') queueMicrotask(clearStale);
-    else void Promise.resolve().then(clearStale);
     const currentNode = nodeRef.current;
     if (!active || !hasElement || !currentNode) {
       if (postEventTimerRef.current !== undefined) {
         clearTimeout(postEventTimerRef.current);
         postEventTimerRef.current = undefined;
       }
-      return () => {
-        unmounted = true;
-      };
+      return;
     }
     const el: HTMLSpanElement = currentNode;
-    let observedRegistrations = new Map<Node, MutationObserverInit>();
-    let observedMissing = false;
-    const buildRegistrations = (targets: Set<Element>): Map<Node, MutationObserverInit> => {
-      const registrations = new Map<Node, MutationObserverInit>();
-      addObserveTarget(registrations, el, {
-        childList: true,
-        characterData: true,
-        subtree: true,
-        attributes: true,
-      });
-      addObserveTarget(registrations, el.closest('[data-slot="field"]'), {
-        childList: true,
-        attributes: true,
-        subtree: true,
-      });
-      for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
-        addObserveTarget(registrations, ancestor, { attributes: true });
-      }
-      for (const target of targets) {
-        addObserveTarget(registrations, target, {
-          childList: true,
-          characterData: true,
-          subtree: true,
-          attributes: true,
-        });
-        for (let anc = target.parentElement; anc; anc = anc.parentElement) {
-          addObserveTarget(registrations, anc, {
-            childList: true,
-            attributes: true,
-          });
-        }
-      }
-      addObserveTarget(registrations, el.ownerDocument?.head, {
-        childList: true,
-        characterData: true,
-        subtree: true,
-        attributes: true,
-      });
-      return registrations;
-    };
-    const sameObservationState = (
-      nextRegistrations: Map<Node, MutationObserverInit>,
-      nextMissing: boolean,
-    ): boolean => {
-      if (nextMissing !== observedMissing) return false;
-      if (nextRegistrations.size !== observedRegistrations.size) return false;
-      for (const [node, opts] of nextRegistrations) {
-        const prev = observedRegistrations.get(node);
-        if (
-          !prev ||
-          prev.childList !== opts.childList ||
-          prev.characterData !== opts.characterData ||
-          prev.subtree !== opts.subtree ||
-          prev.attributes !== opts.attributes
-        ) {
-          return false;
-        }
-      }
-      return true;
-    };
-    const handleMutation = () => {
-      const next = collectLabelledByTargets(el);
-      const nextRegistrations = buildRegistrations(next.targets);
-      if (!sameObservationState(nextRegistrations, next.hasMissingTarget)) {
-        attach(nextRegistrations, next.hasMissingTarget);
-      }
-      measure();
-    };
-    const observer = new MutationObserver(handleMutation);
-    const missingObserver = new MutationObserver(handleMutation);
-    function attach(
-      registrations: Map<Node, MutationObserverInit>,
-      hasMissingTarget: boolean,
-    ): void {
-      observer.disconnect();
-      for (const [node, opts] of registrations) {
-        observer.observe(node, opts);
-      }
-      missingObserver.disconnect();
-      if (hasMissingTarget && el.ownerDocument?.body) {
-        missingObserver.observe(el.ownerDocument.body, {
-          childList: true,
-          subtree: true,
-          attributeFilter: ['id'],
-        });
-      }
-      observedRegistrations = registrations;
-      observedMissing = hasMissingTarget;
+    const registrations = new Map<Node, MutationObserverInit>();
+    addObserveTarget(registrations, el, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+      attributes: true,
+    });
+    addObserveTarget(registrations, el.closest('[data-slot="field"]'), {
+      childList: true,
+      attributes: true,
+      subtree: true,
+    });
+    for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      addObserveTarget(registrations, ancestor, { attributes: true });
     }
-    const initial = collectLabelledByTargets(el);
-    attach(buildRegistrations(initial.targets), initial.hasMissingTarget);
+    addObserveTarget(registrations, el.ownerDocument?.head, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+      attributes: true,
+    });
+    const observer = new MutationObserver(measure);
+    for (const [node, opts] of registrations) {
+      observer.observe(node, opts);
+    }
     measure();
     const doc = el.ownerDocument;
     const win = doc?.defaultView;
@@ -1118,9 +771,7 @@ function useRenderedElementPresence(
     doc?.addEventListener('error', handleStylesheetSettled, true);
     win?.addEventListener('resize', measure);
     return () => {
-      unmounted = true;
       observer.disconnect();
-      missingObserver.disconnect();
       for (const type of stateEvents) {
         doc?.removeEventListener(type, handleStateEvent, true);
       }
@@ -1205,13 +856,7 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
   const hasStaticContent = normalized.hasContent;
   const hasElement = hasStaticContent && containsElementNode(normalized.node);
   const effectiveId = id ?? ctx.resolvedDescriptionIds.get(slotId) ?? ctx.descriptionId;
-  const candidateSlotId = ctx.predictDescriptionId(slotId, id);
-  const elementPresence = useRenderedElementPresence(
-    hasStaticContent,
-    hasElement,
-    candidateSlotId,
-    allProps,
-  );
+  const elementPresence = useRenderedElementPresence(hasStaticContent, hasElement);
   const hasContent = elementPresence.present;
 
   useLayoutEffect(() => {
@@ -1228,9 +873,6 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
 
   return (
     <ContainerTag
-      ref={(node: Element | null) => {
-        if (node) SLOT_FIELD_SCOPES.set(node, ctx.fieldScope);
-      }}
       id={hasContent ? effectiveId : undefined}
       hidden={!hasContent}
       data-slot="field-description"
@@ -1535,13 +1177,7 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
   const hasStaticInline = normalizedInline.hasContent;
   const hasElement = hasStaticInline && containsElementNode(normalizedInline.node);
   const effectiveId = id ?? ctx.resolvedErrorIds.get(slotId) ?? ctx.errorId;
-  const candidateSlotId = ctx.predictErrorId(slotId, id);
-  const inlinePresence = useRenderedElementPresence(
-    hasStaticInline,
-    hasElement,
-    candidateSlotId,
-    allProps,
-  );
+  const inlinePresence = useRenderedElementPresence(hasStaticInline, hasElement);
   const hasInlineChildren = inlinePresence.present;
   const fallback = normalizeRenderableNode(ctx.error);
   const hasContent = hasInlineChildren || fallback.hasContent;
@@ -1563,9 +1199,6 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
 
   return (
     <ContainerTag
-      ref={(node: Element | null) => {
-        if (node) SLOT_FIELD_SCOPES.set(node, ctx.fieldScope);
-      }}
       id={hasContent ? effectiveId : undefined}
       role={hasContent ? 'alert' : undefined}
       hidden={!hasContent}

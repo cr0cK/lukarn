@@ -2245,15 +2245,17 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         );
         assert.ok(wrappedRetryView.getByRole('alert'));
 
-        // Unresolved `aria-labelledby` (missing ID or target with only hidden children) must not
-        // hide `Field.error`, whereas directly referenced hidden targets, `aria-label`-only targets,
-        // and external `aria-labelledby` target mutations update feedback visibility accurately.
+        // Nested `aria-labelledby` does not propagate through `aria-describedby` to the control in
+        // Chromium (WAI-ARIA AccName Step 2B), so external/internal `aria-labelledby`-only nodes
+        // do not supply control-reachable descriptions and preserve `Field.error` fallback.
         wrappedRetryView.rerender(
           wrapTree(
             h(
               'div',
               null,
-              h('span', { id: 'hidden-child-target' }, h('span', { hidden: true }, 'Hidden')),
+              h('span', { id: 'external-text-target' }, 'External warning'),
+              h('span', { id: 'external-aria-target', role: 'img', 'aria-label': 'ARIA warning' }),
+              h('img', { id: 'external-img-target', alt: 'Image warning' }),
               h(
                 Field,
                 { id: 'dangling-labelledby', error: 'Required' },
@@ -2263,13 +2265,51 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               ),
               h(
                 Field,
-                { id: 'hidden-descendant-labelledby', error: 'Fallback shown' },
-                h(FieldLabel, null, 'Hidden child target'),
+                { id: 'external-text-labelledby', error: 'External fallback' },
+                h(FieldLabel, null, 'External text labelledby'),
                 h(FieldControl, null, h(Input)),
                 h(
                   FieldError,
                   null,
-                  h('span', { role: 'img', 'aria-labelledby': 'hidden-child-target' }),
+                  h('span', { role: 'img', 'aria-labelledby': 'external-text-target' }),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'external-aria-labelledby', error: 'ARIA fallback' },
+                h(FieldLabel, null, 'External ARIA labelledby'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  null,
+                  h('span', { role: 'img', 'aria-labelledby': 'external-aria-target' }),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'external-img-labelledby', error: 'Img fallback' },
+                h(FieldLabel, null, 'External img labelledby'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  null,
+                  h('span', { role: 'img', 'aria-labelledby': 'external-img-target' }),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'no-fallback-labelledby' },
+                h(FieldLabel, null, 'No fallback labelledby'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldDescription,
+                  null,
+                  h('span', { role: 'img', 'aria-labelledby': 'external-text-target' }),
+                ),
+                h(
+                  FieldError,
+                  null,
+                  h('span', { role: 'img', 'aria-labelledby': 'external-text-target' }),
                 ),
               ),
             ),
@@ -2278,580 +2318,11 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         const alerts = wrappedRetryView.getAllByRole('alert');
         assert.deepEqual(
           alerts.map((node) => node.textContent),
-          ['Required', 'Fallback shown'],
+          ['Required', 'External fallback', 'ARIA fallback', 'Img fallback'],
         );
-
-        const liveArena = document.createElement('div');
-        const liveTarget = document.createElement('span');
-        liveTarget.id = 'live-ext-target';
-        liveTarget.textContent = '';
-        liveArena.appendChild(liveTarget);
-        document.body.appendChild(liveArena);
-        try {
-          wrappedRetryView.rerender(
-            wrapTree(
-              h(
-                'div',
-                { id: 'ext-label-root' },
-                h(
-                  'span',
-                  { id: 'hidden-ref-label', hidden: true },
-                  h('span', { hidden: true }, 'Valid hidden name'),
-                ),
-                h(
-                  'div',
-                  { hidden: true },
-                  h(
-                    'span',
-                    { id: 'ancestor-hidden-target' },
-                    h('span', { hidden: true }, 'Ancestor hidden name'),
-                  ),
-                ),
-                h('span', { id: 'aria-target-only', role: 'img', 'aria-label': 'Valid ARIA name' }),
-                h(
-                  Field,
-                  { id: 'hidden-target-field' },
-                  h(FieldLabel, null, 'Hidden target field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldError,
-                    null,
-                    h('span', { role: 'img', 'aria-labelledby': 'hidden-ref-label' }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'ancestor-hidden-field' },
-                  h(FieldLabel, null, 'Ancestor hidden field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldError,
-                    null,
-                    h('span', { role: 'img', 'aria-labelledby': 'ancestor-hidden-target' }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'aria-target-field' },
-                  h(FieldLabel, null, 'ARIA target field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldError,
-                    null,
-                    h('span', { role: 'img', 'aria-labelledby': 'aria-target-only' }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'live-ext-field', error: 'Initial fallback' },
-                  h(FieldLabel, null, 'Live ext field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldError,
-                    null,
-                    h('span', {
-                      role: 'img',
-                      'aria-labelledby': 'live-ext-target late-ext-target',
-                    }),
-                  ),
-                ),
-              ),
-            ),
-          );
-          assert.equal(
-            wrappedRetryView.getByLabelText('Hidden target field').getAttribute('aria-invalid'),
-            'true',
-          );
-          assert.equal(
-            wrappedRetryView.getByLabelText('Ancestor hidden field').getAttribute('aria-invalid'),
-            'true',
-          );
-          assert.equal(
-            wrappedRetryView.getByLabelText('ARIA target field').getAttribute('aria-invalid'),
-            'true',
-          );
-          assert.equal(
-            fieldErrorEl(wrappedRetryView.getByLabelText('Live ext field'))?.textContent,
-            'Initial fallback',
-          );
-          await act(async () => {
-            liveTarget.textContent = 'Live external name';
-          });
-          assert.equal(
-            fieldErrorEl(wrappedRetryView.getByLabelText('Live ext field'))?.textContent,
-            '',
-          );
-          await act(async () => {
-            liveTarget.remove();
-          });
-          assert.equal(
-            fieldErrorEl(wrappedRetryView.getByLabelText('Live ext field'))?.textContent,
-            'Initial fallback',
-          );
-          await act(async () => {
-            const section = document.createElement('section');
-            section.id = 'late-ext-section';
-            const lateTarget = document.createElement('span');
-            lateTarget.id = 'late-ext-target';
-            lateTarget.textContent = 'Late inserted name';
-            section.appendChild(lateTarget);
-            liveArena.appendChild(section);
-          });
-          assert.equal(
-            fieldErrorEl(wrappedRetryView.getByLabelText('Live ext field'))?.textContent,
-            '',
-          );
-          await act(async () => {
-            document.getElementById('late-ext-section')!.remove();
-          });
-          assert.equal(
-            fieldErrorEl(wrappedRetryView.getByLabelText('Live ext field'))?.textContent,
-            'Initial fallback',
-          );
-        } finally {
-          liveArena.remove();
-        }
-
-        // CSS `visibility: visible` overriding ancestor inline `visibility: hidden` keeps hidden
-        // descendants excluded so `Field.error` fallback stays active.
-        const visOverrideStyle = document.createElement('style');
-        visOverrideStyle.textContent = '.target-show{visibility:visible}';
-        document.head.appendChild(visOverrideStyle);
-        const moveArena = document.createElement('div');
-        const moveSrc = document.createElement('section');
-        const moveDst = document.createElement('section');
-        const moveTarget = document.createElement('span');
-        moveTarget.id = 'move-target';
-        moveTarget.textContent = 'Moved target name';
-        moveSrc.appendChild(moveTarget);
-        moveArena.append(moveSrc, moveDst);
-        document.body.appendChild(moveArena);
-        try {
-          wrappedRetryView.rerender(
-            wrapTree(
-              h(
-                'div',
-                { id: 'ext-move-root' },
-                h(
-                  'div',
-                  { style: { visibility: 'hidden' } },
-                  h(
-                    'span',
-                    { id: 'css-visible-target', className: 'target-show' },
-                    h('span', { hidden: true }, 'Hidden inside visible CSS override'),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'css-visible-field', error: 'CSS override fallback' },
-                  h(FieldLabel, null, 'CSS visible field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldError,
-                    null,
-                    h('span', { role: 'img', 'aria-labelledby': 'css-visible-target' }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'move-ext-field', error: 'Move fallback' },
-                  h(FieldLabel, null, 'Move ext field'),
-                  h(FieldControl, null, h(Input)),
-                  h(FieldError, null, h('span', { role: 'img', 'aria-labelledby': 'move-target' })),
-                ),
-                h(
-                  Field,
-                  { id: 'self-slot-hidden-field', error: 'Self-slot fallback' },
-                  h(FieldLabel, null, 'Self slot hidden field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldError,
-                    null,
-                    h('span', { id: 'self-slot-lbl' }, h('span', { hidden: true }, 'Hidden')),
-                    h('span', { role: 'img', 'aria-labelledby': 'self-slot-lbl' }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'self-ref-slot-field', error: 'Self-ref fallback' },
-                  h(FieldLabel, null, 'Self ref slot field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldError,
-                    { id: 'self-ref-slot-error' },
-                    h('span', { role: 'img', 'aria-labelledby': 'self-ref-slot-error' }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'mutual-slot-field', error: 'Mutual fallback' },
-                  h(FieldLabel, null, 'Mutual slot field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldError,
-                    { id: 'mutual-slot-a', ['data-slot' as string]: 'custom-error' } as Record<
-                      string,
-                      unknown
-                    >,
-                    h('span', { role: 'img', 'aria-labelledby': 'mutual-slot-b' }),
-                  ),
-                  h(
-                    FieldError,
-                    { id: 'mutual-slot-b', ['data-slot' as string]: 'custom-error' } as Record<
-                      string,
-                      unknown
-                    >,
-                    h('span', { role: 'img', 'aria-labelledby': 'mutual-slot-a' }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'independent-desc-field' },
-                  h(FieldLabel, null, 'Independent desc field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldDescription,
-                    { id: 'independent-desc' },
-                    h('span', { role: 'img', 'aria-labelledby': 'mutual-slot-a' }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'recip-desc-field' },
-                  h(FieldLabel, null, 'Recip desc field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldDescription,
-                    { id: 'recip-desc-slot' },
-                    h('span', { role: 'img', 'aria-labelledby': 'recip-err-slot' }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'recip-err-field', error: 'Recip fallback' },
-                  h(FieldLabel, null, 'Recip err field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldError,
-                    { id: 'recip-err-slot' },
-                    h('span', {
-                      hidden: true,
-                      role: 'img',
-                      'aria-labelledby': 'recip-desc-slot',
-                    }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'recip-vis-desc-field' },
-                  h(FieldLabel, null, 'Recip vis desc field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldDescription,
-                    { id: 'recip-vis-desc-slot' },
-                    h('span', { role: 'img', 'aria-labelledby': 'recip-vis-err-slot' }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'recip-vis-err-field', error: 'Recip visible fallback' },
-                  h(FieldLabel, null, 'Recip vis err field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldError,
-                    { id: 'recip-vis-err-slot' },
-                    h('span', {
-                      role: 'img',
-                      'aria-labelledby': 'recip-vis-desc-slot',
-                    }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'probe-2desc-field' },
-                  h(FieldLabel, null, 'Probe 2desc field'),
-                  h(FieldControl, null, h(Input)),
-                  h(FieldDescription, null, 'First hint'),
-                  h(
-                    FieldDescription,
-                    { id: 'probe-2desc-slot-2' },
-                    h('span', { role: 'img', 'aria-labelledby': 'probe-2desc-err-slot' }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'probe-2desc-err-field', error: 'Probe 2desc fallback' },
-                  h(FieldLabel, null, 'Probe 2desc err field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldError,
-                    { id: 'probe-2desc-err-slot' },
-                    h('span', {
-                      role: 'img',
-                      'aria-labelledby': 'probe-2desc-slot-2',
-                    }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'recip-css-inv-field' },
-                  h(FieldLabel, null, 'Recip CSS inv field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldDescription,
-                    { id: 'recip-css-inv-slot' },
-                    h('span', { role: 'img', 'aria-labelledby': 'recip-css-inv-err-slot' }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'recip-css-inv-err-field', error: 'Recip CSS inv fallback' },
-                  h(FieldLabel, null, 'Recip CSS inv err field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldError,
-                    { id: 'recip-css-inv-err-slot' },
-                    h('span', {
-                      style: { visibility: 'hidden' },
-                      role: 'img',
-                      'aria-labelledby': 'recip-css-inv-slot',
-                    }),
-                  ),
-                ),
-              ),
-            ),
-          );
-          assert.equal(
-            fieldErrorEl(wrappedRetryView.getByLabelText('CSS visible field'))?.textContent,
-            'CSS override fallback',
-          );
-          assert.ok(
-            fieldErrorEl(
-              wrappedRetryView.getByLabelText('Self slot hidden field'),
-            )?.textContent?.endsWith('Self-slot fallback'),
-          );
-          assert.equal(
-            document.getElementById('self-ref-slot-error')?.textContent,
-            'Self-ref fallback',
-          );
-          assert.equal(document.getElementById('mutual-slot-a')?.textContent, 'Mutual fallback');
-          assert.equal(document.getElementById('mutual-slot-b')?.textContent, 'Mutual fallback');
-          assert.equal(
-            wrappedRetryView
-              .getByLabelText('Independent desc field')
-              .getAttribute('aria-describedby'),
-            'independent-desc',
-          );
-          assert.equal(
-            wrappedRetryView.getByLabelText('Recip desc field').getAttribute('aria-describedby'),
-            'recip-desc-slot',
-          );
-          assert.equal(
-            wrappedRetryView
-              .getByLabelText('Recip vis desc field')
-              .getAttribute('aria-describedby') ?? null,
-            null,
-          );
-          assert.equal(
-            document.getElementById('recip-vis-err-slot')?.textContent,
-            'Recip visible fallback',
-          );
-          const probe2DescFirstId = fieldDescriptionEl(
-            wrappedRetryView.getByLabelText('Probe 2desc field'),
-          )!.id;
-          assert.equal(
-            wrappedRetryView.getByLabelText('Probe 2desc field').getAttribute('aria-describedby'),
-            probe2DescFirstId,
-          );
-          assert.equal(
-            document.getElementById('probe-2desc-err-slot')?.textContent,
-            'Probe 2desc fallback',
-          );
-          assert.equal(
-            wrappedRetryView.getByLabelText('Recip CSS inv field').getAttribute('aria-describedby'),
-            'recip-css-inv-slot',
-          );
-          const moveErrEl = fieldErrorEl(wrappedRetryView.getByLabelText('Move ext field'))!;
-          assert.equal(moveErrEl.textContent, '');
-          await act(async () => {
-            const movedSection = document.createElement('section');
-            movedSection.id = 'move-dst-section';
-            movedSection.appendChild(moveTarget);
-            moveDst.appendChild(movedSection);
-          });
-          assert.equal(moveErrEl.textContent, '');
-          await act(async () => {
-            document.getElementById('move-dst-section')!.remove();
-          });
-          assert.equal(moveErrEl.textContent, 'Move fallback');
-        } finally {
-          moveArena.remove();
-          visOverrideStyle.remove();
-        }
-
-        wrappedRetryView.rerender(
-          wrapTree(
-            h(
-              Field,
-              { id: 'dup-target-err-field', error: 'Dup target fallback' },
-              h(FieldLabel, null, 'Dup target err field'),
-              h(FieldControl, null, h(Input)),
-              h(FieldError, null, 'Seed err 1'),
-              h(FieldError, null, 'Seed err 2'),
-            ),
-          ),
-        );
-        const dupFieldInput = wrappedRetryView.getByLabelText('Dup target err field');
-        const dupErrIds = (dupFieldInput.getAttribute('aria-describedby') ?? '').split(' ');
-        assert.equal(dupErrIds.length, 2);
-        wrappedRetryView.rerender(
-          wrapTree(
-            h(
-              Field,
-              { id: 'dup-target-err-field', error: 'Dup target fallback' },
-              h(FieldLabel, null, 'Dup target err field'),
-              h(FieldControl, null, h(Input)),
-              h(FieldError, null, h('span', { role: 'img', 'aria-labelledby': dupErrIds[1] })),
-              h(FieldError, null, h('span', { role: 'img', 'aria-labelledby': dupErrIds[1] })),
-            ),
-          ),
-        );
-        assert.equal(
-          wrappedRetryView.getByLabelText('Dup target err field').getAttribute('aria-describedby'),
-          `${dupErrIds[0]} ${dupErrIds[1]}`,
-        );
-        assert.equal(document.getElementById(dupErrIds[1]!)?.textContent, 'Dup target fallback');
-
-        // Moving an inline error reference between two keyed slots must not trigger an
-        // anti-phase description ID ping-pong loop when descriptions lose and regain IDs.
-        wrappedRetryView.rerender(
-          wrapTree(
-            h(
-              Field,
-              { id: 'osc-swap', error: 'fallback' },
-              h(FieldLabel, null, 'Osc swap'),
-              h(FieldControl, null, h(Input)),
-              h(FieldDescription, { key: 'd1' }, 'Seed desc 1'),
-              h(FieldDescription, { key: 'd2' }, 'Seed desc 2'),
-              h(FieldError, { key: 'e1' }, 'Seed err 1'),
-              h(FieldError, { key: 'e2' }, 'Seed err 2'),
-            ),
-          ),
-        );
-        const oscInput = wrappedRetryView.getByLabelText('Osc swap');
-        const [oscErr1Id, oscErr2Id, oscDesc1Id] = (
-          oscInput.getAttribute('aria-describedby') ?? ''
-        ).split(' ');
-        const buildOscProbe = (errors: [string, string]) =>
-          wrapTree(
-            h(
-              Field,
-              { id: 'osc-swap', error: 'fallback' },
-              h(FieldLabel, null, 'Osc swap'),
-              h(FieldControl, null, h(Input)),
-              h(
-                FieldDescription,
-                { key: 'd1' },
-                h('span', { role: 'img', 'aria-labelledby': oscErr2Id }),
-              ),
-              h(
-                FieldDescription,
-                { key: 'd2' },
-                h('span', { role: 'img', 'aria-labelledby': oscErr2Id }),
-              ),
-              h(
-                FieldError,
-                { key: 'e1' },
-                errors[0] ? h('span', { role: 'img', 'aria-labelledby': errors[0] }) : '',
-              ),
-              h(
-                FieldError,
-                { key: 'e2' },
-                errors[1] ? h('span', { role: 'img', 'aria-labelledby': errors[1] }) : '',
-              ),
-            ),
-          );
-        wrappedRetryView.rerender(buildOscProbe([oscDesc1Id!, '']));
-        wrappedRetryView.rerender(buildOscProbe(['', oscDesc1Id!]));
-        assert.equal(
-          wrappedRetryView.getByLabelText('Osc swap').getAttribute('aria-describedby'),
-          `${oscErr1Id} ${oscErr2Id}`,
-        );
-
-        // Removing an explicit FieldDescription id must not suppress valid feedback when the
-        // error slot still references the old id before re-rendering.
-        wrappedRetryView.rerender(
-          wrapTree(
-            h(
-              Field,
-              { id: 'rm-desc-id', error: 'Fallback rm-id' },
-              h(FieldLabel, null, 'Rm desc id'),
-              h(FieldControl, null, h(Input)),
-              h(FieldDescription, null, 'Seed desc'),
-              h(FieldError, null, 'Seed err'),
-            ),
-          ),
-        );
-        const rmDescInput = wrappedRetryView.getByLabelText('Rm desc id');
-        const [rmErrId, rmDescDefaultId] = (
-          rmDescInput.getAttribute('aria-describedby') ?? ''
-        ).split(' ');
-        const rmErr2Id = `${rmErrId}-2`;
-        const renderRmIdProbe = (explicitDescId: string | undefined, descContent: ReactNode) =>
-          wrapTree(
-            h(
-              Field,
-              { id: 'rm-desc-id', error: 'Fallback rm-id' },
-              h(FieldLabel, null, 'Rm desc id'),
-              h(FieldControl, null, h(Input)),
-              h(FieldDescription, explicitDescId ? { id: explicitDescId } : null, descContent),
-              h(FieldError, null, h('span', { role: 'img', 'aria-labelledby': rmErr2Id })),
-            ),
-          );
-        wrappedRetryView.rerender(renderRmIdProbe(rmErr2Id, 'Initial explicit hint'));
-        wrappedRetryView.rerender(
-          renderRmIdProbe(undefined, h('span', { role: 'img', 'aria-labelledby': rmErrId })),
-        );
-        assert.equal(
-          wrappedRetryView.getByLabelText('Rm desc id').getAttribute('aria-describedby'),
-          `${rmErrId} ${rmDescDefaultId}`,
-        );
-
-        // Caller-supplied description ID matching the error slot's fallback ID must not crash
-        // when the description's inline label references that colliding ID.
-        wrappedRetryView.rerender(
-          wrapTree(
-            h(
-              Field,
-              { id: 'claim-slot', error: 'Fallback' },
-              h(FieldLabel, null, 'Claim slot'),
-              h(FieldControl, null, h(Input)),
-              h(FieldError),
-            ),
-          ),
-        );
-        const claimErrId = wrappedRetryView.getByRole('alert').id;
-        wrappedRetryView.rerender(
-          wrapTree(
-            h(
-              Field,
-              { id: 'claim-slot', error: 'Fallback' },
-              h(FieldLabel, null, 'Claim slot'),
-              h(FieldControl, null, h(Input)),
-              h(FieldError),
-              h(
-                FieldDescription,
-                { id: claimErrId },
-                h('span', { role: 'img', 'aria-labelledby': claimErrId }),
-              ),
-            ),
-          ),
-        );
-        assert.equal(
-          wrappedRetryView.getByLabelText('Claim slot').getAttribute('aria-describedby'),
-          claimErrId,
-        );
-        assert.equal(document.getElementById(claimErrId)?.textContent, 'Fallback');
+        const noFallbackInput = wrappedRetryView.getByLabelText('No fallback labelledby');
+        assert.equal(noFallbackInput.getAttribute('aria-invalid'), null);
+        assert.equal(noFallbackInput.getAttribute('aria-describedby'), null);
 
         // Icon-only feedback labeled directly via HTML `title` stays active, while decorative
         // presentation images (`role="presentation" alt=""`) and external `title`-only targets keep fallback.
@@ -2908,27 +2379,13 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         );
 
         // Effective role resolution (`role="presentation none"`), whitespace-only `alt=" "`,
-        // nested/hidden SVG `<title>` descendants, and external SVG refs preserve fallback,
+        // and nested/hidden SVG `<title>` descendants preserve fallback,
         // while a direct child SVG `<title>` suppresses it.
         wrappedRetryView.rerender(
           wrapTree(
             h(
               'div',
               null,
-              h(
-                'svg',
-                { id: 'ext-hidden-svg', role: 'img' },
-                h('g', { 'aria-hidden': 'true' }, h('title', null, 'Hidden')),
-                h(
-                  'g',
-                  {
-                    id: 'warning-svg-group',
-                    role: 'graphics-object',
-                    style: { display: 'none' },
-                  },
-                  h('title', null, 'Invalid date'),
-                ),
-              ),
               h(
                 Field,
                 { id: 'role-list-field', error: 'Role list fallback' },
@@ -2964,17 +2421,6 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               ),
               h(
                 Field,
-                { id: 'ext-hidden-svg-field', error: 'Ext hidden svg fallback' },
-                h(FieldLabel, null, 'Ext hidden svg field'),
-                h(FieldControl, null, h(Input)),
-                h(
-                  FieldError,
-                  { id: 'ext-hidden-svg-err' },
-                  h('span', { role: 'img', 'aria-labelledby': 'ext-hidden-svg' }),
-                ),
-              ),
-              h(
-                Field,
                 { id: 'direct-svg-field', error: 'Direct svg fallback' },
                 h(FieldLabel, null, 'Direct svg field'),
                 h(FieldControl, null, h(Input)),
@@ -2983,22 +2429,6 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   { id: 'direct-svg-err' },
                   h('svg', { role: 'img' }, h('title', null, 'Direct warning')),
                 ),
-              ),
-              h(
-                Field,
-                { id: 'ref-svg-group-field', error: 'Group ref fallback' },
-                h(FieldLabel, null, 'Ref svg group field'),
-                h(FieldControl, null, h(Input)),
-                h(
-                  FieldError,
-                  { id: 'ref-svg-group-err' },
-                  h('span', { role: 'img', 'aria-labelledby': 'warning-svg-group' }),
-                ),
-              ),
-              h(
-                'div',
-                { id: 'cv-ref-block', style: { contentVisibility: 'hidden' } as CSSProperties },
-                'Skipped ref text',
               ),
               h(
                 Field,
@@ -3046,17 +2476,6 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                     },
                     'Skipped child',
                   ),
-                ),
-              ),
-              h(
-                Field,
-                { id: 'cv-ref-field', error: 'Content visibility ref fallback' },
-                h(FieldLabel, null, 'CV ref field'),
-                h(FieldControl, null, h(Input)),
-                h(
-                  FieldError,
-                  { id: 'cv-ref-err' },
-                  h('span', { role: 'img', 'aria-labelledby': 'cv-ref-block' }),
                 ),
               ),
               h(
@@ -3120,21 +2539,11 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         );
         assert.equal(getFallbackSiblingText('hidden-svg-err'), 'Hidden svg fallback');
         assert.equal(
-          wrappedRetryView.getByLabelText('Ext hidden svg field').getAttribute('aria-describedby'),
-          'ext-hidden-svg-err',
-        );
-        assert.equal(getFallbackSiblingText('ext-hidden-svg-err'), 'Ext hidden svg fallback');
-        assert.equal(
           wrappedRetryView.getByLabelText('Direct svg field').getAttribute('aria-describedby'),
           'direct-svg-err',
         );
         assert.equal(getFallbackSiblingText('direct-svg-err'), null);
         assert.equal(document.getElementById('direct-svg-err')?.textContent, 'Direct warning');
-        assert.equal(
-          wrappedRetryView.getByLabelText('Ref svg group field').getAttribute('aria-describedby'),
-          'ref-svg-group-err',
-        );
-        assert.equal(getFallbackSiblingText('ref-svg-group-err'), null);
         assert.equal(
           wrappedRetryView
             .getByLabelText('Content visibility field')
@@ -3152,11 +2561,6 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           'cv-own-label-err',
         );
         assert.equal(getFallbackSiblingText('cv-own-label-err'), null);
-        assert.equal(
-          wrappedRetryView.getByLabelText('CV ref field').getAttribute('aria-describedby'),
-          'cv-ref-err',
-        );
-        assert.equal(getFallbackSiblingText('cv-ref-err'), 'Content visibility ref fallback');
         assert.equal(
           wrappedRetryView
             .getByLabelText('Visible nested svg field')
@@ -3184,8 +2588,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         assert.equal(getFallbackSiblingText('graphics-role-err'), null);
 
         // `content-visibility: visible !important`, `display: block !important`, `visibility: hidden !important`,
-        // inline/contents `aria-labelledby` with `content-visibility: hidden`, legacy engines, and portals
-        // match resolved browser rendering and keep feedback wired accurately.
+        // legacy engines, and portals match resolved browser rendering and keep feedback wired accurately.
         const savedCss = (globalThis as { CSS?: unknown }).CSS;
         const savedCvGetComputedStyle = globalThis.getComputedStyle;
         const portalHost = document.createElement('div');
@@ -3280,22 +2683,6 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                 'div',
                 null,
                 h(
-                  'span',
-                  {
-                    id: 'cv-inline-ref-target',
-                    style: { contentVisibility: 'hidden' } as CSSProperties,
-                  },
-                  'Inline ref label',
-                ),
-                h(
-                  'div',
-                  {
-                    id: 'cv-contents-ref-target',
-                    style: { display: 'contents', contentVisibility: 'hidden' } as CSSProperties,
-                  },
-                  'Contents ref label',
-                ),
-                h(
                   Field,
                   { id: 'cv-override-field', error: 'CV override fallback' },
                   h(FieldLabel, null, 'CV override field'),
@@ -3311,28 +2698,6 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                       },
                       'Visible override',
                     ),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'only-inline-cv-field' },
-                  h(FieldLabel, null, 'Only inline CV ref field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldError,
-                    { id: 'only-inline-cv-err' },
-                    h('span', { role: 'img', 'aria-labelledby': 'cv-inline-ref-target' }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'only-contents-cv-field' },
-                  h(FieldLabel, null, 'Only contents CV ref field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldError,
-                    { id: 'only-contents-cv-err' },
-                    h('span', { role: 'img', 'aria-labelledby': 'cv-contents-ref-target' }),
                   ),
                 ),
                 h(
@@ -3423,30 +2788,6 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           );
           assert.equal(getFallbackSiblingText('cv-override-err'), null);
           assert.equal(
-            wrappedRetryView
-              .getByLabelText('Only inline CV ref field')
-              .getAttribute('aria-invalid'),
-            'true',
-          );
-          assert.equal(
-            wrappedRetryView
-              .getByLabelText('Only inline CV ref field')
-              .getAttribute('aria-describedby'),
-            'only-inline-cv-err',
-          );
-          assert.equal(
-            wrappedRetryView
-              .getByLabelText('Only contents CV ref field')
-              .getAttribute('aria-invalid'),
-            'true',
-          );
-          assert.equal(
-            wrappedRetryView
-              .getByLabelText('Only contents CV ref field')
-              .getAttribute('aria-describedby'),
-            'only-contents-cv-err',
-          );
-          assert.equal(
             wrappedRetryView.getByLabelText('Portal only field').getAttribute('aria-describedby'),
             'portal-only-err',
           );
@@ -3491,10 +2832,10 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           assert.equal(validityInput.getAttribute('aria-invalid'), null);
           assert.equal(validityInput.getAttribute('aria-describedby'), null);
 
-          // An uncommitted Suspense transition reassigning a slot ID or clearing FieldError children
-          // must not pollute committed recentSelfIdsRef, overwrite measurement state, or lose the
-          // held post-dispatch timer; direct sibling class mutations and presentational vs ordinary
-          // `<img alt>` checks must also stay accurate.
+          // An uncommitted Suspense transition must not overwrite measurement state or lose the
+          // held post-dispatch timer; direct sibling class mutations, focusable/global-ARIA role
+          // conflicts on `<img role="presentation" alt>`, and presentational vs ordinary `<img>` checks
+          // must also stay accurate.
           const stuckPending = new Promise<void>(() => {});
           let pendingRenderCount = 0;
           const PendingValiditySuspender = ({ hide }: { hide: boolean }) => {
@@ -3534,21 +2875,6 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                     hide ? null : h('span', { className: 'susp-validity-msg' }, 'Transition error'),
                   ),
                 ),
-                h(
-                  Field,
-                  null,
-                  h(FieldLabel, null, 'Same slot spec ID field'),
-                  h(FieldControl, null, h(Input, { id: 'susp-same-slot-driver' })),
-                  h(
-                    FieldError,
-                    { id: hide ? 'susp-committed-desc' : 'susp-same-slot-err' },
-                    h('span', {
-                      id: 'susp-same-slot-icon',
-                      role: 'img',
-                      'aria-labelledby': 'missing-susp-ref',
-                    }),
-                  ),
-                ),
                 h(PendingValiditySuspender, { hide }),
               ),
               h(
@@ -3575,6 +2901,39 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               ),
               h(
                 Field,
+                { error: 'Focusable pres fallback' },
+                h(FieldLabel, null, 'Focusable pres field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'pres-tab0-alt-err' },
+                  h('img', { role: 'presentation', tabIndex: 0, alt: 'Focusable pres alt' }),
+                ),
+              ),
+              h(
+                Field,
+                { error: 'Neg focus pres fallback' },
+                h(FieldLabel, null, 'Neg focus pres field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'pres-tabneg-alt-err' },
+                  h('img', { role: 'presentation', tabIndex: -1, alt: 'Programmatic pres alt' }),
+                ),
+              ),
+              h(
+                Field,
+                { error: 'Global ARIA pres fallback' },
+                h(FieldLabel, null, 'Global ARIA pres field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'pres-global-aria-err' },
+                  h('img', { role: 'presentation', 'aria-live': 'polite', alt: 'Live pres alt' }),
+                ),
+              ),
+              h(
+                Field,
                 { error: 'Ordinary alt fallback' },
                 h(FieldLabel, null, 'Ord alt field'),
                 h(FieldControl, null, h(Input)),
@@ -3586,51 +2945,50 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           const suspValidityInput = wrappedRetryView.getByLabelText(
             'Susp validity field',
           ) as HTMLInputElement;
-          const sameSlotInput = wrappedRetryView.getByLabelText(
-            'Same slot spec ID field',
-          ) as HTMLInputElement;
           const siblingMutInput = wrappedRetryView.getByLabelText(
             'Sibling mut field',
           ) as HTMLInputElement;
           assert.equal(suspValidityInput.getAttribute('aria-describedby'), 'susp-committed-desc');
-          assert.equal(sameSlotInput.getAttribute('aria-describedby'), null);
           assert.equal(siblingMutInput.getAttribute('aria-describedby'), null);
           assert.equal(getFallbackSiblingText('pres-alt-err'), 'Presentational alt fallback');
+          assert.equal(getFallbackSiblingText('pres-tab0-alt-err'), null);
+          assert.equal(getFallbackSiblingText('pres-tabneg-alt-err'), null);
+          assert.equal(getFallbackSiblingText('pres-global-aria-err'), null);
           assert.equal(getFallbackSiblingText('ord-alt-err'), null);
 
           const originalSetTimeout = globalThis.setTimeout;
           const originalClearTimeout = globalThis.clearTimeout;
           const delayedTimers = new Map<number, () => void>();
           let nextFakeTimerId = 1;
-          await act(async () => {
-            globalThis.setTimeout = ((
-              cb: (...args: unknown[]) => void,
-              delay?: number,
-              ...args: unknown[]
-            ) => {
-              if (delay === 0) {
-                const fakeId = nextFakeTimerId++;
-                delayedTimers.set(fakeId, () => cb(...args));
-                return fakeId as unknown as ReturnType<typeof setTimeout>;
-              }
-              return originalSetTimeout(cb, delay, ...args);
-            }) as typeof setTimeout;
-            globalThis.clearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
-              const numId = id as unknown as number;
-              if (delayedTimers.has(numId)) {
-                delayedTimers.delete(numId);
-                return;
-              }
-              originalClearTimeout(id);
-            }) as typeof clearTimeout;
-            try {
+          globalThis.setTimeout = ((
+            cb: (...args: unknown[]) => void,
+            delay?: number,
+            ...args: unknown[]
+          ) => {
+            if (delay === 0) {
+              const fakeId = nextFakeTimerId++;
+              delayedTimers.set(fakeId, () => cb(...args));
+              return fakeId as unknown as ReturnType<typeof setTimeout>;
+            }
+            return originalSetTimeout(cb, delay, ...args);
+          }) as typeof setTimeout;
+          globalThis.clearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
+            const numId = id as unknown as number;
+            if (delayedTimers.has(numId)) {
+              delayedTimers.delete(numId);
+              return;
+            }
+            originalClearTimeout(id);
+          }) as typeof clearTimeout;
+          try {
+            await act(async () => {
               suspValidityInput.value = 'x';
               suspValidityInput.dispatchEvent(new window.Event('input', { bubbles: true }));
-            } finally {
-              globalThis.setTimeout = originalSetTimeout;
-              globalThis.clearTimeout = originalClearTimeout;
-            }
-          });
+            });
+          } finally {
+            globalThis.setTimeout = originalSetTimeout;
+            globalThis.clearTimeout = originalClearTimeout;
+          }
           assert.ok(pendingRenderCount >= 1, 'expected pending Suspense transition to suspend');
           assert.equal(suspValidityInput.getAttribute('aria-invalid'), null);
           assert.equal(suspValidityInput.getAttribute('aria-describedby'), 'susp-committed-desc');
@@ -3645,13 +3003,6 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
             suspValidityInput.getAttribute('aria-describedby'),
             'susp-validity-err susp-committed-desc',
           );
-          await act(async () => {
-            document
-              .getElementById('susp-same-slot-icon')
-              ?.setAttribute('aria-labelledby', 'susp-committed-desc');
-          });
-          assert.equal(sameSlotInput.getAttribute('aria-invalid'), 'true');
-          assert.equal(sameSlotInput.getAttribute('aria-describedby'), 'susp-same-slot-err');
           await act(async () => {
             siblingMutInput.classList.add('bad');
           });
