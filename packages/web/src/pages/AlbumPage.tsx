@@ -498,13 +498,18 @@ export default function AlbumPage(): ReactElement {
                   label: t('shares.shareAlbum'),
                   action: t('shares.shareAlbum'),
                   onSelect: () => {
-                    const active = document.activeElement;
-                    const viewBtn = document.querySelector<HTMLElement>(
-                      `button[aria-label="${t('topbar.view')}"]`,
+                    const headerButtons = Array.from(
+                      document.querySelectorAll<HTMLButtonElement>('header button'),
+                    );
+                    const desktopShareBtn = headerButtons.find((btn) =>
+                      btn.getAttribute('aria-label')?.includes(t('shares.shareAlbum')),
+                    );
+                    const viewBtn = headerButtons.find(
+                      (btn) => btn.getAttribute('aria-label') === t('topbar.view'),
                     );
                     shareOpenerRef.current =
-                      active instanceof HTMLElement && !active.closest('[role="menu"]')
-                        ? active
+                      desktopShareBtn && desktopShareBtn.offsetParent !== null
+                        ? desktopShareBtn
                         : (viewBtn ?? actionsTriggerRef.current);
                     setShowShare(true);
                   },
@@ -691,7 +696,6 @@ export default function AlbumPage(): ReactElement {
             setShareSelectionItems(null);
             cancelSelection();
           }
-          shareOpenerRef.current = null;
         }}
       />
     </div>

@@ -263,8 +263,17 @@ test.describe('Shares', () => {
     // Guarantee an active share exists even when this test runs in isolation so the
     // existing-share tab and target combobox remain unconditionally exercised.
     const sharesRes = await page.request.get('/api/admin/shares');
-    const existingShares = (await sharesRes.json()) as Array<{ revokedAt: string | null }>;
-    if (!existingShares.some((share) => !share.revokedAt)) {
+    const existingShares = (await sharesRes.json()) as Array<{
+      revokedAt: string | null;
+      expiresAt: string | null;
+    }>;
+    const now = Date.now();
+    if (
+      !existingShares.some(
+        (share) =>
+          !share.revokedAt && (!share.expiresAt || new Date(share.expiresAt).getTime() > now),
+      )
+    ) {
       await page.request.post('/api/admin/shares', {
         data: {
           albumId: ALBUMS.day.id,

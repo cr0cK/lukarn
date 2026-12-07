@@ -168,7 +168,10 @@ export function ShareModal({
 
     if (effectiveMode === 'existing') {
       const shareToken = resolvedTargetToken;
-      if (!shareToken) return;
+      if (!shareToken) {
+        setError(t('shares.updateFailed'));
+        return;
+      }
       const body = isSelection
         ? { items: items! }
         : isMedia && albumId
@@ -231,10 +234,12 @@ export function ShareModal({
     onClose();
   };
   const shareUrl = created ? `${window.location.origin}/s/${created.token}` : '';
-  const resolvedTargetToken =
-    (activeShares.some((s) => s.token === targetShareToken)
+  // Never silently retarget a different audience if the chosen share expires or is revoked mid-edit.
+  const resolvedTargetToken = targetShareToken
+    ? activeShares.some((s) => s.token === targetShareToken)
       ? targetShareToken
-      : activeShares[0]?.token) || '';
+      : ''
+    : (activeShares[0]?.token ?? '');
   const resolvedAlbumSelectId = selectedAlbumId || adminAlbums[0]?.id || '';
 
   return (
@@ -429,7 +434,10 @@ export function ShareModal({
               <Button type="button" variant="outline" onClick={handleClose} disabled={isPending}>
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" disabled={isPending}>
+              <Button
+                type="submit"
+                disabled={isPending || (effectiveMode === 'existing' && !resolvedTargetToken)}
+              >
                 {isPending ? (
                   <Spinner />
                 ) : (
