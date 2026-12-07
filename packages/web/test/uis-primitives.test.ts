@@ -185,6 +185,12 @@ describe('UIS Tier 1 Button', () => {
 });
 
 describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
+  const fieldDescriptionEl = (control: Element): HTMLElement | null =>
+    control.closest('[data-slot="field"]')?.querySelector('[data-slot="field-description"][id]') ??
+    null;
+  const fieldErrorEl = (control: Element): HTMLElement | null =>
+    control.closest('[data-slot="field"]')?.querySelector('[data-slot="field-error"][id]') ?? null;
+
   it('wires label, merged aria-describedby, and aria-invalid onto Input', () => {
     const { getByLabelText, getByRole } = render(
       h(
@@ -204,13 +210,46 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     const input = getByLabelText('Title') as HTMLInputElement;
     assert.equal(input.id, 'album-title');
     assert.equal(input.getAttribute('aria-invalid'), 'true');
+    const errEl = getByRole('alert');
+    const descEl = fieldDescriptionEl(input);
+    assert.ok(errEl.id && errEl.id !== 'album-title-error');
+    assert.ok(descEl?.id && descEl.id !== 'album-title-description');
     const describedBy = input.getAttribute('aria-describedby') ?? '';
-    assert.deepEqual(describedBy.split(' '), [
-      'external-help',
-      'album-title-error',
-      'album-title-description',
-    ]);
-    assert.equal(getByRole('alert').textContent, 'Title is required');
+    assert.deepEqual(describedBy.split(' '), ['external-help', errEl.id, descEl!.id]);
+    assert.equal(errEl.textContent, 'Title is required');
+  });
+
+  it('does not collide generated slot IDs with sibling fields whose control ID uses -error or -description', () => {
+    const { getByLabelText, getByRole } = render(
+      h(
+        'div',
+        null,
+        h(
+          Field,
+          { id: 'user', error: 'User invalid' },
+          h(FieldLabel, null, 'Username'),
+          h(FieldControl, null, h(Input)),
+          h(FieldDescription, null, 'Enter account name'),
+          h(FieldError),
+        ),
+        h(
+          Field,
+          null,
+          h(FieldLabel, null, 'User error contact'),
+          h(FieldControl, null, h(Input, { id: 'user-error' })),
+        ),
+      ),
+    );
+    const firstInput = getByLabelText('Username');
+    const secondInput = getByLabelText('User error contact');
+    const firstAlert = getByRole('alert');
+    const firstDesc = fieldDescriptionEl(firstInput);
+    assert.equal(firstInput.id, 'user');
+    assert.equal(secondInput.id, 'user-error');
+    assert.notEqual(firstAlert.id, 'user-error');
+    assert.notEqual(firstDesc?.id, 'user-description');
+    assert.equal(document.querySelectorAll('#user-error').length, 1);
+    assert.equal(firstInput.getAttribute('aria-describedby'), `${firstAlert.id} ${firstDesc!.id}`);
   });
 
   it('preserves caller-supplied IDs on FieldControl, FieldDescription, and FieldError', () => {
@@ -256,7 +295,9 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     );
     const input = getByLabelText('Count') as HTMLInputElement;
     assert.equal(input.getAttribute('aria-invalid'), 'true');
-    assert.equal(input.getAttribute('aria-describedby'), 'num-err-error');
+    const numAlertId = getByRole('alert').id;
+    assert.match(numAlertId, /-error$/);
+    assert.equal(input.getAttribute('aria-describedby'), numAlertId);
     assert.equal(getByRole('alert').textContent, '0');
 
     rerender(
@@ -270,8 +311,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       ),
     );
     assert.equal(getByRole('alert').textContent, 'Fallback error');
-    assert.equal(input.getAttribute('aria-describedby'), 'num-err-error');
-    assert.equal(document.getElementById('num-err-description')?.outerHTML ?? null, null);
+    assert.equal(input.getAttribute('aria-describedby'), numAlertId);
+    assert.equal(fieldDescriptionEl(input)?.outerHTML ?? null, null);
 
     rerender(
       h(
@@ -284,7 +325,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       ),
     );
     assert.equal(getByRole('alert').textContent, 'Fallback error');
-    assert.equal(document.getElementById('num-err-description')?.outerHTML ?? null, null);
+    assert.equal(fieldDescriptionEl(input)?.outerHTML ?? null, null);
 
     rerender(
       h(
@@ -308,7 +349,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       ),
     );
     assert.equal(getByRole('alert').textContent, 'Fallback error');
-    assert.equal(document.getElementById('num-err-description')?.outerHTML ?? null, null);
+    assert.equal(fieldDescriptionEl(input)?.outerHTML ?? null, null);
 
     function* textGenerator(text: string): Generator<string> {
       yield text;
@@ -325,7 +366,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         h(FieldError, null, textGenerator('Generated error')),
       ),
     );
-    assert.equal(document.getElementById('num-err-description')?.textContent, 'Generated hint');
+    assert.equal(fieldDescriptionEl(input)?.textContent, 'Generated hint');
     assert.equal(getByRole('alert').textContent, 'Generated error');
 
     rerender(
@@ -338,7 +379,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         h(FieldError, null, emptyGenerator()),
       ),
     );
-    assert.equal(document.getElementById('num-err-description')?.outerHTML ?? null, null);
+    assert.equal(fieldDescriptionEl(input)?.outerHTML ?? null, null);
     assert.equal(getByRole('alert').textContent, 'Fallback error');
 
     const wrappedDesc = { [Symbol.iterator]: () => textGenerator('Wrapped hint') };
@@ -357,7 +398,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         ),
       ),
     );
-    assert.equal(document.getElementById('num-err-description')?.textContent, 'Wrapped hint');
+    assert.equal(fieldDescriptionEl(getByLabelText('Count'))?.textContent, 'Wrapped hint');
     assert.equal(getByRole('alert').textContent, 'Wrapped error');
 
     function callableIterable(text: string): Iterable<string> {
@@ -386,7 +427,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         ),
       ),
     );
-    assert.equal(document.getElementById('num-err-description')?.textContent, 'Callable hint');
+    assert.equal(fieldDescriptionEl(getByLabelText('Count'))?.textContent, 'Callable hint');
     assert.equal(getByRole('alert').textContent, 'Callable error');
 
     let currentHint: string | null = 'Old hint';
@@ -433,14 +474,14 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     };
     renderReusable('Old hint', 'Name is required');
     const liveInput = getByLabelText('Count') as HTMLInputElement;
-    assert.equal(document.getElementById('num-err-description')?.textContent, 'Old hint');
+    assert.equal(fieldDescriptionEl(liveInput)?.textContent, 'Old hint');
     assert.equal(getByRole('alert').textContent, 'Name is required');
     assert.equal(liveInput.getAttribute('aria-invalid'), 'true');
     renderReusable('New hint', 'Updated error');
-    assert.equal(document.getElementById('num-err-description')?.textContent, 'New hint');
+    assert.equal(fieldDescriptionEl(liveInput)?.textContent, 'New hint');
     assert.equal(getByRole('alert').textContent, 'Updated error');
     renderReusable(null, null);
-    assert.equal(document.getElementById('num-err-description')?.outerHTML ?? null, null);
+    assert.equal(fieldDescriptionEl(liveInput)?.outerHTML ?? null, null);
     assert.equal(queryByRole('alert')?.outerHTML ?? null, null);
     assert.equal(liveInput.hasAttribute('aria-invalid'), false);
     assert.equal(liveInput.hasAttribute('aria-describedby'), false);
@@ -490,13 +531,16 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     };
     renderOncePerUpdate('Once hint', 'Once error');
     const onceInput = getByLabelText('Once count');
-    assert.equal(document.getElementById('once-err-description')?.textContent, 'Once hint');
+    assert.equal(fieldDescriptionEl(onceInput)?.textContent, 'Once hint');
     assert.equal(getByRole('alert').textContent, 'Once error');
     assert.equal(onceInput.getAttribute('aria-invalid'), 'true');
-    assert.equal(onceInput.getAttribute('aria-describedby'), 'once-err-error once-err-description');
+    assert.equal(
+      onceInput.getAttribute('aria-describedby'),
+      `${getByRole('alert').id} ${fieldDescriptionEl(onceInput)!.id}`,
+    );
 
     renderOncePerUpdate(null, null);
-    assert.equal(document.getElementById('once-err-description')?.outerHTML ?? null, null);
+    assert.equal(fieldDescriptionEl(onceInput)?.outerHTML ?? null, null);
     assert.equal(queryByRole('alert')?.outerHTML ?? null, null);
     assert.equal(onceInput.hasAttribute('aria-invalid'), false);
     assert.equal(onceInput.hasAttribute('aria-describedby'), false);
@@ -520,12 +564,14 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       ),
     );
     const customMountInput = customMount.getByLabelText('Custom control');
-    assert.equal(document.getElementById('custom-mount-description')?.textContent, 'Mount hint');
-    assert.equal(customMount.getByRole('alert').textContent, 'Mount error');
+    const customMountDesc = fieldDescriptionEl(customMountInput);
+    const customMountAlert = customMount.getByRole('alert');
+    assert.equal(customMountDesc?.textContent, 'Mount hint');
+    assert.equal(customMountAlert.textContent, 'Mount error');
     assert.equal(customMountInput.getAttribute('aria-invalid'), 'true');
     assert.equal(
       customMountInput.getAttribute('aria-describedby'),
-      'custom-mount-error custom-mount-description',
+      `${customMountAlert.id} ${customMountDesc!.id}`,
     );
 
     // Keeping a FieldDescription element stable while updating only the enclosing Field's
@@ -543,8 +589,11 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       );
       const stableView = render(useStrict ? h(StrictMode, null, stableInitial) : stableInitial);
       const reusedInput = stableView.getByLabelText('Reused field');
-      assert.equal(document.getElementById('field-a-description')?.textContent, 'Stable hint');
-      assert.equal(reusedInput.getAttribute('aria-describedby'), 'field-a-description');
+      assert.equal(fieldDescriptionEl(reusedInput)?.textContent, 'Stable hint');
+      assert.equal(
+        reusedInput.getAttribute('aria-describedby'),
+        fieldDescriptionEl(reusedInput)!.id,
+      );
 
       const withFieldError = h(
         Field,
@@ -555,11 +604,11 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         h(FieldError),
       );
       stableView.rerender(useStrict ? h(StrictMode, null, withFieldError) : withFieldError);
-      assert.equal(document.getElementById('field-b-description')?.textContent, 'Stable hint');
+      assert.equal(fieldDescriptionEl(reusedInput)?.textContent, 'Stable hint');
       assert.equal(stableView.getByRole('alert').textContent, 'Field error');
       assert.equal(
         reusedInput.getAttribute('aria-describedby'),
-        'field-b-error field-b-description',
+        `${stableView.getByRole('alert').id} ${fieldDescriptionEl(reusedInput)!.id}`,
       );
 
       const clearedTree = h(
@@ -571,8 +620,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         h(FieldError, null, null),
       );
       stableView.rerender(useStrict ? h(StrictMode, null, clearedTree) : clearedTree);
-      assert.equal(document.getElementById('field-b-description')?.outerHTML ?? null, null);
-      assert.equal(document.getElementById('field-c-description')?.outerHTML ?? null, null);
+      assert.equal(fieldDescriptionEl(reusedInput)?.outerHTML ?? null, null);
       assert.equal(stableView.queryByRole('alert')?.outerHTML ?? null, null);
       assert.equal(reusedInput.hasAttribute('aria-invalid'), false);
       assert.equal(reusedInput.hasAttribute('aria-describedby'), false);
@@ -596,10 +644,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
 
       cleanup();
       const remountView = render(wrapTree(reusedFieldEl));
-      assert.equal(
-        document.getElementById('remount-field-description')?.textContent,
-        'Mount 1 hint',
-      );
+      const remountedFirstInput = remountView.getByLabelText('Remount field');
+      assert.equal(fieldDescriptionEl(remountedFirstInput)?.textContent, 'Mount 1 hint');
       assert.equal(remountView.getByRole('alert').textContent, 'Mount 1 error');
 
       remountView.rerender(wrapTree(null));
@@ -607,7 +653,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       remountErr.set(null);
       remountView.rerender(wrapTree(reusedFieldEl));
       const remountInput = remountView.getByLabelText('Remount field');
-      assert.equal(document.getElementById('remount-field-description')?.outerHTML ?? null, null);
+      assert.equal(fieldDescriptionEl(remountInput)?.outerHTML ?? null, null);
       assert.equal(remountView.queryByRole('alert')?.outerHTML ?? null, null);
       assert.equal(remountInput.hasAttribute('aria-invalid'), false);
       assert.equal(remountInput.hasAttribute('aria-describedby'), false);
@@ -655,7 +701,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         ),
       );
       const suspInput = suspView.getByLabelText('Susp field');
-      assert.equal(document.getElementById('susp-field-description')?.outerHTML ?? null, null);
+      assert.equal(fieldDescriptionEl(suspInput)?.outerHTML ?? null, null);
       assert.equal(suspView.queryByRole('alert')?.outerHTML ?? null, null);
       assert.equal(suspInput.hasAttribute('aria-invalid'), false);
       assert.equal(suspInput.hasAttribute('aria-describedby'), false);
@@ -676,21 +722,21 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         h(FieldError, null, keyedErr.iterable),
       );
       const swapView = render(wrapTree(h('section', { key: 'old' }, keyedFieldEl)));
-      assert.equal(document.getElementById('keyed-field-description')?.textContent, 'Keyed hint');
+      const swapInputOld = swapView.getByLabelText('Keyed field');
+      assert.equal(fieldDescriptionEl(swapInputOld)?.textContent, 'Keyed hint');
       assert.equal(swapView.getByRole('alert').textContent, 'Keyed error');
       keyedHint.set('Fresh keyed hint');
       keyedErr.set('Fresh keyed error');
       swapView.rerender(wrapTree(h('section', { key: 'new' }, keyedFieldEl)));
       const swapInput = swapView.getByLabelText('Keyed field');
-      assert.equal(
-        document.getElementById('keyed-field-description')?.textContent,
-        'Fresh keyed hint',
-      );
-      assert.equal(swapView.getByRole('alert').textContent, 'Fresh keyed error');
+      const freshDescEl = fieldDescriptionEl(swapInput);
+      const freshAlertEl = swapView.getByRole('alert');
+      assert.equal(freshDescEl?.textContent, 'Fresh keyed hint');
+      assert.equal(freshAlertEl.textContent, 'Fresh keyed error');
       assert.equal(swapInput.getAttribute('aria-invalid'), 'true');
       assert.equal(
         swapInput.getAttribute('aria-describedby'),
-        'keyed-field-error keyed-field-description',
+        `${freshAlertEl.id} ${freshDescEl!.id}`,
       );
 
       // Late-mounted feedback revealed after Field commits must still clear or refresh on keyed remount
@@ -713,39 +759,35 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         h(LateDesc),
       );
       const lateView = render(wrapTree(h('section', { key: 'old' }, lateFieldEl)));
-      assert.equal(document.getElementById('late-field-description')?.outerHTML ?? null, null);
+      const lateInputFirst = lateView.getByLabelText('Late field');
+      assert.equal(fieldDescriptionEl(lateInputFirst)?.outerHTML ?? null, null);
       lateHint.set('Late hint');
       await act(async () => {
         revealFeedback(true);
       });
-      assert.equal(document.getElementById('late-field-description')?.textContent, 'Late hint');
+      assert.equal(fieldDescriptionEl(lateInputFirst)?.textContent, 'Late hint');
       nextDefaultShown = true;
       lateHint.set(null);
       lateView.rerender(wrapTree(h('section', { key: 'new' }, lateFieldEl)));
       const lateInput = lateView.getByLabelText('Late field');
-      assert.equal(document.getElementById('late-field-description')?.outerHTML ?? null, null);
+      assert.equal(fieldDescriptionEl(lateInput)?.outerHTML ?? null, null);
       assert.equal(lateInput.hasAttribute('aria-describedby'), false);
       lateHint.set('Fresh late hint');
       lateView.rerender(wrapTree(h('section', { key: 'newest' }, lateFieldEl)));
-      assert.equal(
-        document.getElementById('late-field-description')?.textContent,
-        'Fresh late hint',
-      );
+      const newestLateInput = lateView.getByLabelText('Late field');
+      assert.equal(fieldDescriptionEl(newestLateInput)?.textContent, 'Fresh late hint');
 
       // Hiding a stable FieldDescription inside an already-mounted Field, changing the iterable,
       // and showing it again must read fresh content instead of replaying the unmounted render.
       await act(async () => {
         revealFeedback(false);
       });
-      assert.equal(document.getElementById('late-field-description')?.outerHTML ?? null, null);
+      assert.equal(fieldDescriptionEl(newestLateInput)?.outerHTML ?? null, null);
       lateHint.set('Updated while mounted');
       await act(async () => {
         revealFeedback(true);
       });
-      assert.equal(
-        document.getElementById('late-field-description')?.textContent,
-        'Updated while mounted',
-      );
+      assert.equal(fieldDescriptionEl(newestLateInput)?.textContent, 'Updated while mounted');
 
       cleanup();
       const selfHintState = { val: 'Self hint' as string | null, done: false };
@@ -839,12 +881,14 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         await retryPromise;
       });
       const retryInput = retryView.getByLabelText('Retry field');
-      assert.equal(document.getElementById('retry-field-description')?.textContent, 'Retry hint');
-      assert.equal(retryView.getByRole('alert').textContent, 'Retry error');
+      const retryDesc = fieldDescriptionEl(retryInput);
+      const retryAlert = retryView.getByRole('alert');
+      assert.equal(retryDesc?.textContent, 'Retry hint');
+      assert.equal(retryAlert.textContent, 'Retry error');
       assert.equal(retryInput.getAttribute('aria-invalid'), 'true');
       assert.equal(
         retryInput.getAttribute('aria-describedby'),
-        'retry-field-error retry-field-description',
+        `${retryAlert.id} ${retryDesc!.id}`,
       );
 
       // Promise children resolving to null must leave aria-invalid unset and render no alert;
@@ -889,13 +933,14 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         await asyncTextErr;
       });
       const asyncNullInput = asyncView.getByLabelText('Async null');
-      assert.equal(document.getElementById('async-null-error')?.outerHTML ?? null, null);
+      assert.equal(fieldErrorEl(asyncNullInput)?.outerHTML ?? null, null);
       assert.equal(asyncNullInput.hasAttribute('aria-invalid'), false);
       assert.equal(asyncNullInput.hasAttribute('aria-describedby'), false);
       const asyncTextInput = asyncView.getByLabelText('Async text');
-      assert.equal(document.getElementById('async-text-error')?.textContent, 'Async failure');
+      const asyncAlert = fieldErrorEl(asyncTextInput);
+      assert.equal(asyncAlert?.textContent, 'Async failure');
       assert.equal(asyncTextInput.getAttribute('aria-invalid'), 'true');
-      assert.equal(asyncTextInput.getAttribute('aria-describedby'), 'async-text-error');
+      assert.equal(asyncTextInput.getAttribute('aria-describedby'), asyncAlert!.id);
 
       // Replacing an uncommitted suspended Field with a keyed replacement reusing the same JSX
       // element must clear discarded feedback when emptied and display fresh feedback when non-empty.
@@ -926,7 +971,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       suspSwapErr.set(null);
       suspSwapView.rerender(wrapTree(h('section', { key: 'empty-new' }, suspSwapFieldEl)));
       const emptySwapInput = suspSwapView.getByLabelText('Susp swap');
-      assert.equal(document.getElementById('susp-swap-description')?.outerHTML ?? null, null);
+      assert.equal(fieldDescriptionEl(emptySwapInput)?.outerHTML ?? null, null);
       assert.equal(suspSwapView.queryByRole('alert')?.outerHTML ?? null, null);
       assert.equal(emptySwapInput.hasAttribute('aria-invalid'), false);
       assert.equal(emptySwapInput.hasAttribute('aria-describedby'), false);
@@ -934,7 +979,10 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       suspSwapHint.set('Fresh hint');
       suspSwapErr.set('Fresh error');
       suspSwapView.rerender(wrapTree(h('section', { key: 'fresh-new' }, suspSwapFieldEl)));
-      assert.equal(document.getElementById('susp-swap-description')?.textContent, 'Fresh hint');
+      assert.equal(
+        fieldDescriptionEl(suspSwapView.getByLabelText('Susp swap'))?.textContent,
+        'Fresh hint',
+      );
       assert.equal(suspSwapView.getByRole('alert').textContent, 'Fresh error');
 
       // A suspended startTransition updating FieldDescription with a new generator must preserve
@@ -979,7 +1027,9 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       const transitionView = render(
         wrapTree(h(Suspense, { fallback: h('div', null, 'Waiting') }, h(TransitionHarness))),
       );
-      assert.equal(document.getElementById('first-description')?.textContent, 'Committed hint');
+      const firstTransitionInput = transitionView.getByLabelText('Transition field');
+      const stableDescId = fieldDescriptionEl(firstTransitionInput)!.id;
+      assert.equal(fieldDescriptionEl(firstTransitionInput)?.textContent, 'Committed hint');
       await act(async () => {
         startTransition(() => {
           setTransitionState({ suspendSibling: true, hintNode: speculativeGen });
@@ -989,15 +1039,16 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         setUrgentId('renamed');
       });
       const renamedInput = transitionView.getByLabelText('Transition field');
-      assert.equal(document.getElementById('renamed-description')?.textContent, 'Committed hint');
-      assert.equal(renamedInput.getAttribute('aria-describedby'), 'renamed-description');
+      assert.equal(renamedInput.id, 'renamed');
+      assert.equal(fieldDescriptionEl(renamedInput)?.textContent, 'Committed hint');
+      assert.equal(renamedInput.getAttribute('aria-describedby'), stableDescId);
       transitionSuspReady = true;
       await act(async () => {
         resolveTransitionSusp();
         await transitionSuspPromise;
       });
-      assert.equal(document.getElementById('renamed-description')?.textContent, 'Speculative hint');
-      assert.equal(renamedInput.getAttribute('aria-describedby'), 'renamed-description');
+      assert.equal(fieldDescriptionEl(renamedInput)?.textContent, 'Speculative hint');
+      assert.equal(renamedInput.getAttribute('aria-describedby'), stableDescId);
 
       // Composite child components inside FieldError and FieldDescription that initially return
       // null, later render text via internal state, and clear back to null must keep ARIA state synced.
@@ -1028,8 +1079,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       );
       const inlineInput = inlineView.getByLabelText('Inline field');
       assert.equal(inlineView.queryByRole('alert')?.outerHTML ?? null, null);
-      assert.equal(document.getElementById('inline-comp-error')?.outerHTML ?? null, null);
-      assert.equal(document.getElementById('inline-comp-description')?.outerHTML ?? null, null);
+      assert.equal(fieldErrorEl(inlineInput)?.outerHTML ?? null, null);
+      assert.equal(fieldDescriptionEl(inlineInput)?.outerHTML ?? null, null);
       assert.equal(inlineInput.hasAttribute('aria-invalid'), false);
       assert.equal(inlineInput.hasAttribute('aria-describedby'), false);
 
@@ -1037,21 +1088,20 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         setInlineHintState('Live hint');
         setInlineErrState('Live error');
       });
-      assert.equal(inlineView.getByRole('alert').textContent, 'Live error');
-      assert.equal(document.getElementById('inline-comp-description')?.textContent, 'Live hint');
+      const liveAlert = inlineView.getByRole('alert');
+      const liveDesc = fieldDescriptionEl(inlineInput);
+      assert.equal(liveAlert.textContent, 'Live error');
+      assert.equal(liveDesc?.textContent, 'Live hint');
       assert.equal(inlineInput.getAttribute('aria-invalid'), 'true');
-      assert.equal(
-        inlineInput.getAttribute('aria-describedby'),
-        'inline-comp-error inline-comp-description',
-      );
+      assert.equal(inlineInput.getAttribute('aria-describedby'), `${liveAlert.id} ${liveDesc!.id}`);
 
       await act(async () => {
         setInlineHintState(null);
         setInlineErrState(null);
       });
       assert.equal(inlineView.queryByRole('alert')?.outerHTML ?? null, null);
-      assert.equal(document.getElementById('inline-comp-error')?.outerHTML ?? null, null);
-      assert.equal(document.getElementById('inline-comp-description')?.outerHTML ?? null, null);
+      assert.equal(fieldErrorEl(inlineInput)?.outerHTML ?? null, null);
+      assert.equal(fieldDescriptionEl(inlineInput)?.outerHTML ?? null, null);
       assert.equal(inlineInput.hasAttribute('aria-invalid'), false);
       assert.equal(inlineInput.hasAttribute('aria-describedby'), false);
 
@@ -2023,10 +2073,13 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       assert.equal(spoofSetCalls, 1);
       assert.equal(protoSetCalls, 1);
       assert.equal(
-        document.getElementById('vm-deep-field-error')?.textContent,
+        fieldErrorEl(wrappedRetryView.getByLabelText('VM deep'))?.textContent,
         'Deep VM error + Spoof-tag self error + Proto-Set self error',
       );
-      assert.equal(document.getElementById('vm-set-field-error')?.outerHTML ?? null, null);
+      assert.equal(
+        fieldErrorEl(wrappedRetryView.getByLabelText('VM set'))?.outerHTML ?? null,
+        null,
+      );
 
       // Sibling empty FieldError / FieldDescription slots must not wipe visible sibling registrations,
       // and block children (such as `<div>`) must switch outer tag from `<p>` to `<div>`.
@@ -2074,16 +2127,18 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         ),
       );
       const multiDefaultInput = wrappedRetryView.getByLabelText('Multi default');
+      const multiFieldRoot = multiDefaultInput.closest('[data-slot="field"]')!;
+      const multiDescs = multiFieldRoot.querySelectorAll('[data-slot="field-description"]');
+      const multiErrs = multiFieldRoot.querySelectorAll('[data-slot="field-error"]');
+      const multiDesc1 = multiDescs[0]!.id;
+      const multiErr1 = multiErrs[0]!.id;
       assert.equal(
         multiDefaultInput.getAttribute('aria-describedby'),
-        'multi-default-error multi-default-error-2 multi-default-description multi-default-description-2',
+        `${multiErr1} ${multiErr1}-2 ${multiDesc1} ${multiDesc1}-2`,
       );
-      assert.equal(document.getElementById('multi-default-error')?.tagName, 'DIV');
-      assert.equal(document.getElementById('multi-default-error-2')?.textContent, 'Second err');
-      assert.equal(
-        document.getElementById('multi-default-description-2')?.textContent,
-        'Second hint',
-      );
+      assert.equal(multiErrs[0]?.tagName, 'DIV');
+      assert.equal(document.getElementById(`${multiErr1}-2`)?.textContent, 'Second err');
+      assert.equal(document.getElementById(`${multiDesc1}-2`)?.textContent, 'Second hint');
       await act(async () => {
         dismissBlock();
       });
@@ -2093,9 +2148,9 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       );
       assert.equal(
         multiDefaultInput.getAttribute('aria-describedby'),
-        'multi-default-error multi-default-description multi-default-description-2',
+        `${multiErr1} ${multiDesc1} ${multiDesc1}-2`,
       );
-      assert.equal(document.getElementById('multi-default-error')?.textContent, 'Second err');
+      assert.equal(document.getElementById(multiErr1)?.textContent, 'Second err');
 
       // Custom iterables work without ES2022 `Object.hasOwn` (Chromium 79), duplicate generator
       // references in a single render are not replayed twice, explicit cross-slot IDs avoid
@@ -2103,6 +2158,22 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       const savedHasOwn = Object.hasOwn;
       Object.defineProperty(Object, 'hasOwn', { value: undefined, configurable: true });
       try {
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              Field,
+              { id: 'name-collide' },
+              h(FieldLabel, null, 'Collide'),
+              h(FieldControl, null, h(Input)),
+              h(FieldDescription, null, 'Base'),
+              h(FieldError, null, 'Base err'),
+            ),
+          ),
+        );
+        const collideBaseErrId = wrappedRetryView.getByRole('alert').id;
+        const collideBaseDescId = fieldDescriptionEl(
+          wrappedRetryView.getByLabelText('Collide'),
+        )!.id;
         const customGenObj = {
           *[Symbol.iterator]() {
             yield 'Chromium 79 iterable hint';
@@ -2117,7 +2188,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               { id: 'name-collide' },
               h(FieldLabel, null, 'Collide'),
               h(FieldControl, null, h(Input)),
-              h(FieldDescription, { id: 'name-collide-error' }, customGenObj),
+              h(FieldDescription, { id: collideBaseErrId }, customGenObj),
               h(FieldDescription, null, [dupGen, dupGen]),
               h(
                 FieldError,
@@ -2134,22 +2205,19 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         );
         const collideInput = wrappedRetryView.getByLabelText('Collide');
         assert.equal(
-          document.getElementById('name-collide-error')?.textContent,
+          document.getElementById(collideBaseErrId)?.textContent,
           'Chromium 79 iterable hint',
         );
-        assert.equal(
-          document.getElementById('name-collide-description')?.textContent,
-          'Single hint',
-        );
+        assert.equal(document.getElementById(collideBaseDescId)?.textContent, 'Single hint');
         const collideAlert = wrappedRetryView.getByRole('alert');
         assert.equal(collideAlert.tagName, 'DIV');
-        assert.equal(collideAlert.id, 'name-collide-error-2');
+        assert.equal(collideAlert.id, `${collideBaseErrId}-2`);
         const describedByTokens = (collideInput.getAttribute('aria-describedby') ?? '').split(' ');
-        assert.equal(describedByTokens[0], 'name-collide-error-2');
+        assert.equal(describedByTokens[0], `${collideBaseErrId}-2`);
         assert.deepEqual([...describedByTokens].sort(), [
-          'name-collide-description',
-          'name-collide-error',
-          'name-collide-error-2',
+          collideBaseDescId,
+          collideBaseErrId,
+          `${collideBaseErrId}-2`,
         ]);
 
         wrappedRetryView.rerender(
@@ -2303,18 +2371,21 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
             'true',
           );
           assert.equal(
-            document.getElementById('live-ext-field-error')?.textContent,
+            fieldErrorEl(wrappedRetryView.getByLabelText('Live ext field'))?.textContent,
             'Initial fallback',
           );
           await act(async () => {
             liveTarget.textContent = 'Live external name';
           });
-          assert.equal(document.getElementById('live-ext-field-error')?.textContent, '');
+          assert.equal(
+            fieldErrorEl(wrappedRetryView.getByLabelText('Live ext field'))?.textContent,
+            '',
+          );
           await act(async () => {
             liveTarget.remove();
           });
           assert.equal(
-            document.getElementById('live-ext-field-error')?.textContent,
+            fieldErrorEl(wrappedRetryView.getByLabelText('Live ext field'))?.textContent,
             'Initial fallback',
           );
           await act(async () => {
@@ -2326,12 +2397,15 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
             section.appendChild(lateTarget);
             liveArena.appendChild(section);
           });
-          assert.equal(document.getElementById('live-ext-field-error')?.textContent, '');
+          assert.equal(
+            fieldErrorEl(wrappedRetryView.getByLabelText('Live ext field'))?.textContent,
+            '',
+          );
           await act(async () => {
             document.getElementById('late-ext-section')!.remove();
           });
           assert.equal(
-            document.getElementById('live-ext-field-error')?.textContent,
+            fieldErrorEl(wrappedRetryView.getByLabelText('Live ext field'))?.textContent,
             'Initial fallback',
           );
         } finally {
@@ -2448,7 +2522,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   h(FieldControl, null, h(Input)),
                   h(
                     FieldDescription,
-                    null,
+                    { id: 'recip-desc-slot' },
                     h('span', { role: 'img', 'aria-labelledby': 'recip-err-slot' }),
                   ),
                 ),
@@ -2463,7 +2537,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                     h('span', {
                       hidden: true,
                       role: 'img',
-                      'aria-labelledby': 'recip-desc-field-description',
+                      'aria-labelledby': 'recip-desc-slot',
                     }),
                   ),
                 ),
@@ -2474,7 +2548,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   h(FieldControl, null, h(Input)),
                   h(
                     FieldDescription,
-                    null,
+                    { id: 'recip-vis-desc-slot' },
                     h('span', { role: 'img', 'aria-labelledby': 'recip-vis-err-slot' }),
                   ),
                 ),
@@ -2488,7 +2562,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                     { id: 'recip-vis-err-slot' },
                     h('span', {
                       role: 'img',
-                      'aria-labelledby': 'recip-vis-desc-field-description',
+                      'aria-labelledby': 'recip-vis-desc-slot',
                     }),
                   ),
                 ),
@@ -2500,7 +2574,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   h(FieldDescription, null, 'First hint'),
                   h(
                     FieldDescription,
-                    null,
+                    { id: 'probe-2desc-slot-2' },
                     h('span', { role: 'img', 'aria-labelledby': 'probe-2desc-err-slot' }),
                   ),
                 ),
@@ -2514,7 +2588,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                     { id: 'probe-2desc-err-slot' },
                     h('span', {
                       role: 'img',
-                      'aria-labelledby': 'probe-2desc-field-description-2',
+                      'aria-labelledby': 'probe-2desc-slot-2',
                     }),
                   ),
                 ),
@@ -2525,7 +2599,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   h(FieldControl, null, h(Input)),
                   h(
                     FieldDescription,
-                    null,
+                    { id: 'recip-css-inv-slot' },
                     h('span', { role: 'img', 'aria-labelledby': 'recip-css-inv-err-slot' }),
                   ),
                 ),
@@ -2540,37 +2614,21 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                     h('span', {
                       style: { visibility: 'hidden' },
                       role: 'img',
-                      'aria-labelledby': 'recip-css-inv-field-description',
+                      'aria-labelledby': 'recip-css-inv-slot',
                     }),
-                  ),
-                ),
-                h(
-                  Field,
-                  { id: 'dup-target-err-field', error: 'Dup target fallback' },
-                  h(FieldLabel, null, 'Dup target err field'),
-                  h(FieldControl, null, h(Input)),
-                  h(
-                    FieldError,
-                    null,
-                    h('span', { role: 'img', 'aria-labelledby': 'dup-target-err-field-error-2' }),
-                  ),
-                  h(
-                    FieldError,
-                    null,
-                    h('span', { role: 'img', 'aria-labelledby': 'dup-target-err-field-error-2' }),
                   ),
                 ),
               ),
             ),
           );
           assert.equal(
-            document.getElementById('css-visible-field-error')?.textContent,
+            fieldErrorEl(wrappedRetryView.getByLabelText('CSS visible field'))?.textContent,
             'CSS override fallback',
           );
           assert.ok(
-            document
-              .getElementById('self-slot-hidden-field-error')
-              ?.textContent?.endsWith('Self-slot fallback'),
+            fieldErrorEl(
+              wrappedRetryView.getByLabelText('Self slot hidden field'),
+            )?.textContent?.endsWith('Self-slot fallback'),
           );
           assert.equal(
             document.getElementById('self-ref-slot-error')?.textContent,
@@ -2586,7 +2644,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           );
           assert.equal(
             wrappedRetryView.getByLabelText('Recip desc field').getAttribute('aria-describedby'),
-            'recip-desc-field-description',
+            'recip-desc-slot',
           );
           assert.equal(
             wrappedRetryView
@@ -2598,9 +2656,12 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
             document.getElementById('recip-vis-err-slot')?.textContent,
             'Recip visible fallback',
           );
+          const probe2DescFirstId = fieldDescriptionEl(
+            wrappedRetryView.getByLabelText('Probe 2desc field'),
+          )!.id;
           assert.equal(
             wrappedRetryView.getByLabelText('Probe 2desc field').getAttribute('aria-describedby'),
-            'probe-2desc-field-description',
+            probe2DescFirstId,
           );
           assert.equal(
             document.getElementById('probe-2desc-err-slot')?.textContent,
@@ -2608,40 +2669,79 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           );
           assert.equal(
             wrappedRetryView.getByLabelText('Recip CSS inv field').getAttribute('aria-describedby'),
-            'recip-css-inv-field-description',
+            'recip-css-inv-slot',
           );
-          assert.equal(
-            wrappedRetryView
-              .getByLabelText('Dup target err field')
-              .getAttribute('aria-describedby'),
-            'dup-target-err-field-error dup-target-err-field-error-2',
-          );
-          assert.equal(
-            document.getElementById('dup-target-err-field-error-2')?.textContent,
-            'Dup target fallback',
-          );
-          assert.equal(document.getElementById('move-ext-field-error')?.textContent, '');
+          const moveErrEl = fieldErrorEl(wrappedRetryView.getByLabelText('Move ext field'))!;
+          assert.equal(moveErrEl.textContent, '');
           await act(async () => {
             const movedSection = document.createElement('section');
             movedSection.id = 'move-dst-section';
             movedSection.appendChild(moveTarget);
             moveDst.appendChild(movedSection);
           });
-          assert.equal(document.getElementById('move-ext-field-error')?.textContent, '');
+          assert.equal(moveErrEl.textContent, '');
           await act(async () => {
             document.getElementById('move-dst-section')!.remove();
           });
-          assert.equal(
-            document.getElementById('move-ext-field-error')?.textContent,
-            'Move fallback',
-          );
+          assert.equal(moveErrEl.textContent, 'Move fallback');
         } finally {
           moveArena.remove();
           visOverrideStyle.remove();
         }
 
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              Field,
+              { id: 'dup-target-err-field', error: 'Dup target fallback' },
+              h(FieldLabel, null, 'Dup target err field'),
+              h(FieldControl, null, h(Input)),
+              h(FieldError, null, 'Seed err 1'),
+              h(FieldError, null, 'Seed err 2'),
+            ),
+          ),
+        );
+        const dupFieldInput = wrappedRetryView.getByLabelText('Dup target err field');
+        const dupErrIds = (dupFieldInput.getAttribute('aria-describedby') ?? '').split(' ');
+        assert.equal(dupErrIds.length, 2);
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              Field,
+              { id: 'dup-target-err-field', error: 'Dup target fallback' },
+              h(FieldLabel, null, 'Dup target err field'),
+              h(FieldControl, null, h(Input)),
+              h(FieldError, null, h('span', { role: 'img', 'aria-labelledby': dupErrIds[1] })),
+              h(FieldError, null, h('span', { role: 'img', 'aria-labelledby': dupErrIds[1] })),
+            ),
+          ),
+        );
+        assert.equal(
+          wrappedRetryView.getByLabelText('Dup target err field').getAttribute('aria-describedby'),
+          `${dupErrIds[0]} ${dupErrIds[1]}`,
+        );
+        assert.equal(document.getElementById(dupErrIds[1]!)?.textContent, 'Dup target fallback');
+
         // Moving an inline error reference between two keyed slots must not trigger an
         // anti-phase description ID ping-pong loop when descriptions lose and regain IDs.
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              Field,
+              { id: 'osc-swap', error: 'fallback' },
+              h(FieldLabel, null, 'Osc swap'),
+              h(FieldControl, null, h(Input)),
+              h(FieldDescription, { key: 'd1' }, 'Seed desc 1'),
+              h(FieldDescription, { key: 'd2' }, 'Seed desc 2'),
+              h(FieldError, { key: 'e1' }, 'Seed err 1'),
+              h(FieldError, { key: 'e2' }, 'Seed err 2'),
+            ),
+          ),
+        );
+        const oscInput = wrappedRetryView.getByLabelText('Osc swap');
+        const [oscErr1Id, oscErr2Id, oscDesc1Id] = (
+          oscInput.getAttribute('aria-describedby') ?? ''
+        ).split(' ');
         const buildOscProbe = (errors: [string, string]) =>
           wrapTree(
             h(
@@ -2652,12 +2752,12 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               h(
                 FieldDescription,
                 { key: 'd1' },
-                h('span', { role: 'img', 'aria-labelledby': 'osc-swap-error-2' }),
+                h('span', { role: 'img', 'aria-labelledby': oscErr2Id }),
               ),
               h(
                 FieldDescription,
                 { key: 'd2' },
-                h('span', { role: 'img', 'aria-labelledby': 'osc-swap-error-2' }),
+                h('span', { role: 'img', 'aria-labelledby': oscErr2Id }),
               ),
               h(
                 FieldError,
@@ -2671,15 +2771,32 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               ),
             ),
           );
-        wrappedRetryView.rerender(buildOscProbe(['osc-swap-description', '']));
-        wrappedRetryView.rerender(buildOscProbe(['', 'osc-swap-description']));
+        wrappedRetryView.rerender(buildOscProbe([oscDesc1Id!, '']));
+        wrappedRetryView.rerender(buildOscProbe(['', oscDesc1Id!]));
         assert.equal(
           wrappedRetryView.getByLabelText('Osc swap').getAttribute('aria-describedby'),
-          'osc-swap-error osc-swap-error-2',
+          `${oscErr1Id} ${oscErr2Id}`,
         );
 
         // Removing an explicit FieldDescription id must not suppress valid feedback when the
         // error slot still references the old id before re-rendering.
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              Field,
+              { id: 'rm-desc-id', error: 'Fallback rm-id' },
+              h(FieldLabel, null, 'Rm desc id'),
+              h(FieldControl, null, h(Input)),
+              h(FieldDescription, null, 'Seed desc'),
+              h(FieldError, null, 'Seed err'),
+            ),
+          ),
+        );
+        const rmDescInput = wrappedRetryView.getByLabelText('Rm desc id');
+        const [rmErrId, rmDescDefaultId] = (
+          rmDescInput.getAttribute('aria-describedby') ?? ''
+        ).split(' ');
+        const rmErr2Id = `${rmErrId}-2`;
         const renderRmIdProbe = (explicitDescId: string | undefined, descContent: ReactNode) =>
           wrapTree(
             h(
@@ -2688,23 +2805,16 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               h(FieldLabel, null, 'Rm desc id'),
               h(FieldControl, null, h(Input)),
               h(FieldDescription, explicitDescId ? { id: explicitDescId } : null, descContent),
-              h(
-                FieldError,
-                null,
-                h('span', { role: 'img', 'aria-labelledby': 'rm-desc-id-error-2' }),
-              ),
+              h(FieldError, null, h('span', { role: 'img', 'aria-labelledby': rmErr2Id })),
             ),
           );
-        wrappedRetryView.rerender(renderRmIdProbe('rm-desc-id-error-2', 'Initial explicit hint'));
+        wrappedRetryView.rerender(renderRmIdProbe(rmErr2Id, 'Initial explicit hint'));
         wrappedRetryView.rerender(
-          renderRmIdProbe(
-            undefined,
-            h('span', { role: 'img', 'aria-labelledby': 'rm-desc-id-error' }),
-          ),
+          renderRmIdProbe(undefined, h('span', { role: 'img', 'aria-labelledby': rmErrId })),
         );
         assert.equal(
           wrappedRetryView.getByLabelText('Rm desc id').getAttribute('aria-describedby'),
-          'rm-desc-id-error rm-desc-id-description',
+          `${rmErrId} ${rmDescDefaultId}`,
         );
 
         // Caller-supplied description ID matching the error slot's fallback ID must not crash
@@ -2717,19 +2827,31 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               h(FieldLabel, null, 'Claim slot'),
               h(FieldControl, null, h(Input)),
               h(FieldError),
+            ),
+          ),
+        );
+        const claimErrId = wrappedRetryView.getByRole('alert').id;
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              Field,
+              { id: 'claim-slot', error: 'Fallback' },
+              h(FieldLabel, null, 'Claim slot'),
+              h(FieldControl, null, h(Input)),
+              h(FieldError),
               h(
                 FieldDescription,
-                { id: 'claim-slot-error' },
-                h('span', { role: 'img', 'aria-labelledby': 'claim-slot-error' }),
+                { id: claimErrId },
+                h('span', { role: 'img', 'aria-labelledby': claimErrId }),
               ),
             ),
           ),
         );
         assert.equal(
           wrappedRetryView.getByLabelText('Claim slot').getAttribute('aria-describedby'),
-          'claim-slot-error',
+          claimErrId,
         );
-        assert.equal(document.getElementById('claim-slot-error')?.textContent, 'Fallback');
+        assert.equal(document.getElementById(claimErrId)?.textContent, 'Fallback');
 
         // Icon-only feedback labeled directly via HTML `title` stays active, while decorative
         // presentation images (`role="presentation" alt=""`) and external `title`-only targets keep fallback.
@@ -2772,9 +2894,10 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           ),
         );
         const titleIconInput = wrappedRetryView.getByLabelText('Title icon field');
+        const titleIconErr = fieldErrorEl(titleIconInput);
         assert.equal(titleIconInput.getAttribute('aria-invalid'), 'true');
-        assert.equal(titleIconInput.getAttribute('aria-describedby'), 'title-icon-field-error');
-        assert.equal(document.getElementById('title-icon-field-error')?.textContent, '');
+        assert.equal(titleIconInput.getAttribute('aria-describedby'), titleIconErr!.id);
+        assert.equal(titleIconErr?.textContent, '');
         assert.equal(
           document.getElementById('title-decor-err')?.textContent,
           'Decorative fallback',
@@ -3111,6 +3234,16 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                 },
               });
             }
+            if (elt.classList.contains('validity-driven-err')) {
+              const input = document.getElementById('validity-driver') as HTMLInputElement | null;
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') return input?.validity.valid === false ? 'block' : 'none';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
             return base;
           },
         });
@@ -3232,6 +3365,27 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                     h('span', { className: 'checked-driven-err' }, 'Revealed when checked'),
                   ),
                 ),
+                h(
+                  Field,
+                  null,
+                  h(FieldLabel, null, 'Validity driven field'),
+                  h(
+                    FieldControl,
+                    null,
+                    h(Input, {
+                      id: 'validity-driver',
+                      onInput: (e) => {
+                        const target = e.currentTarget;
+                        target.setCustomValidity(target.value === 'bad' ? 'Bad value' : '');
+                      },
+                    }),
+                  ),
+                  h(
+                    FieldError,
+                    { id: 'validity-driven-err' },
+                    h('span', { className: 'validity-driven-err' }, 'CSS invalid error'),
+                  ),
+                ),
               ),
             ),
           );
@@ -3284,6 +3438,22 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           });
           assert.equal(checkedDrivenInput.getAttribute('aria-invalid'), null);
           assert.equal(checkedDrivenInput.getAttribute('aria-describedby'), null);
+
+          const validityInput = wrappedRetryView.getByLabelText(
+            'Validity driven field',
+          ) as HTMLInputElement;
+          assert.equal(validityInput.getAttribute('aria-invalid'), null);
+          assert.equal(validityInput.getAttribute('aria-describedby'), null);
+          await act(async () => {
+            fireEvent.input(validityInput, { target: { value: 'bad' } });
+          });
+          assert.equal(validityInput.getAttribute('aria-invalid'), 'true');
+          assert.equal(validityInput.getAttribute('aria-describedby'), 'validity-driven-err');
+          await act(async () => {
+            fireEvent.input(validityInput, { target: { value: 'ok' } });
+          });
+          assert.equal(validityInput.getAttribute('aria-invalid'), null);
+          assert.equal(validityInput.getAttribute('aria-describedby'), null);
 
           Object.defineProperty(globalThis, 'CSS', {
             configurable: true,
@@ -3474,9 +3644,11 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     );
 
     const combobox = getByRole('combobox', { name: 'Role' });
+    const roleErr = getByRole('alert');
     assert.equal(combobox.id, 'role-field');
     assert.equal(combobox.getAttribute('aria-invalid'), 'true');
-    assert.equal(combobox.getAttribute('aria-describedby'), 'role-field-error');
+    assert.match(roleErr.id, /-error$/);
+    assert.equal(combobox.getAttribute('aria-describedby'), roleErr.id);
     assert.equal(combobox.className.includes('focus:outline-none'), false);
   });
 });

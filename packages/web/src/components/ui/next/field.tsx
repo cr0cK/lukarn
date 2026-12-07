@@ -135,8 +135,8 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
   );
 
   const controlId = controlIdOverride ?? id ?? generatedId;
-  const descriptionId = `${controlId}-description`;
-  const errorId = `${controlId}-error`;
+  const descriptionId = `${generatedId}-description`;
+  const errorId = `${generatedId}-error`;
   const hasInlineError = useMemo(() => {
     for (const entry of errorRegistry.values()) {
       if (entry.hasInline) return true;
@@ -1062,16 +1062,20 @@ function useRenderedElementPresence(
         measure();
       }
     };
-    const handleReset = () => {
+    const scheduleMeasure = () => {
       queueMicrotask(() => {
         if (!unmounted) measure();
       });
     };
+    const handleStateEvent = () => {
+      measure();
+      scheduleMeasure();
+    };
     const stateEvents = ['change', 'input', 'toggle', 'focusin', 'focusout'] as const;
     for (const type of stateEvents) {
-      doc?.addEventListener(type, measure, true);
+      doc?.addEventListener(type, handleStateEvent, true);
     }
-    doc?.addEventListener('reset', handleReset, true);
+    doc?.addEventListener('reset', scheduleMeasure, true);
     doc?.addEventListener('load', handleStylesheetSettled, true);
     doc?.addEventListener('error', handleStylesheetSettled, true);
     win?.addEventListener('resize', measure);
@@ -1080,9 +1084,9 @@ function useRenderedElementPresence(
       observer.disconnect();
       missingObserver.disconnect();
       for (const type of stateEvents) {
-        doc?.removeEventListener(type, measure, true);
+        doc?.removeEventListener(type, handleStateEvent, true);
       }
-      doc?.removeEventListener('reset', handleReset, true);
+      doc?.removeEventListener('reset', scheduleMeasure, true);
       doc?.removeEventListener('load', handleStylesheetSettled, true);
       doc?.removeEventListener('error', handleStylesheetSettled, true);
       win?.removeEventListener('resize', measure);
