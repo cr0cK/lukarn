@@ -3,7 +3,9 @@ import { type FormEvent, type ReactElement, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { useApprovePairing, usePairingState } from '../api/hooks';
+import { FormError } from '../components/FormError';
 import { Spinner } from '../components/Spinner';
+import { Button, Input } from '../components/ui';
 import { useT } from '../lib/i18n';
 
 /**
@@ -86,20 +88,16 @@ export default function PairPage(): ReactElement {
 
       <p className="text-xs text-ink-400">{t('pair.approveWarning')}</p>
 
-      {message && (
-        <p role="alert" className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">
-          {message}
-        </p>
-      )}
+      <FormError message={message} />
 
-      <button
+      <Button
         type="button"
         disabled={approve.isPending}
         onClick={() => approve.mutate(code)}
-        className="w-full rounded-lg bg-accent px-3 py-2.5 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+        className="w-full"
       >
         {t(approve.isPending ? 'pair.approving' : 'pair.approve')}
-      </button>
+      </Button>
       <SecondaryButton onClick={() => void navigate('/')}>{t('common.cancel')}</SecondaryButton>
     </Card>
   );
@@ -121,7 +119,7 @@ function CodeForm({ onSubmit }: { onSubmit: (code: string) => void }): ReactElem
       <Title>{t('pair.formTitle')}</Title>
       <p className="text-sm text-ink-400">{t('pair.formHint')}</p>
       <form onSubmit={submit} className="space-y-4">
-        <input
+        <Input
           name="code"
           // Use `characters`, not `words`: the field is uppercase, and autocorrection
           // would replace a code with a known word.
@@ -132,15 +130,11 @@ function CodeForm({ onSubmit }: { onSubmit: (code: string) => void }): ReactElem
           value={value}
           onChange={(event) => setValue(event.target.value)}
           placeholder="ABCD-EFGH"
-          className="w-full rounded-lg border border-ink-700 bg-ink-850 px-3 py-2.5 text-center font-mono text-xl tracking-widest uppercase outline-none transition-colors placeholder:text-ink-400 focus:border-accent-dim"
+          className="text-center font-mono text-xl tracking-widest uppercase md:text-xl"
         />
-        <button
-          type="submit"
-          disabled={code.length !== USER_CODE_LENGTH}
-          className="w-full rounded-lg bg-accent px-3 py-2.5 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-        >
+        <Button type="submit" disabled={code.length !== USER_CODE_LENGTH} className="w-full">
           {t('pair.continue')}
-        </button>
+        </Button>
       </form>
     </Card>
   );
@@ -166,12 +160,8 @@ function SecondaryButton({
   onClick: () => void;
 }): ReactElement {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="text-sm text-ink-400 underline-offset-4 transition-colors hover:text-ink-200 hover:underline"
-    >
+    <Button type="button" variant="ghost" onClick={onClick}>
       {children}
-    </button>
+    </Button>
   );
 }

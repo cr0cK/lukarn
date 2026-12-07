@@ -3,6 +3,15 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useConsumeInvite, useUpdateProfile } from '../api/hooks';
 import { Brand } from '../components/Brand';
 import { Spinner } from '../components/Spinner';
+import {
+  Button,
+  Card,
+  CardContent,
+  Field,
+  FieldControl,
+  FieldLabel,
+  Input,
+} from '../components/ui';
 import { useT } from '../lib/i18n';
 
 /**
@@ -59,13 +68,6 @@ export default function InvitePage(): ReactElement {
     navigate('/', { replace: true });
   };
 
-  const fieldClass =
-    'w-full rounded-lg border border-ink-700 bg-ink-850 px-3 py-2.5 text-sm outline-none transition-colors placeholder:text-ink-400 focus:border-accent-dim';
-  const primaryClass =
-    'w-full rounded-lg bg-accent px-3 py-2.5 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50';
-  const secondaryClass =
-    'w-full rounded-lg border border-ink-700 px-3 py-2.5 text-sm text-ink-300 transition-colors hover:border-ink-500 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-50';
-
   if (consume.isPending || (!consume.isError && !promptName)) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center p-6 text-center">
@@ -78,34 +80,36 @@ export default function InvitePage(): ReactElement {
   if (consume.isError) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center p-6 text-center">
-        <div className="w-full max-w-sm rounded-2xl border border-ink-800 bg-surface-base p-8 shadow-xl">
-          <div className="mx-auto flex size-12 items-center justify-center rounded-full bg-red-500/15 text-red-400">
-            <svg
-              className="size-6"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <circle cx="12" cy="12" r="10" />
-              <line x1="12" y1="8" x2="12" y2="12" />
-              <line x1="12" y1="16" x2="12.01" y2="16" />
-            </svg>
-          </div>
-          <h1 className="mt-4 text-base font-semibold text-ink-100">
-            {t('invitePage.invalidOrExpired')}
-          </h1>
-          <p className="mt-2 text-xs text-ink-400">{t('invitePage.requestNew')}</p>
-          <div className="mt-6">
-            <button
-              type="button"
-              onClick={() => navigate('/login', { replace: true })}
-              className={primaryClass}
-            >
-              {t('invitePage.goToLogin')}
-            </button>
-          </div>
-        </div>
+        <Card className="w-full max-w-sm shadow-xl">
+          <CardContent className="p-8">
+            <div className="mx-auto flex size-12 items-center justify-center rounded-full bg-destructive-soft text-destructive-text">
+              <svg
+                className="size-6"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+            </div>
+            <h1 className="mt-4 text-base font-semibold text-ink-100">
+              {t('invitePage.invalidOrExpired')}
+            </h1>
+            <p className="mt-2 text-xs text-ink-400">{t('invitePage.requestNew')}</p>
+            <div className="mt-6">
+              <Button
+                type="button"
+                onClick={() => navigate('/login', { replace: true })}
+                className="w-full"
+              >
+                {t('invitePage.goToLogin')}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
       </div>
     );
   }
@@ -120,36 +124,35 @@ export default function InvitePage(): ReactElement {
         <p className="mb-6 text-sm text-ink-400">{t('invitePage.welcomeSubtitle')}</p>
 
         <form onSubmit={submitName} className="space-y-4">
-          <div>
-            <label
-              htmlFor="invite-display-name"
-              className="mb-1.5 block text-xs font-medium text-ink-300"
-            >
+          <Field>
+            <FieldLabel htmlFor="invite-display-name">
               {t('invitePage.promptDisplayName')}
-            </label>
-            <input
-              id="invite-display-name"
-              type="text"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              placeholder={t('invitePage.displayNamePlaceholder')}
-              autoFocus
-              className={fieldClass}
-            />
-          </div>
+            </FieldLabel>
+            <FieldControl>
+              <Input
+                id="invite-display-name"
+                type="text"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder={t('invitePage.displayNamePlaceholder')}
+                autoFocus
+              />
+            </FieldControl>
+          </Field>
 
-          <button type="submit" disabled={updateProfile.isPending} className={primaryClass}>
+          <Button type="submit" disabled={updateProfile.isPending} className="w-full">
             {updateProfile.isPending ? t('common.saving') : t('invitePage.continueToGallery')}
-          </button>
+          </Button>
 
-          <button
+          <Button
             type="button"
+            variant="outline"
             onClick={skip}
             disabled={updateProfile.isPending}
-            className={secondaryClass}
+            className="w-full"
           >
             {t('invitePage.skipAndContinue')}
-          </button>
+          </Button>
         </form>
       </div>
     </div>

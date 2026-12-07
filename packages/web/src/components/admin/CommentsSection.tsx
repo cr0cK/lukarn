@@ -11,9 +11,24 @@ import {
 import { formatLocalDateTime, formatRelative } from '../../lib/format';
 import { useT, type Translate } from '../../lib/i18n';
 import { groupByDayAndPhoto, type PhotoGroup } from '../../lib/commentGroups';
+import { FormError } from '../FormError';
 import { Spinner } from '../Spinner';
-import { ConfirmDialog } from './ConfirmDialog';
-import { Button, FormError, ROW_ACTIONS_CLASS, ROW_CLASS, Section, type Notify } from './ui';
+import {
+  Badge,
+  Button,
+  ConfirmDialog,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  toast,
+} from '../ui';
+import { AdminSectionCard, ROW_ACTIONS_CLASS, ROW_CLASS } from './layout';
 
 /**
  * One page fits on a screen once days and photos are grouped. Fifty rows — the
@@ -22,6 +37,8 @@ import { Button, FormError, ROW_ACTIONS_CLASS, ROW_CLASS, Section, type Notify }
 const PAGE_SIZE = 25;
 
 /** One keystroke does not warrant one request: wait for input to settle. */
+const ALL_ALBUMS_SENTINEL = '__all__';
+
 const SEARCH_DELAY_MS = 300;
 
 const FILTER_LABELS: Record<ModerationFilter, Parameters<Translate>[0]> = {
@@ -37,7 +54,7 @@ const FILTER_LABELS: Record<ModerationFilter, Parameters<Translate>[0]> = {
  * administrator need not decide permanently in the moment. Deletion remains
  * available from the gallery, where the photo is visible.
  */
-export function CommentsSection({ notify }: { notify: Notify }): ReactElement {
+export function CommentsSection(): ReactElement {
   const t = useT();
   const [filter, setFilter] = useState<ModerationFilter>('all');
   const [albumId, setAlbumId] = useState<string | null>(null);
@@ -53,6 +70,7 @@ export function CommentsSection({ notify }: { notify: Notify }): ReactElement {
   const cursor = cursors[cursors.length - 1]!;
 
   const [bulkTarget, setBulkTarget] = useState<AdminComment | null>(null);
+  const [bulkError, setBulkError] = useState<string | null>(null);
 
   // Changing filters invalidates the path: page 4 of one search has nothing to
   // do with page 4 of the next.
@@ -72,17 +90,19 @@ export function CommentsSection({ notify }: { notify: Notify }): ReactElement {
   const last = first + (data?.comments.length ?? 0) - 1;
 
   return (
-    <Section title={t('moderation.title')} description={t('moderation.description')}>
+    <AdminSectionCard title={t('moderation.title')} description={t('moderation.description')}>
       {/* Put the filter bar in the body rather than the section header: three
           tabs, an album selector and a search field do not fit beside a title. */}
       <div className="flex flex-wrap items-center gap-2 border-b border-ink-850 px-4 py-3">
-        <div className="flex gap-1 rounded-lg border border-ink-700 p-0.5">
-          {(Object.keys(FILTER_LABELS) as ModerationFilter[]).map((value) => (
-            <FilterTab key={value} active={filter === value} onClick={() => setFilter(value)}>
-              {t(FILTER_LABELS[value])}
-            </FilterTab>
-          ))}
-        </div>
+        <Tabs value={filter} onValueChange={(next) => setFilter(next as ModerationFilter)}>
+          <TabsList>
+            {(Object.keys(FILTER_LABELS) as ModerationFilter[]).map((value) => (
+              <TabsTrigger key={value} value={value}>
+                {t(FILTER_LABELS[value])}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
 
         <AlbumFilter albums={albums.data} value={albumId} onChange={setAlbumId} />
 
@@ -90,14 +110,14 @@ export function CommentsSection({ notify }: { notify: Notify }): ReactElement {
             after the tabs and selector, roughly thirty pixels on a tablet — a
             field where input was invisible. Declaring 16 rem moves it to a new
             line when needed, then lets it grow. */}
-        <input
+        <Input
           type="search"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           placeholder={t('moderation.searchPlaceholder')}
           aria-label={t('moderation.searchLabel')}
           maxLength={200}
-          className="min-w-0 flex-1 basis-64 rounded-lg border border-ink-700 bg-ink-850 px-3 py-1.5 text-sm outline-none placeholder:text-ink-500 focus:border-accent-dim"
+          className="min-w-0 flex-1 basis-64"
         />
       </div>
 
@@ -125,8 +145,10 @@ export function CommentsSection({ notify }: { notify: Notify }): ReactElement {
                   <PhotoBlock
                     key={photo.key}
                     photo={photo}
-                    notify={notify}
-                    onBulk={setBulkTarget}
+                    onBulk={(comment) => {
+                      setBulkError(null);
+                      setBulkTarget(comment);
+                    }}
                   />
                 ))}
               </section>
@@ -135,6 +157,9 @@ export function CommentsSection({ notify }: { notify: Notify }): ReactElement {
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-850 px-4 py-3">
             <Button
+              type="button"
+              variant="outline"
+              size="sm"
               onClick={() => setCursors(cursors.slice(0, -1))}
               disabled={cursors.length === 1}
             >
@@ -144,6 +169,9 @@ export function CommentsSection({ notify }: { notify: Notify }): ReactElement {
             <p className="text-xs text-ink-400">{t('moderation.range', first, last, data.total)}</p>
 
             <Button
+              type="button"
+              variant="outline"
+              size="sm"
               onClick={() => setCursors([...cursors, data.nextCursor])}
               disabled={data.nextCursor === null}
             >
@@ -153,15 +181,17 @@ export function CommentsSection({ notify }: { notify: Notify }): ReactElement {
         </>
       )}
 
-      {bulkTarget && (
-        <BulkDialog
-          comment={bulkTarget}
-          restore={filter === 'hidden'}
-          notify={notify}
-          onClose={() => setBulkTarget(null)}
-        />
-      )}
-    </Section>
+      <BulkDialog
+        comment={bulkTarget}
+        restore={filter === 'hidden'}
+        error={bulkError}
+        onError={setBulkError}
+        onClose={() => {
+          setBulkTarget(null);
+          setBulkError(null);
+        }}
+      />
+    </AdminSectionCard>
   );
 }
 
@@ -215,22 +245,25 @@ function AlbumFilter({
   const t = useT();
 
   return (
-    // `min-w-0`: a `select` requests the width of its longest option, and a
-    // sixty-character album title made it overflow the section on a phone. It
-    // therefore gets its own line below `sm` and remains bounded above it.
-    <select
-      value={value ?? ''}
-      onChange={(event) => onChange(event.target.value || null)}
-      aria-label={t('moderation.filterByAlbum')}
-      className="w-full min-w-0 truncate rounded-lg border border-ink-700 bg-ink-850 px-2.5 py-1.5 text-sm text-ink-200 outline-none focus:border-accent-dim sm:w-auto sm:max-w-64"
+    <Select
+      value={value ?? ALL_ALBUMS_SENTINEL}
+      onValueChange={(next) => onChange(next === ALL_ALBUMS_SENTINEL ? null : next)}
     >
-      <option value="">{t('moderation.everyAlbum')}</option>
-      {albums?.map((album) => (
-        <option key={album.id} value={album.id}>
-          {album.title}
-        </option>
-      ))}
-    </select>
+      <SelectTrigger
+        aria-label={t('moderation.filterByAlbum')}
+        className="w-full min-w-0 sm:w-auto sm:max-w-64"
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={ALL_ALBUMS_SENTINEL}>{t('moderation.everyAlbum')}</SelectItem>
+        {albums?.map((album) => (
+          <SelectItem key={album.id} value={album.id}>
+            {album.title}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 
@@ -242,11 +275,9 @@ function AlbumFilter({
  */
 function PhotoBlock({
   photo,
-  notify,
   onBulk,
 }: {
   photo: PhotoGroup<AdminComment>;
-  notify: Notify;
   onBulk: (comment: AdminComment) => void;
 }): ReactElement {
   const t = useT();
@@ -272,7 +303,7 @@ function PhotoBlock({
 
       <ul className="mt-1 divide-y divide-ink-850/60">
         {photo.comments.map((comment) => (
-          <CommentRow key={comment.id} comment={comment} notify={notify} onBulk={onBulk} />
+          <CommentRow key={comment.id} comment={comment} onBulk={onBulk} />
         ))}
       </ul>
     </div>
@@ -281,11 +312,9 @@ function PhotoBlock({
 
 function CommentRow({
   comment,
-  notify,
   onBulk,
 }: {
   comment: AdminComment;
-  notify: Notify;
   onBulk: (comment: AdminComment) => void;
 }): ReactElement {
   const t = useT();
@@ -297,12 +326,8 @@ function CommentRow({
       { commentId: comment.id, hide: !hidden },
       {
         onSuccess: () =>
-          notify({
-            tone: 'ok',
-            text: t(hidden ? 'moderation.visibleNotice' : 'moderation.hiddenNotice'),
-          }),
-        onError: (error) =>
-          notify({ tone: 'error', text: errorText(error, t('moderation.failed')) }),
+          toast.success(t(hidden ? 'moderation.visibleNotice' : 'moderation.hiddenNotice')),
+        onError: (error) => toast.error(errorText(error, t('moderation.failed'))),
       },
     );
   };
@@ -331,11 +356,11 @@ function CommentRow({
             password has circulated too widely. */}
         {comment.account && <span>· {t('moderation.via', comment.account)}</span>}
         {hidden && (
-          <span className="rounded bg-ink-700 px-1.5 py-0.5 text-ink-200">
+          <Badge variant="secondary">
             {comment.hiddenBy
               ? t('moderation.hiddenBy', comment.hiddenBy)
               : t('moderation.hiddenBadge')}
-          </span>
+          </Badge>
         )}
       </div>
 
@@ -348,9 +373,11 @@ function CommentRow({
 
         <div className={ROW_ACTIONS_CLASS}>
           <Button
+            type="button"
             onClick={toggle}
             disabled={moderate.isPending}
-            variant={hidden ? 'default' : 'danger'}
+            size="sm"
+            variant={hidden ? 'outline' : 'destructive'}
           >
             {t(hidden ? 'moderation.makeVisible' : 'moderation.hide')}
           </Button>
@@ -373,28 +400,31 @@ function CommentRow({
 function BulkDialog({
   comment,
   restore,
-  notify,
+  error,
+  onError,
   onClose,
 }: {
-  comment: AdminComment;
+  comment: AdminComment | null;
   restore: boolean;
-  notify: Notify;
+  error: string | null;
+  onError: (message: string | null) => void;
   onClose: () => void;
 }): ReactElement {
   const t = useT();
   const moderate = useModerateCommenter();
 
   const confirm = (): void => {
+    if (!comment) return;
+    onError(null);
     moderate.mutate(
       { commenterId: comment.commenterId, hide: !restore },
       {
         onSuccess: ({ affected }) => {
-          notify({ tone: 'ok', text: t('moderation.bulkDone', affected, restore) });
+          toast.success(t('moderation.bulkDone', affected, restore));
           onClose();
         },
-        onError: (error) => {
-          notify({ tone: 'error', text: errorText(error, t('moderation.bulkFailed')) });
-          onClose();
+        onError: (err) => {
+          onError(errorText(err, t('moderation.bulkFailed')));
         },
       },
     );
@@ -402,15 +432,22 @@ function BulkDialog({
 
   return (
     <ConfirmDialog
+      open={comment !== null}
+      onOpenChange={(open) => {
+        if (!open && !moderate.isPending) onClose();
+      }}
+      variant={restore ? 'primary' : 'destructive'}
       title={
-        restore
-          ? t('moderation.bulkRestoreTitle', comment.authorEmail)
-          : t('moderation.bulkHideTitle', comment.authorEmail)
+        comment
+          ? restore
+            ? t('moderation.bulkRestoreTitle', comment.authorEmail)
+            : t('moderation.bulkHideTitle', comment.authorEmail)
+          : ''
       }
       confirmLabel={t(restore ? 'moderation.bulkRestoreButton' : 'moderation.bulkHideButton')}
-      busy={moderate.isPending}
+      pending={moderate.isPending}
+      error={error}
       onConfirm={confirm}
-      onCancel={onClose}
     >
       <p>
         {t('moderation.bulkScope')} <strong>{t('moderation.bulkScopeStrong')}</strong>
@@ -418,28 +455,5 @@ function BulkDialog({
       </p>
       <p>{t(restore ? 'moderation.bulkRestoreHint' : 'moderation.bulkHideHint')}</p>
     </ConfirmDialog>
-  );
-}
-
-function FilterTab({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}): ReactElement {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`rounded-md px-2.5 py-1 text-xs transition-colors ${
-        active ? 'bg-ink-700 text-ink-100' : 'text-ink-400 hover:text-ink-200'
-      }`}
-    >
-      {children}
-    </button>
   );
 }

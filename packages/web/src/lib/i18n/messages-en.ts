@@ -27,6 +27,7 @@ export const en = {
   'common.tryAgain': 'Try again',
   'common.hide': 'hide',
   'common.menu': 'Menu',
+  'common.emailPlaceholder': 'name@example.com',
   'toast.providerLabel': 'Notification',
   'toast.viewportLabel': 'Notifications ({hotkey})',
 

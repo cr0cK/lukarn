@@ -12,19 +12,17 @@ import { type FormEvent, type ReactElement, useId, useState } from 'react';
 import { errorText } from '../../api/client';
 import { useAdminShares, useCreateUser, useUpdateUser } from '../../api/hooks';
 import { validateEmail, validatePassword, validateUsername } from '../../lib/adminForm';
-import { useT } from '../../lib/i18n';
-import { AlbumAccessPicker } from './AlbumAccessPicker';
+import { localeOptions, useT } from '../../lib/i18n';
 import {
-  Button,
-  Checkbox,
-  Choice,
-  FormError,
-  SelectField,
-  Switch,
-  TextField,
-  localeOptions,
-  type Notify,
-} from './ui';
+  LabeledCheckbox,
+  LabeledSwitch,
+  SettingSelectField,
+  SettingTextField,
+} from '../FormControls';
+import { FormError } from '../FormError';
+import { Button, Checkbox, toast } from '../ui';
+import { AlbumAccessPicker } from './AlbumAccessPicker';
+import { Choice } from './layout';
 
 interface UserFormProps {
   albums: AdminAlbum[];
@@ -35,7 +33,6 @@ interface UserFormProps {
   /** `false` disables creating by address: with no relay the invitation never leaves. */
   mailConfigured?: boolean;
   onClose: () => void;
-  notify: Notify;
 }
 
 /** Form for creating and editing an account. */
@@ -45,7 +42,6 @@ export function UserForm({
   isSelf = false,
   mailConfigured = true,
   onClose,
-  notify,
 }: UserFormProps): ReactElement {
   const t = useT();
   const fieldId = useId();
@@ -109,12 +105,11 @@ export function UserForm({
 
       create.mutate(body, {
         onSuccess: (created) => {
-          notify({
-            tone: 'ok',
-            text: inviting
+          toast.success(
+            inviting
               ? t('userForm.invited', created.username, email.trim())
               : t('userForm.created', created.username),
-          });
+          );
           onClose();
         },
       });
@@ -152,7 +147,7 @@ export function UserForm({
       { username: user.username, body },
       {
         onSuccess: (saved) => {
-          notify({ tone: 'ok', text: t('userForm.saved', saved.username) });
+          toast.success(t('userForm.saved', saved.username));
           onClose();
         },
       },
@@ -189,7 +184,7 @@ export function UserForm({
       )}
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <TextField
+        <SettingTextField
           id={`${fieldId}-username`}
           label={t('userForm.username')}
           value={username}
@@ -202,7 +197,7 @@ export function UserForm({
           hint={t(editing ? 'userForm.usernameFixed' : 'userForm.usernameHint')}
         />
 
-        <TextField
+        <SettingTextField
           id={`${fieldId}-display-name`}
           label={t('adminUsers.memberDisplayName')}
           value={displayName}
@@ -213,7 +208,7 @@ export function UserForm({
         />
 
         {!inviting && (
-          <TextField
+          <SettingTextField
             id={`${fieldId}-password`}
             label={t(editing ? 'userForm.newPassword' : 'userForm.password')}
             type="password"
@@ -229,7 +224,7 @@ export function UserForm({
         )}
 
         {inviting && (
-          <TextField
+          <SettingTextField
             id={`${fieldId}-email`}
             label={t('userForm.email')}
             type="email"
@@ -246,7 +241,7 @@ export function UserForm({
             is a property of the message being addressed there, and a control sitting
             below the album picker would be read after the decision it belongs to. */}
         {inviting && (
-          <SelectField
+          <SettingSelectField
             id={`${fieldId}-locale`}
             label={t('userForm.locale')}
             value={locale}
@@ -264,7 +259,7 @@ export function UserForm({
       <div className="space-y-2">
         <p className="text-sm text-ink-300">{t('adminUsers.colRoles')}</p>
         <div className="space-y-2">
-          <Checkbox
+          <LabeledCheckbox
             id={`${fieldId}-admin`}
             label={t('userForm.admin')}
             checked={admin}
@@ -272,14 +267,14 @@ export function UserForm({
             disabled={pending || isSelf}
             hint={t(isSelf ? 'userForm.adminSelf' : 'userForm.adminHint')}
           />
-          <Checkbox
+          <LabeledCheckbox
             id={`${fieldId}-role-visitor`}
             label={t('adminUsers.roleVisitor')}
             checked={roleViewer}
             onChange={setRoleViewer}
             disabled={pending}
           />
-          <Checkbox
+          <LabeledCheckbox
             id={`${fieldId}-role-commenter`}
             label={t('adminUsers.roleCommenter')}
             checked={roleCommenter}
@@ -308,16 +303,14 @@ export function UserForm({
                   key={sh.token}
                   className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-xs transition-colors ${
                     checked
-                      ? 'border-accent/40 bg-accent/10 text-ink-100'
-                      : 'border-ink-800 bg-ink-900/50 text-ink-400 hover:text-ink-200'
+                      ? 'border-primary bg-primary-soft text-foreground'
+                      : 'border-border bg-surface-elevated text-ink-400 hover:text-ink-200'
                   }`}
                 >
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={checked}
                     disabled={pending}
-                    onChange={(e) => toggleShare(sh.token, e.target.checked)}
-                    className="rounded border-ink-600 text-accent focus:ring-accent"
+                    onCheckedChange={(state) => toggleShare(sh.token, Boolean(state))}
                   />
                   <span>{label}</span>
                 </label>
@@ -329,7 +322,7 @@ export function UserForm({
 
       {editing && (
         <div className="space-y-2 rounded-xl border border-ink-800 bg-ink-850/40 p-3">
-          <Switch
+          <LabeledSwitch
             id={`${fieldId}-notify-photos`}
             checked={notifyPhotos}
             onChange={setNotifyPhotos}
@@ -337,7 +330,7 @@ export function UserForm({
             label={t('prefs.notifyPhotos')}
             hint={t('prefs.notifyPhotosHint')}
           />
-          <Switch
+          <LabeledSwitch
             id={`${fieldId}-notify-comments`}
             checked={notifyComments}
             onChange={setNotifyComments}
@@ -351,10 +344,10 @@ export function UserForm({
       <FormError message={serverError ? errorText(serverError, t('common.saveFailed')) : null} />
 
       <div className="flex justify-end gap-2">
-        <Button onClick={onClose} disabled={pending}>
+        <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={pending}>
           {t('common.cancel')}
         </Button>
-        <Button type="submit" variant="primary" disabled={pending}>
+        <Button type="submit" size="sm" disabled={pending}>
           {pending
             ? t('common.saving')
             : editing

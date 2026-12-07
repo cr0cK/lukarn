@@ -4,7 +4,8 @@ import {
   type AdminShareLink,
   type CreateShareItemInput,
 } from '@lukarn/shared';
-import { type FormEvent, type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
+import { type FormEvent, type ReactElement, useMemo, useState } from 'react';
+import { Star, X } from 'lucide-react';
 import { albumScope, errorText, mediaUrl } from '../../api/client';
 import {
   useAddShareItems,
@@ -21,20 +22,31 @@ import {
 import { formatLocalDateTime, formatRelative } from '../../lib/format';
 import { useT, type MessageKey, type Translate } from '../../lib/i18n';
 import { DateTimePicker } from '../DateTimePicker';
+import { LabeledSwitch, SettingSelectField, SettingTextField } from '../FormControls';
+import { FormError } from '../FormError';
 import { Spinner } from '../Spinner';
-import { ResponsiveDialog } from '../ui/ResponsiveDialog';
-import { ConfirmDialog } from './ConfirmDialog';
 import {
+  Badge,
   Button,
-  FormError,
-  ROW_ACTIONS_CLASS,
-  ROW_CLASS,
-  Section,
-  SelectField,
-  Switch,
-  TextField,
-  type Notify,
-} from './ui';
+  ConfirmDialog,
+  Field,
+  FieldControl,
+  FieldDescription,
+  FieldLabel,
+  Input,
+  ResponsiveDialog,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  toast,
+} from '../ui';
+import { AdminSectionCard, ROW_ACTIONS_CLASS, ROW_CLASS } from './layout';
 
 /** What the confirmation dialog is about, since revoking and deleting differ (D260825b). */
 type Pending = { link: AdminShareLink; action: 'revoke' | 'delete' };
@@ -45,13 +57,7 @@ type Pending = { link: AdminShareLink; action: 'revoke' | 'delete' };
  * Organized into collapsible share cards with inline album/photo management,
  * comment/identification switches, and lifecycle actions.
  */
-export function SharesSection({
-  albums,
-  notify,
-}: {
-  albums: AdminAlbum[];
-  notify: Notify;
-}): ReactElement {
+export function SharesSection({ albums }: { albums: AdminAlbum[] }): ReactElement {
   const t = useT();
   const links = useAdminShares();
   const [creating, setCreating] = useState(false);
@@ -59,6 +65,7 @@ export function SharesSection({
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [addingPhotosFor, setAddingPhotosFor] = useState<AdminShareLink | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [editing, setEditing] = useState<AdminShareLink | null>(null);
   const [restoring, setRestoring] = useState<AdminShareLink | null>(null);
   const revoke = useRevokeShare();
@@ -77,7 +84,11 @@ export function SharesSection({
 
   const confirm = (): void => {
     if (!pending) return;
-    const done = { onSuccess: () => setPending(null), onError: () => setPending(null) };
+    setConfirmError(null);
+    const done = {
+      onSuccess: () => setPending(null),
+      onError: (err: unknown) => setConfirmError(errorText(err, t('common.saveFailed'))),
+    };
     if (pending.action === 'revoke') revoke.mutate(pending.link.token, done);
     else remove.mutate(pending.link.token, done);
   };
@@ -98,11 +109,11 @@ export function SharesSection({
   const albumsById = useMemo(() => new Map(albums.map((album) => [album.id, album])), [albums]);
 
   return (
-    <Section
+    <AdminSectionCard
       title={t('shares.title')}
       description={t('shares.intro')}
       action={
-        <Button variant="primary" onClick={() => setCreating(true)} disabled={creating}>
+        <Button type="button" size="sm" onClick={() => setCreating(true)} disabled={creating}>
           {t('shares.new')}
         </Button>
       }
@@ -110,7 +121,6 @@ export function SharesSection({
       {creating && (
         <ShareForm
           albums={albums}
-          notify={notify}
           onClose={() => setCreating(false)}
           onCreated={() => {
             setSearch('');
@@ -121,13 +131,13 @@ export function SharesSection({
 
       {links.data && links.data.length > 0 && (
         <div className="flex flex-wrap items-center justify-end gap-3 border-b border-ink-850 px-4 py-3">
-          <input
+          <Input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t('shares.searchPlaceholder')}
             aria-label={t('shares.searchPlaceholder')}
-            className="min-w-0 rounded-lg border border-ink-700 bg-ink-800 px-3 py-1.5 text-sm text-ink-100 outline-none placeholder:text-ink-500 focus:border-accent-dim sm:w-56"
+            className="min-w-0 sm:w-56"
           />
         </div>
       )}
@@ -209,22 +219,59 @@ export function SharesSection({
 
                 {link.state === 'live' && (
                   <>
-                    <Button onClick={() => setEditing(link)}>{t('shares.edit')}</Button>
-                    <Button onClick={() => setPending({ link, action: 'revoke' })}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setEditing(link)}
+                    >
+                      {t('shares.edit')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setConfirmError(null);
+                        setPending({ link, action: 'revoke' });
+                      }}
+                    >
                       {t('shares.revoke')}
                     </Button>
                   </>
                 )}
 
                 {link.state === 'revoked' && (
-                  <Button onClick={() => setRestoring(link)}>{t('shares.restore')}</Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setRestoring(link)}
+                  >
+                    {t('shares.restore')}
+                  </Button>
                 )}
 
                 {link.state === 'expired' && (
-                  <Button onClick={() => setEditing(link)}>{t('shares.extend')}</Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setEditing(link)}
+                  >
+                    {t('shares.extend')}
+                  </Button>
                 )}
 
-                <Button variant="danger" onClick={() => setPending({ link, action: 'delete' })}>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => {
+                    setConfirmError(null);
+                    setPending({ link, action: 'delete' });
+                  }}
+                >
                   {t('shares.delete')}
                 </Button>
 
@@ -275,26 +322,30 @@ export function SharesSection({
                       {t('shares.includedAlbums')} ({includedAlbumIds.length})
                     </p>
                     {availableAlbumsToAdd.length > 0 && (
-                      <select
-                        aria-label={t('shares.addAlbum')}
-                        value=""
-                        onChange={(e) => {
-                          const albumIdToAdd = e.target.value;
+                      <Select
+                        value={null}
+                        onValueChange={(albumIdToAdd) => {
                           if (!albumIdToAdd) return;
                           addItems.mutate({
                             token: link.token,
                             body: { albumIds: [albumIdToAdd] },
                           });
                         }}
-                        className="rounded-lg border border-ink-700 bg-surface-elevated px-2.5 py-1 text-sm text-ink-200 outline-none focus:border-accent"
                       >
-                        <option value="">{t('shares.addAlbum')}</option>
-                        {availableAlbumsToAdd.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.title}
-                          </option>
-                        ))}
-                      </select>
+                        <SelectTrigger
+                          aria-label={t('shares.addAlbum')}
+                          className="w-auto min-w-40"
+                        >
+                          <SelectValue placeholder={t('shares.addAlbum')} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {availableAlbumsToAdd.map((a) => (
+                            <SelectItem key={a.id} value={a.id}>
+                              {a.title}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     )}
                   </div>
                   {includedAlbumIds.length > 0 && (
@@ -319,15 +370,7 @@ export function SharesSection({
                               }
                               className="rounded p-0.5 text-ink-400 hover:bg-ink-700 hover:text-ink-100"
                             >
-                              <svg
-                                viewBox="0 0 24 24"
-                                className="size-3.5"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                              >
-                                <path d="M18 6 6 18M6 6l12 12" />
-                              </svg>
+                              <X className="size-3.5" aria-hidden="true" />
                             </button>
                           </span>
                         );
@@ -343,7 +386,12 @@ export function SharesSection({
                       {t('shares.individualPhotos')} ({photoCount})
                     </p>
                     {albums.length > 0 && (
-                      <Button onClick={() => setAddingPhotosFor(link)}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setAddingPhotosFor(link)}
+                      >
                         {t('shares.addPhotos')}
                       </Button>
                     )}
@@ -353,7 +401,7 @@ export function SharesSection({
                 {/* Permissions & Privacy Switches */}
                 <div className="divide-y divide-ink-800 rounded-xl border border-ink-800 bg-surface-base px-4 py-1">
                   <div className="py-2">
-                    <Switch
+                    <LabeledSwitch
                       checked={link.allowComments ?? true}
                       onChange={(next) =>
                         updateShare.mutate({
@@ -367,7 +415,7 @@ export function SharesSection({
                     />
                   </div>
                   <div className="py-2">
-                    <Switch
+                    <LabeledSwitch
                       checked={link.requireIdentity ?? false}
                       onChange={(next) =>
                         updateShare.mutate({
@@ -395,28 +443,33 @@ export function SharesSection({
         />
       )}
 
-      {editing && (
-        <EditShareDialog link={editing} onClose={() => setEditing(null)} notify={notify} />
-      )}
+      {editing && <EditShareDialog link={editing} onClose={() => setEditing(null)} />}
 
-      {restoring && (
-        <RestoreShareDialog link={restoring} onClose={() => setRestoring(null)} notify={notify} />
-      )}
+      {restoring && <RestoreShareDialog link={restoring} onClose={() => setRestoring(null)} />}
 
-      {pending && (
-        <ConfirmDialog
-          title={pending.link.label ?? describe(pending.link, t)}
-          confirmLabel={t(pending.action === 'revoke' ? 'shares.revoke' : 'shares.delete')}
-          busy={revoke.isPending || remove.isPending}
-          onConfirm={confirm}
-          onCancel={() => setPending(null)}
-        >
+      <ConfirmDialog
+        open={pending !== null}
+        onOpenChange={(open) => {
+          if (!open && !revoke.isPending && !remove.isPending) {
+            setPending(null);
+            setConfirmError(null);
+          }
+        }}
+        title={pending ? (pending.link.label ?? describe(pending.link, t)) : ''}
+        confirmLabel={
+          pending ? t(pending.action === 'revoke' ? 'shares.revoke' : 'shares.delete') : ''
+        }
+        pending={revoke.isPending || remove.isPending}
+        error={confirmError}
+        onConfirm={confirm}
+      >
+        {pending && (
           <p className="text-sm text-ink-300">
             {t(pending.action === 'revoke' ? 'shares.confirmRevoke' : 'shares.confirmDelete')}
           </p>
-        </ConfirmDialog>
-      )}
-    </Section>
+        )}
+      </ConfirmDialog>
+    </AdminSectionCard>
   );
 }
 
@@ -473,9 +526,12 @@ function AddPhotosToShareModal({
       title={t('shares.addPhotos')}
       footer={
         <>
-          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button type="button" variant="outline" size="sm" onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
           <Button
-            variant="primary"
+            type="button"
+            size="sm"
             disabled={selectedItems.length === 0 || addItems.isPending}
             onClick={() => {
               addItems.mutate(
@@ -491,40 +547,36 @@ function AddPhotosToShareModal({
     >
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <select
-            value={filterAlbumId}
-            onChange={(e) => setFilterAlbumId(e.target.value)}
-            aria-label={t('shares.filterAlbum')}
-            className="rounded-lg border border-ink-700 bg-surface-elevated px-3 py-1.5 text-sm text-ink-100 outline-none focus:border-accent"
-          >
-            {albums.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.title}
-              </option>
-            ))}
-          </select>
+          <Select value={filterAlbumId} onValueChange={setFilterAlbumId}>
+            <SelectTrigger aria-label={t('shares.filterAlbum')} className="w-auto min-w-44">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {albums.map((a) => (
+                <SelectItem key={a.id} value={a.id}>
+                  {a.title}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
-          <button
+          <Button
             type="button"
+            variant={onlyFavorites ? 'secondary' : 'outline'}
+            size="sm"
             onClick={() => setOnlyFavorites((v) => !v)}
             aria-pressed={onlyFavorites}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm font-medium transition-colors ${
-              onlyFavorites
-                ? 'border-amber-500/40 bg-amber-500/15 text-amber-400'
-                : 'border-ink-700 text-ink-300 hover:bg-tint'
-            }`}
+            className={
+              onlyFavorites ? 'border-warning text-warning-text bg-warning-soft' : undefined
+            }
           >
-            <svg
-              viewBox="0 0 24 24"
+            <Star
               className="size-4"
               fill={onlyFavorites ? 'currentColor' : 'none'}
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-            </svg>
+              aria-hidden="true"
+            />
             {t('shares.filterFavoritesOnly')}
-          </button>
+          </Button>
         </div>
 
         <div className="max-h-72 overflow-y-auto rounded-xl border border-ink-800 bg-ink-900/50 p-3">
@@ -565,21 +617,12 @@ function AddPhotosToShareModal({
 function RestoreShareDialog({
   link,
   onClose,
-  notify,
 }: {
   link: AdminShareLink;
   onClose: () => void;
-  notify: Notify;
 }): ReactElement {
   const t = useT();
   const restore = useRestoreShare();
-  const panelRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    panelRef.current?.focus();
-    return () => previous?.focus();
-  }, []);
 
   const isPastExpiry = Boolean(link.expiresAt && new Date(link.expiresAt).getTime() <= Date.now());
   const [expiresAt, setExpiresAt] = useState<string | null>(() => {
@@ -600,88 +643,72 @@ function RestoreShareDialog({
       },
       {
         onSuccess: () => {
-          notify({ tone: 'ok', text: t('shares.restoreSuccess') });
+          toast.success(t('shares.restoreSuccess'));
           onClose();
         },
         onError: (error) => {
-          notify({ tone: 'error', text: errorText(error, t('shares.restoreFailed')) });
+          toast.error(errorText(error, t('shares.restoreFailed')));
         },
       },
     );
   };
 
   return (
-    <div
-      role="presentation"
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') onClose();
+    <ResponsiveDialog
+      open
+      onClose={() => {
+        if (!restore.isPending) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      title={t('shares.restoreTitle')}
+      description={`${link.label ?? describe(link, t)} · ${
+        link.kind === 'selection'
+          ? t('shares.selectionItemCount', link.itemCount ?? 0)
+          : (link.albumTitle ?? link.albumId ?? '')
+      }`}
+      maxWidthClass="md:max-w-md"
     >
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="restore-share-title"
-        tabIndex={-1}
-        className="w-full max-w-md rounded-xl border border-ink-800 bg-surface-base p-6 shadow-2xl outline-none"
-      >
-        <h2 id="restore-share-title" className="text-base font-medium text-ink-100">
-          {t('shares.restoreTitle')}
-        </h2>
-        <p className="mt-1 truncate text-xs text-ink-400">
-          {link.label ?? describe(link, t)} ·{' '}
-          {link.kind === 'selection'
-            ? t('shares.selectionItemCount', link.itemCount ?? 0)
-            : (link.albumTitle ?? link.albumId)}
+      <form onSubmit={submit} className="space-y-4">
+        <p className="text-xs text-ink-300">
+          {isPastExpiry ? t('shares.restoreExpiredWarning') : t('shares.confirmRestore')}
         </p>
 
-        <form onSubmit={submit} className="mt-4 space-y-4">
-          <p className="text-xs text-ink-300">
-            {isPastExpiry ? t('shares.restoreExpiredWarning') : t('shares.confirmRestore')}
-          </p>
+        <DateTimePicker
+          id="restore-share-expires"
+          label={t('shares.expiresAt')}
+          value={expiresAt}
+          onChange={setExpiresAt}
+          hint={t('shares.expiresHint')}
+          disabled={restore.isPending}
+        />
 
-          <DateTimePicker
-            id="restore-share-expires"
-            label={t('shares.expiresAt')}
-            value={expiresAt}
-            onChange={setExpiresAt}
-            hint={t('shares.expiresHint')}
+        <div className="flex justify-end gap-3 pt-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onClose}
             disabled={restore.isPending}
-          />
-
-          <div className="flex justify-end gap-3 pt-2">
-            <Button onClick={onClose} disabled={restore.isPending}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" variant="primary" disabled={restore.isPending}>
-              {t('shares.restore')}
-            </Button>
-          </div>
-        </form>
-      </div>
-    </div>
+          >
+            {t('common.cancel')}
+          </Button>
+          <Button type="submit" size="sm" disabled={restore.isPending}>
+            {t('shares.restore')}
+          </Button>
+        </div>
+      </form>
+    </ResponsiveDialog>
   );
 }
 
 function EditShareDialog({
   link,
   onClose,
-  notify,
 }: {
   link: AdminShareLink;
   onClose: () => void;
-  notify: Notify;
 }): ReactElement {
   const t = useT();
   const update = useUpdateShare();
-  const panelRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    panelRef.current?.focus();
-    return () => previous?.focus();
-  }, []);
 
   const [label, setLabel] = useState(link.label ?? '');
   const [expiresAt, setExpiresAt] = useState<string | null>(link.expiresAt);
@@ -701,76 +728,66 @@ function EditShareDialog({
           onClose();
         },
         onError: (error) => {
-          notify({ tone: 'error', text: errorText(error, t('shares.updateFailed')) });
+          toast.error(errorText(error, t('shares.updateFailed')));
         },
       },
     );
   };
 
   return (
-    <div
-      role="presentation"
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') onClose();
+    <ResponsiveDialog
+      open
+      onClose={() => {
+        if (!update.isPending) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      title={t('shares.editTitle')}
+      description={
+        link.kind === 'selection'
+          ? t('shares.selectionItemCount', link.itemCount ?? 0)
+          : `${link.albumTitle ?? link.albumId ?? ''}${link.mediaName ? ` — ${link.mediaName}` : ''}`
+      }
+      maxWidthClass="md:max-w-md"
     >
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="edit-share-title"
-        tabIndex={-1}
-        className="w-full max-w-md rounded-xl border border-ink-800 bg-surface-base p-6 shadow-2xl outline-none"
-      >
-        <h2 id="edit-share-title" className="text-base font-medium text-ink-100">
-          {t('shares.editTitle')}
-        </h2>
-        <p className="mt-1 truncate text-xs text-ink-400">
-          {link.kind === 'selection'
-            ? t('shares.selectionItemCount', link.itemCount ?? 0)
-            : `${link.albumTitle ?? link.albumId ?? ''}${link.mediaName ? ` — ${link.mediaName}` : ''}`}
-        </p>
-
-        <form onSubmit={submit} className="mt-4 space-y-4">
-          <div>
-            <label
-              htmlFor="edit-share-label"
-              className="mb-1 block text-xs font-medium text-ink-300"
-            >
-              {t('shares.label')}
-            </label>
-            <input
+      <form onSubmit={submit} className="space-y-4">
+        <Field>
+          <FieldLabel htmlFor="edit-share-label">{t('shares.label')}</FieldLabel>
+          <FieldControl>
+            <Input
               id="edit-share-label"
               type="text"
               value={label}
               onChange={(e) => setLabel(e.target.value.slice(0, SHARE_LABEL_MAX_LENGTH))}
               disabled={update.isPending}
-              className="w-full rounded-lg border border-ink-700 bg-ink-800 px-3 py-2 text-sm text-ink-100 outline-none transition-colors placeholder:text-ink-400 focus:border-accent-dim disabled:opacity-60"
             />
-            <p className="mt-1 text-xs text-ink-400">{t('shares.labelHint')}</p>
-          </div>
+          </FieldControl>
+          <FieldDescription>{t('shares.labelHint')}</FieldDescription>
+        </Field>
 
-          <DateTimePicker
-            id="edit-share-expires"
-            label={t('shares.expiresAt')}
-            value={expiresAt}
-            onChange={setExpiresAt}
-            hint={t('shares.expiresHint')}
+        <DateTimePicker
+          id="edit-share-expires"
+          label={t('shares.expiresAt')}
+          value={expiresAt}
+          onChange={setExpiresAt}
+          hint={t('shares.expiresHint')}
+          disabled={update.isPending}
+        />
+
+        <div className="flex justify-end gap-3 pt-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onClose}
             disabled={update.isPending}
-          />
-
-          <div className="flex justify-end gap-3 pt-2">
-            <Button onClick={onClose} disabled={update.isPending}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" variant="primary" disabled={update.isPending}>
-              {t('shares.save')}
-            </Button>
-          </div>
-        </form>
-      </div>
-    </div>
+          >
+            {t('common.cancel')}
+          </Button>
+          <Button type="submit" size="sm" disabled={update.isPending}>
+            {t('shares.save')}
+          </Button>
+        </div>
+      </form>
+    </ResponsiveDialog>
   );
 }
 
@@ -778,12 +795,10 @@ type ShareMode = 'album' | 'selection';
 
 function ShareForm({
   albums,
-  notify,
   onClose,
   onCreated,
 }: {
   albums: AdminAlbum[];
-  notify: Notify;
   onClose?: () => void;
   onCreated?: () => void;
 }): ReactElement {
@@ -861,11 +876,10 @@ function ShareForm({
         setLabel('');
         setExpiresAt(null);
         setSelectedItems([]);
-        notify({ tone: 'ok', text: t('shares.createSuccess') });
+        toast.success(t('shares.createSuccess'));
         onCreated?.();
       },
-      onError: (error) =>
-        notify({ tone: 'error', text: errorText(error, t('shares.createFailed')) }),
+      onError: (error) => toast.error(errorText(error, t('shares.createFailed'))),
     });
   };
 
@@ -876,32 +890,18 @@ function ShareForm({
       onSubmit={submit}
       className="grid gap-4 border-b border-ink-850 bg-ink-900/40 px-4 py-4 sm:grid-cols-2"
     >
-      <div className="sm:col-span-2">
-        <div className="flex w-fit max-w-full flex-wrap gap-1 rounded-lg border border-ink-700 bg-ink-800 p-0.5">
-          <button
-            type="button"
-            onClick={() => setMode('album')}
-            className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-              mode === 'album' ? 'bg-ink-700 text-ink-100' : 'text-ink-400 hover:text-ink-200'
-            }`}
-          >
-            {t('shares.modeWholeAlbum')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('selection')}
-            className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-              mode === 'selection' ? 'bg-ink-700 text-ink-100' : 'text-ink-400 hover:text-ink-200'
-            }`}
-          >
-            {t('shares.modePhotoSelection')}
-          </button>
-        </div>
-      </div>
+      <Tabs
+        value={mode}
+        onValueChange={(next) => setMode(next as ShareMode)}
+        className="sm:col-span-2"
+      >
+        <TabsList>
+          <TabsTrigger value="album">{t('shares.modeWholeAlbum')}</TabsTrigger>
+          <TabsTrigger value="selection">{t('shares.modePhotoSelection')}</TabsTrigger>
+        </TabsList>
 
-      {mode === 'album' ? (
-        <>
-          <SelectField
+        <TabsContent value="album" className="mt-4 grid gap-4 sm:grid-cols-2">
+          <SettingSelectField
             id="share-album"
             label={t('shares.album')}
             value={albumId}
@@ -909,7 +909,7 @@ function ShareForm({
             onChange={setAlbumId}
             disabled={create.isPending}
           />
-          <TextField
+          <SettingTextField
             id="share-media"
             label={t('shares.mediaId')}
             value={mediaId}
@@ -917,50 +917,49 @@ function ShareForm({
             hint={t('shares.mediaHint')}
             disabled={create.isPending}
           />
-        </>
-      ) : (
-        <div className="space-y-3 sm:col-span-2">
+        </TabsContent>
+
+        <TabsContent value="selection" className="mt-4 space-y-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div className="flex flex-wrap items-end gap-2">
-              <div className="w-full min-w-0 sm:w-64">
-                <label htmlFor="share-filter-album" className="mb-1.5 block text-sm text-ink-300">
-                  {t('shares.filterAlbum')}
-                </label>
-                <select
-                  id="share-filter-album"
+              <Field className="w-full min-w-0 sm:w-64">
+                <FieldLabel htmlFor="share-filter-album">{t('shares.filterAlbum')}</FieldLabel>
+                <Select
                   value={filterAlbumId}
-                  onChange={(event) => setFilterAlbumId(event.target.value)}
+                  onValueChange={setFilterAlbumId}
                   disabled={create.isPending}
-                  className="w-full min-w-0 truncate rounded-lg border border-ink-700 bg-ink-800 px-3 py-2 text-sm text-ink-100 outline-none transition-colors focus:border-accent-dim disabled:opacity-60"
                 >
-                  {albums.map((album) => (
-                    <option key={album.id} value={album.id}>
-                      {album.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <button
+                  <FieldControl>
+                    <SelectTrigger id="share-filter-album">
+                      <SelectValue />
+                    </SelectTrigger>
+                  </FieldControl>
+                  <SelectContent>
+                    {albums.map((album) => (
+                      <SelectItem key={album.id} value={album.id}>
+                        {album.title}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Button
                 type="button"
+                variant={onlyFavorites ? 'secondary' : 'outline'}
+                size="sm"
                 onClick={() => setOnlyFavorites((v) => !v)}
                 aria-pressed={onlyFavorites}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
-                  onlyFavorites
-                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-400'
-                    : 'border-ink-700 bg-ink-800 text-ink-300 hover:bg-tint'
-                }`}
+                className={
+                  onlyFavorites ? 'border-warning bg-warning-soft text-warning-text' : undefined
+                }
               >
-                <svg
-                  viewBox="0 0 24 24"
+                <Star
                   className="size-4"
                   fill={onlyFavorites ? 'currentColor' : 'none'}
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                </svg>
+                  aria-hidden="true"
+                />
                 {t('shares.filterFavoritesOnly')}
-              </button>
+              </Button>
             </div>
             <div className="flex items-center justify-between gap-2 pb-1 sm:justify-end">
               <span className="rounded-full bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent">
@@ -1040,6 +1039,8 @@ function ShareForm({
               <div className="flex justify-center pt-3">
                 <Button
                   type="button"
+                  variant="outline"
+                  size="sm"
                   onClick={() => void fetchNextPage()}
                   disabled={isFetchingNextPage}
                 >
@@ -1048,10 +1049,10 @@ function ShareForm({
               </div>
             )}
           </div>
-        </div>
-      )}
+        </TabsContent>
+      </Tabs>
 
-      <TextField
+      <SettingTextField
         id="share-label"
         label={t('shares.label')}
         value={label}
@@ -1071,7 +1072,7 @@ function ShareForm({
       </div>
       <div className="divide-y divide-ink-800 rounded-xl border border-ink-800 bg-ink-900/50 px-4 py-1 sm:col-span-2">
         <div className="py-2">
-          <Switch
+          <LabeledSwitch
             checked={allowComments}
             onChange={setAllowComments}
             label={t('shares.allowComments')}
@@ -1080,7 +1081,7 @@ function ShareForm({
           />
         </div>
         <div className="py-2">
-          <Switch
+          <LabeledSwitch
             checked={requireIdentity}
             onChange={setRequireIdentity}
             label={t('shares.requireIdentity')}
@@ -1090,11 +1091,17 @@ function ShareForm({
         </div>
       </div>
       <div className="flex items-center gap-2 sm:col-span-2">
-        <Button type="submit" variant="primary" disabled={!canSubmit || create.isPending}>
+        <Button type="submit" size="sm" disabled={!canSubmit || create.isPending}>
           {t('shares.create')}
         </Button>
         {onClose && (
-          <Button onClick={onClose} disabled={create.isPending}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onClose}
+            disabled={create.isPending}
+          >
             {t('common.cancel')}
           </Button>
         )}
@@ -1109,6 +1116,9 @@ function CopyButton({ token }: { token: string }): ReactElement {
 
   return (
     <Button
+      type="button"
+      variant="outline"
+      size="sm"
       onClick={() => {
         void navigator.clipboard.writeText(`${window.location.origin}/s/${token}`).then(() => {
           setCopied(true);
@@ -1130,13 +1140,12 @@ const STATE_LABEL: Record<AdminShareLink['state'], MessageKey> = {
 function StateBadge({ state }: { state: AdminShareLink['state'] }): ReactElement {
   const t = useT();
   return (
-    <span
-      className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${
-        state === 'live' ? 'bg-accent-soft text-ink-100' : 'bg-ink-800 text-ink-400'
-      }`}
+    <Badge
+      variant={state === 'live' ? 'default' : 'secondary'}
+      className={state === 'live' ? 'bg-primary-soft text-primary' : undefined}
     >
       {t(STATE_LABEL[state])}
-    </span>
+    </Badge>
   );
 }
 

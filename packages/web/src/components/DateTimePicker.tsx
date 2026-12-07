@@ -1,7 +1,20 @@
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { type ReactElement, type ReactNode, useId, useState } from 'react';
 import { formatLocalDateTime } from '../lib/format';
 import { useT } from '../lib/i18n';
 import { COARSE_POINTER_QUERY, useMediaQuery } from '../lib/useMediaQuery';
+import {
+  Button,
+  Field,
+  FieldControl,
+  FieldDescription,
+  FieldLabel,
+  IconButton,
+  Input,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from './ui';
 
 export interface DateTimePickerProps {
   id?: string;
@@ -44,7 +57,9 @@ export function DateTimePicker({
   const t = useT();
   const generatedId = useId();
   const inputId = id ?? generatedId;
+  const hintId = hint ? `${inputId}-hint` : undefined;
   const isCoarse = useMediaQuery(COARSE_POINTER_QUERY);
+  const [popoverOpen, setPopoverOpen] = useState(false);
 
   // Determine initial preset based on value
   const [preset, setPreset] = useState<ExpiryPreset>(() => {
@@ -60,20 +75,24 @@ export function DateTimePicker({
     if (disabled) return;
     setPreset(newPreset);
     if (newPreset === 'never') {
+      setPopoverOpen(false);
       onChange(null);
     } else if (newPreset === '7d') {
+      setPopoverOpen(false);
       const d = new Date(Date.now() + 7 * 86_400_000);
       d.setSeconds(0, 0);
       onChange(d.toISOString());
       setViewYear(d.getFullYear());
       setViewMonth(d.getMonth());
     } else if (newPreset === '30d') {
+      setPopoverOpen(false);
       const d = new Date(Date.now() + 30 * 86_400_000);
       d.setSeconds(0, 0);
       onChange(d.toISOString());
       setViewYear(d.getFullYear());
       setViewMonth(d.getMonth());
     } else if (newPreset === 'custom') {
+      if (!isCoarse) setPopoverOpen(true);
       if (!value) {
         const d = new Date(Date.now() + 7 * 86_400_000);
         d.setSeconds(0, 0);
@@ -185,50 +204,200 @@ export function DateTimePicker({
     ? `${String(new Date(value).getHours()).padStart(2, '0')}:${String(new Date(value).getMinutes()).padStart(2, '0')}`
     : '12:00';
 
+  const desktopCalendar = (
+    <div className="space-y-4">
+      {/* Calendar header navigation */}
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-medium text-ink-100">{capitalizedMonthTitle}</span>
+        <div className="flex items-center gap-1">
+          <IconButton
+            type="button"
+            surface="outline"
+            size="icon-sm"
+            onClick={prevMonth}
+            disabled={disabled}
+            label={t('shares.previousMonth')}
+            className="rounded-md"
+          >
+            <ChevronLeft className="size-4" aria-hidden="true" />
+          </IconButton>
+          <IconButton
+            type="button"
+            surface="outline"
+            size="icon-sm"
+            onClick={nextMonth}
+            disabled={disabled}
+            label={t('shares.nextMonth')}
+            className="rounded-md"
+          >
+            <ChevronRight className="size-4" aria-hidden="true" />
+          </IconButton>
+        </div>
+      </div>
+
+      {/* Day headers */}
+      <div className="grid grid-cols-7 gap-1 text-center text-xs font-medium text-ink-400">
+        {dayNames.map((name, i) => (
+          <div key={i} className="py-1">
+            {name}
+          </div>
+        ))}
+      </div>
+
+      {/* Day cells */}
+      <div className="grid grid-cols-7 gap-1 text-center text-xs">
+        {prevDays.map((d) => (
+          <div key={`prev-${d}`} className="py-1.5 text-ink-600">
+            {d}
+          </div>
+        ))}
+        {currentDays.map((d) => {
+          const active = isSelected(d);
+          const today = isToday(d);
+          const past = isPast(d);
+
+          return (
+            <button
+              key={d}
+              type="button"
+              onClick={() => handleDaySelect(d)}
+              disabled={disabled || past}
+              className={`rounded-lg py-1.5 font-medium transition-colors ${
+                active
+                  ? 'bg-accent text-accent-ink shadow-sm'
+                  : past
+                    ? 'cursor-not-allowed text-ink-600'
+                    : 'text-ink-200 hover:bg-tint hover:text-ink-100'
+              } ${today && !active ? 'ring-1 ring-accent-dim' : ''}`}
+            >
+              {d}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Time selector and summary */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-800 pt-3">
+        <div className="flex items-center gap-2">
+          <label htmlFor={`${inputId}-time`} className="text-xs text-ink-400">
+            {t('shares.time')}
+          </label>
+          <Input
+            id={`${inputId}-time`}
+            type="time"
+            value={timeVal}
+            onChange={(e) => handleTimeChange(e.target.value)}
+            disabled={disabled}
+            aria-describedby={hintId}
+            className="h-auto w-auto px-2 py-1 text-xs md:text-xs"
+          />
+        </div>
+
+        {value && (
+          <span className="text-xs text-ink-400">
+            {t('shares.expiresOn', formatLocalDateTime(value, t))}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+
+  const groupLabelId = label ? `${inputId}-label` : undefined;
+
   return (
-    <div className="space-y-2">
+    <Field>
       {label && (
-        <label htmlFor={inputId} className="block text-xs font-medium text-ink-300">
+        <span id={groupLabelId} className="text-sm leading-none font-medium text-foreground">
           {label}
-        </label>
+        </span>
       )}
 
       {/* Quick duration presets */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div
+        role="group"
+        aria-labelledby={groupLabelId}
+        aria-describedby={hintId}
+        className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+      >
         {(
           [
             ['7d', 'shares.expiry7Days'],
             ['30d', 'shares.expiry30Days'],
             ['never', 'shares.expiryNever'],
-            ['custom', 'shares.expiryCustom'],
           ] as const
         ).map(([key, labelKey]) => (
-          <button
+          <Button
             key={key}
             type="button"
+            variant={preset === key ? 'secondary' : 'outline'}
+            size="sm"
             onClick={() => selectPreset(key)}
             disabled={disabled}
-            className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
-              preset === key
-                ? 'border-accent bg-accent-soft text-accent'
-                : 'border-ink-700 bg-ink-800 text-ink-300 hover:border-ink-600 hover:text-ink-100'
-            } disabled:cursor-not-allowed disabled:opacity-50`}
+            aria-pressed={preset === key}
+            className={preset === key ? 'border-primary bg-primary-soft text-primary' : undefined}
           >
             {t(labelKey)}
-          </button>
+          </Button>
         ))}
+
+        {isCoarse ? (
+          <Button
+            id={`${inputId}-custom`}
+            type="button"
+            variant={preset === 'custom' ? 'secondary' : 'outline'}
+            size="sm"
+            onClick={() => selectPreset('custom')}
+            disabled={disabled}
+            aria-pressed={preset === 'custom'}
+            className={
+              preset === 'custom' ? 'border-primary bg-primary-soft text-primary' : undefined
+            }
+          >
+            {t('shares.expiryCustom')}
+          </Button>
+        ) : (
+          <Popover
+            open={popoverOpen}
+            onOpenChange={(nextOpen) => {
+              if (!disabled) setPopoverOpen(nextOpen);
+            }}
+          >
+            <PopoverTrigger asChild>
+              <Button
+                id={`${inputId}-custom`}
+                type="button"
+                variant={preset === 'custom' ? 'secondary' : 'outline'}
+                size="sm"
+                onClick={() => selectPreset('custom')}
+                disabled={disabled}
+                aria-pressed={preset === 'custom'}
+                className={
+                  preset === 'custom' ? 'border-primary bg-primary-soft text-primary' : undefined
+                }
+              >
+                {t('shares.expiryCustom')}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-80 p-4">
+              {desktopCalendar}
+            </PopoverContent>
+          </Popover>
+        )}
       </div>
 
-      {/* Custom Picker view */}
-      {preset === 'custom' && (
+      {!isCoarse && preset === 'custom' && value && (
+        <p className="text-xs text-muted-foreground">
+          {t('shares.expiresOn', formatLocalDateTime(value, t))}
+        </p>
+      )}
+
+      {/* Mobile touch devices fallback */}
+      {isCoarse && preset === 'custom' && (
         <div className="mt-3 rounded-xl border border-ink-800 bg-ink-850 p-4">
-          {isCoarse ? (
-            /* Mobile touch devices fallback */
-            <div>
-              <label htmlFor={inputId} className="mb-1.5 block text-xs text-ink-400">
-                {t('shares.expiryCustom')}
-              </label>
-              <input
+          <Field>
+            <FieldLabel htmlFor={inputId}>{t('shares.expiryCustom')}</FieldLabel>
+            <FieldControl>
+              <Input
                 id={inputId}
                 type="datetime-local"
                 value={toLocalDatetimeInput(value)}
@@ -237,122 +406,14 @@ export function DateTimePicker({
                   onChange(val);
                 }}
                 disabled={disabled}
-                className="w-full rounded-lg border border-ink-700 bg-ink-800 px-3 py-2 text-sm text-ink-100 outline-none transition-colors focus:border-accent-dim disabled:opacity-60"
+                aria-describedby={hintId}
               />
-            </div>
-          ) : (
-            /* Desktop custom calendar and time selector */
-            <div className="space-y-4">
-              {/* Calendar header navigation */}
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-ink-100">{capitalizedMonthTitle}</span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={prevMonth}
-                    disabled={disabled}
-                    aria-label={t('shares.previousMonth')}
-                    className="rounded-md border border-ink-700 bg-ink-800 p-1 text-ink-300 hover:bg-tint hover:text-ink-100 disabled:opacity-50"
-                  >
-                    <svg
-                      className="size-4"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    >
-                      <path d="m15 18-6-6 6-6" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={nextMonth}
-                    disabled={disabled}
-                    aria-label={t('shares.nextMonth')}
-                    className="rounded-md border border-ink-700 bg-ink-800 p-1 text-ink-300 hover:bg-tint hover:text-ink-100 disabled:opacity-50"
-                  >
-                    <svg
-                      className="size-4"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    >
-                      <path d="m9 18 6-6-6-6" />
-                    </svg>
-                  </button>
-                </div>
-              </div>
-
-              {/* Day headers */}
-              <div className="grid grid-cols-7 gap-1 text-center text-xs font-medium text-ink-400">
-                {dayNames.map((name, i) => (
-                  <div key={i} className="py-1">
-                    {name}
-                  </div>
-                ))}
-              </div>
-
-              {/* Day cells */}
-              <div className="grid grid-cols-7 gap-1 text-center text-xs">
-                {prevDays.map((d) => (
-                  <div key={`prev-${d}`} className="py-1.5 text-ink-600">
-                    {d}
-                  </div>
-                ))}
-                {currentDays.map((d) => {
-                  const active = isSelected(d);
-                  const today = isToday(d);
-                  const past = isPast(d);
-
-                  return (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => handleDaySelect(d)}
-                      disabled={disabled || past}
-                      className={`rounded-lg py-1.5 font-medium transition-colors ${
-                        active
-                          ? 'bg-accent text-accent-ink shadow-sm'
-                          : past
-                            ? 'cursor-not-allowed text-ink-600'
-                            : 'text-ink-200 hover:bg-tint hover:text-ink-100'
-                      } ${today && !active ? 'ring-1 ring-accent-dim' : ''}`}
-                    >
-                      {d}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Time selector and summary */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-800 pt-3">
-                <div className="flex items-center gap-2">
-                  <label htmlFor={`${inputId}-time`} className="text-xs text-ink-400">
-                    {t('shares.time')}
-                  </label>
-                  <input
-                    id={`${inputId}-time`}
-                    type="time"
-                    value={timeVal}
-                    onChange={(e) => handleTimeChange(e.target.value)}
-                    disabled={disabled}
-                    className="rounded-lg border border-ink-700 bg-ink-800 px-2 py-1 text-xs text-ink-100 outline-none focus:border-accent-dim"
-                  />
-                </div>
-
-                {value && (
-                  <span className="text-xs text-ink-400">
-                    {t('shares.expiresOn', formatLocalDateTime(value, t))}
-                  </span>
-                )}
-              </div>
-            </div>
-          )}
+            </FieldControl>
+          </Field>
         </div>
       )}
 
-      {hint && <p className="text-xs text-ink-400">{hint}</p>}
-    </div>
+      {hint && <FieldDescription id={hintId}>{hint}</FieldDescription>}
+    </Field>
   );
 }

@@ -4,13 +4,13 @@ import {
   type ShareItem,
   type ShareView,
 } from '@lukarn/shared';
+import { Bell } from 'lucide-react';
 import {
   type ReactElement,
   type ReactNode,
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -23,15 +23,23 @@ import {
   useToggleFavorite,
   useUpdateShareSubscription,
 } from '../api/hooks';
-import { Switch } from '../components/admin/ui';
 import { Brand } from '../components/Brand';
 import { CommentsFeed, useActivityFeed } from '../components/CommentsFeed';
+import { LabeledSwitch } from '../components/FormControls';
+import { FormError } from '../components/FormError';
 import { IdentityForm } from '../components/IdentityForm';
 import { JustifiedGrid } from '../components/JustifiedGrid';
 import { Lightbox } from '../components/Lightbox';
 import { isPanelTab, type PanelTab } from '../components/SidePanel';
 import { Spinner } from '../components/Spinner';
-import { ResponsiveDialog } from '../components/ui/ResponsiveDialog';
+import {
+  Button,
+  IconButton,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  ResponsiveDialog,
+} from '../components/ui';
 import { appName } from '../lib/appName';
 import { useT, type Translate } from '../lib/i18n';
 import { useGridLayout } from '../lib/useGridLayout';
@@ -331,23 +339,21 @@ export default function SharePage(): ReactElement {
 
       {page.isPending && isAlbum && <Spinner label={t('album.loadingPhotos')} />}
 
-      {page.error && (
-        <p role="alert" className="rounded-lg bg-red-500/10 px-4 py-3 text-sm text-red-300">
-          {t('album.loadFailed')}
-        </p>
-      )}
+      {page.error && <FormError message={t('album.loadFailed')} />}
 
       {items.length > 0 && onlyFavorites && displayedItems.length === 0 && (
         <div className="rounded-xl border border-dashed border-ink-700 px-6 py-12 text-center">
           <p className="text-sm text-ink-300">{t('favorites.empty')}</p>
           <p className="mt-1 text-xs text-ink-400">{t('favorites.emptyHint')}</p>
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={() => setOnlyFavorites(false)}
-            className="mt-4 rounded-lg border border-ink-700 px-3 py-1.5 text-sm font-medium text-ink-200 transition-colors hover:bg-tint"
+            className="mt-4"
           >
             {t('favorites.showAll')}
-          </button>
+          </Button>
         </div>
       )}
 
@@ -441,103 +447,74 @@ function ShareNotificationsButton({
   const { data: me } = useMe();
   const updateSubscription = useUpdateShareSubscription(token);
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent): void => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open]);
 
   const identity = me?.identity ?? null;
   const active = Boolean(identity && (identity.notifyPhotos || identity.notifyComments));
 
-  return (
-    <div ref={rootRef} className="relative">
-      <button
-        type="button"
-        onClick={() => {
-          if (!identity) {
-            onRequireIdentity();
-          } else {
-            setOpen((v) => !v);
-          }
-        }}
-        aria-expanded={open}
-        aria-label={t('notifications.tooltip')}
-        title={t('notifications.tooltip')}
-        className={`relative flex size-9 shrink-0 items-center justify-center rounded-lg transition-colors ${
-          active ? 'text-accent hover:bg-tint' : 'text-ink-300 hover:bg-tint hover:text-ink-100'
-        }`}
+  if (!identity) {
+    return (
+      <IconButton
+        surface="ghost"
+        onClick={onRequireIdentity}
+        label={t('notifications.tooltip')}
+        className="rounded-lg"
       >
-        <svg
-          viewBox="0 0 24 24"
-          className="size-5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-          <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-        </svg>
-      </button>
+        <Bell className="size-5" aria-hidden="true" />
+      </IconButton>
+    );
+  }
 
-      {open && identity && (
-        <div
-          role="dialog"
-          aria-label={t('notifications.title')}
-          className="absolute right-0 top-full z-40 mt-2 w-80 rounded-2xl border border-ink-700 bg-surface-elevated p-4 shadow-2xl"
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <IconButton
+          surface="ghost"
+          active={active}
+          activeTone="accent"
+          hideTooltip={open}
+          label={t('notifications.tooltip')}
+          className="rounded-lg"
         >
-          <p className="text-sm font-semibold text-ink-100">{t('notifications.title')}</p>
-          <p className="mt-0.5 truncate text-xs text-ink-400">
-            {t('notifications.sendingTo', identity.email ?? '')}
-          </p>
-          <div className="mt-3 divide-y divide-ink-800">
-            <div className="py-2">
-              <Switch
-                checked={Boolean(identity.notifyPhotos)}
-                onChange={(next) =>
-                  updateSubscription.mutate({
-                    notifyPhotos: next,
-                    notifyComments: identity.notifyComments,
-                  })
-                }
-                label={t('notifications.newPhotos')}
-                hint={t('notifications.newPhotosHint')}
-                disabled={updateSubscription.isPending}
-              />
-            </div>
-            <div className="py-2">
-              <Switch
-                checked={Boolean(identity.notifyComments)}
-                onChange={(next) =>
-                  updateSubscription.mutate({
-                    notifyPhotos: identity.notifyPhotos,
-                    notifyComments: next,
-                  })
-                }
-                label={t('notifications.newComments')}
-                hint={t('notifications.newCommentsHint')}
-                disabled={updateSubscription.isPending}
-              />
-            </div>
+          <Bell className="size-5" aria-hidden="true" />
+        </IconButton>
+      </PopoverTrigger>
+      <PopoverContent align="end" aria-label={t('notifications.title')} className="w-80">
+        <p className="text-sm font-semibold text-ink-100">{t('notifications.title')}</p>
+        <p className="mt-0.5 truncate text-xs text-ink-400">
+          {t('notifications.sendingTo', identity.email ?? '')}
+        </p>
+        <div className="mt-3 divide-y divide-ink-800">
+          <div className="py-2">
+            <LabeledSwitch
+              checked={Boolean(identity.notifyPhotos)}
+              onChange={(next) =>
+                updateSubscription.mutate({
+                  notifyPhotos: next,
+                  notifyComments: identity.notifyComments,
+                })
+              }
+              label={t('notifications.newPhotos')}
+              hint={t('notifications.newPhotosHint')}
+              disabled={updateSubscription.isPending}
+            />
+          </div>
+          <div className="py-2">
+            <LabeledSwitch
+              checked={Boolean(identity.notifyComments)}
+              onChange={(next) =>
+                updateSubscription.mutate({
+                  notifyPhotos: identity.notifyPhotos,
+                  notifyComments: next,
+                })
+              }
+              label={t('notifications.newComments')}
+              hint={t('notifications.newCommentsHint')}
+              disabled={updateSubscription.isPending}
+            />
           </div>
         </div>
-      )}
-    </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 

@@ -21,11 +21,18 @@ import { placeLabelOf } from '../lib/useGridLayout';
 import { SETTLE_EASING, useSwipeTrack } from '../lib/useSwipe';
 import { canPlayVideoType, chooseVideoSource } from '../lib/videoSource';
 import { SHARED_MEDIA } from '../lib/viewTransition';
-import { ActionMenu } from './ActionMenu';
+import { MoreVertical, X } from 'lucide-react';
 import { MediaCaption } from './MediaCaption';
 import { Sheet, type SheetStop } from './Sheet';
 import { PanelBody, SidePanel, type PanelTab } from './SidePanel';
 import { ShareModal } from './ShareModal';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  IconButton as UisIconButton,
+} from './ui';
 import { ZoomableImage } from './ZoomableImage';
 
 /**
@@ -149,6 +156,9 @@ export function Lightbox({
   allowComments = true,
 }: LightboxProps): ReactElement | null {
   const t = useT();
+  const [darkPortalContainer, setDarkPortalContainer] = useState<HTMLDivElement | null>(null);
+  const [mobileHeaderMenuOpen, setMobileHeaderMenuOpen] = useState(false);
+  const [desktopHeaderMenuOpen, setDesktopHeaderMenuOpen] = useState(false);
   const item = items[index];
   const isVideo = item?.kind === 'video';
   /**
@@ -721,7 +731,10 @@ export function Lightbox({
       aria-label={item.name}
       className="fixed inset-0 z-50 flex outline-none"
     >
-      <div className="theme-dark relative flex min-w-0 flex-1 flex-col bg-ink-950">
+      <div
+        ref={setDarkPortalContainer}
+        className="theme-dark relative flex min-w-0 flex-1 flex-col bg-ink-950"
+      >
         <header
           hidden={bare}
           className="absolute inset-x-0 top-0 z-10 bg-gradient-to-b from-black/85 via-black/55 to-transparent pb-8"
@@ -748,23 +761,15 @@ export function Lightbox({
           </p>
 
           <div className="flex items-start gap-1 py-2 pl-[calc(0.5rem_+_env(safe-area-inset-left))] pr-[calc(0.5rem_+_env(safe-area-inset-right))] sm:gap-2 sm:py-3 sm:pl-[calc(1rem_+_env(safe-area-inset-left))] sm:pr-[calc(1rem_+_env(safe-area-inset-right))]">
-            <button
-              type="button"
+            <UisIconButton
+              surface="stage"
+              portalContainer={darkPortalContainer}
               onClick={onClose}
-              className="shrink-0 rounded-full p-1.5 text-ink-200 transition-colors sm:p-2 hover:bg-white/10 hover:text-white"
-              aria-label={t('viewer.close')}
-              title={t('viewer.close')}
+              label={t('viewer.close')}
+              className="size-auto shrink-0 rounded-full border-transparent bg-transparent p-1.5 text-ink-200 hover:bg-white/10 hover:text-white sm:p-2"
             >
-              <svg
-                viewBox="0 0 24 24"
-                className="size-5"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <path d="M18 6 6 18M6 6l12 12" />
-              </svg>
-            </button>
+              <X className="size-5" aria-hidden="true" />
+            </UisIconButton>
 
             <div className="min-w-0 flex-1 pt-1.5 sm:pt-2">
               <p className="flex min-w-0 items-baseline text-sm leading-5 font-semibold text-ink-100">
@@ -806,46 +811,61 @@ export function Lightbox({
             {phone && isVideo && (
               <div className="flex shrink-0 items-center gap-0.5 md:hidden">
                 {onToggleFavorite && (
-                  <IconButton
+                  <ViewerIconButton
                     label={t(isFavorited ? 'viewer.unfavorite' : 'viewer.favorite')}
                     active={isFavorited}
+                    portalContainer={darkPortalContainer}
                     onClick={() => onToggleFavorite(item.id)}
                   >
                     <polygon
                       points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
                       fill={isFavorited ? 'currentColor' : 'none'}
                     />
-                  </IconButton>
+                  </ViewerIconButton>
                 )}
                 {allowComments && (
-                  <IconButton
+                  <ViewerIconButton
                     label={commentsLabel(commentTotal, unread, t)}
                     active={panel === 'comments'}
+                    portalContainer={darkPortalContainer}
                     onClick={() => togglePanel('comments')}
                     badge={<CommentBadge total={commentTotal} unread={unread} />}
                   >
                     <path d="M21 12a8 8 0 0 1-8 8H7l-4 3V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8Z" />
-                  </IconButton>
+                  </ViewerIconButton>
                 )}
-                <IconButton
+                <ViewerIconButton
                   label={t('viewer.information')}
                   active={panel === 'info'}
+                  portalContainer={darkPortalContainer}
                   onClick={() => togglePanel('info')}
                 >
                   <circle cx="12" cy="12" r="9" />
                   <path d="M12 11v5" />
                   <circle cx="12" cy="8" r="1" fill="currentColor" stroke="none" />
-                </IconButton>
-                <IconButton label={t('viewer.download')} onClick={download}>
+                </ViewerIconButton>
+                <ViewerIconButton
+                  label={t('viewer.download')}
+                  portalContainer={darkPortalContainer}
+                  onClick={download}
+                >
                   <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16" />
-                </IconButton>
-                <ActionMenu
-                  label={t('viewer.actions')}
-                  triggerClassName="flex size-8 items-center justify-center rounded-full text-ink-200 transition-colors hover:bg-white/10 hover:text-white"
-                  groupes={[
-                    mobileOverflowActions.map((action) => ({
-                      label: action.label,
-                      icon: (
+                </ViewerIconButton>
+                <DropdownMenu open={mobileHeaderMenuOpen} onOpenChange={setMobileHeaderMenuOpen}>
+                  <DropdownMenuTrigger asChild>
+                    <UisIconButton
+                      surface="stage"
+                      portalContainer={darkPortalContainer}
+                      label={t('viewer.actions')}
+                      hideTooltip={mobileHeaderMenuOpen}
+                      className="size-8 rounded-full border-transparent bg-transparent text-ink-200 hover:bg-white/10 hover:text-white"
+                    >
+                      <MoreVertical className="size-5" aria-hidden="true" />
+                    </UisIconButton>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" portalContainer={darkPortalContainer}>
+                    {mobileOverflowActions.map((action) => (
+                      <DropdownMenuItem key={action.label} onSelect={action.onSelect}>
                         <svg
                           viewBox="0 0 24 24"
                           className="size-4"
@@ -856,45 +876,47 @@ export function Lightbox({
                         >
                           {action.icon}
                         </svg>
-                      ),
-                      onSelect: action.onSelect,
-                    })),
-                  ]}
-                />
+                        <span>{action.label}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             )}
 
             <div className="hidden shrink-0 items-center gap-0.5 md:flex md:gap-2">
               {onToggleFavorite && (
-                <IconButton
+                <ViewerIconButton
                   label={t(
                     'viewer.shortcut',
                     t(isFavorited ? 'viewer.unfavorite' : 'viewer.favorite'),
                     's',
                   )}
                   active={isFavorited}
+                  portalContainer={darkPortalContainer}
                   onClick={() => onToggleFavorite(item.id)}
                 >
                   <polygon
                     points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
                     fill={isFavorited ? 'currentColor' : 'none'}
                   />
-                </IconButton>
+                </ViewerIconButton>
               )}
 
               {allowComments && (
-                <IconButton
+                <ViewerIconButton
                   label={commentsLabel(commentTotal, unread, t)}
                   active={panel === 'comments'}
+                  portalContainer={darkPortalContainer}
                   onClick={() => togglePanel('comments')}
                   badge={<CommentBadge total={commentTotal} unread={unread} />}
                 >
                   <path d="M21 12a8 8 0 0 1-8 8H7l-4 3V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8Z" />
-                </IconButton>
+                </ViewerIconButton>
               )}
 
               {primaryActions.map((action) => (
-                <IconButton
+                <ViewerIconButton
                   key={action.label}
                   label={
                     action.shortcut
@@ -902,21 +924,28 @@ export function Lightbox({
                       : action.label
                   }
                   active={action.active}
+                  portalContainer={darkPortalContainer}
                   onClick={action.onSelect}
                 >
                   {action.icon}
-                </IconButton>
+                </ViewerIconButton>
               ))}
 
-              <ActionMenu
-                label={t('viewer.actions')}
-                triggerClassName="relative rounded-full p-1.5 text-ink-200 transition-colors sm:p-2 hover:bg-white/10 hover:text-white"
-                groupes={[
-                  menuActions.map((action) => ({
-                    label: action.shortcut
-                      ? t('viewer.shortcut', action.label, action.shortcut)
-                      : action.label,
-                    icon: (
+              <DropdownMenu open={desktopHeaderMenuOpen} onOpenChange={setDesktopHeaderMenuOpen}>
+                <DropdownMenuTrigger asChild>
+                  <UisIconButton
+                    surface="stage"
+                    portalContainer={darkPortalContainer}
+                    label={t('viewer.actions')}
+                    hideTooltip={desktopHeaderMenuOpen}
+                    className="relative size-auto rounded-full border-transparent bg-transparent p-1.5 text-ink-200 hover:bg-white/10 hover:text-white sm:p-2"
+                  >
+                    <MoreVertical className="size-5" aria-hidden="true" />
+                  </UisIconButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" portalContainer={darkPortalContainer}>
+                  {menuActions.map((action) => (
+                    <DropdownMenuItem key={action.label} onSelect={action.onSelect}>
                       <svg
                         viewBox="0 0 24 24"
                         className="size-4"
@@ -927,11 +956,15 @@ export function Lightbox({
                       >
                         {action.icon}
                       </svg>
-                    ),
-                    onSelect: action.onSelect,
-                  })),
-                ]}
-              />
+                      <span>
+                        {action.shortcut
+                          ? t('viewer.shortcut', action.label, action.shortcut)
+                          : action.label}
+                      </span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
         </header>
@@ -1350,13 +1383,19 @@ function SheetActions({
         <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16" />
       </SheetAction>
 
-      <ActionMenu
-        label={t('viewer.actions')}
-        triggerClassName="flex min-h-12 min-w-12 items-center justify-center rounded-lg text-ink-300 transition-colors hover:bg-tint hover:text-ink-100"
-        groupes={[
-          overflow.map((action) => ({
-            label: action.label,
-            icon: (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={t('viewer.actions')}
+            className="flex min-h-12 min-w-12 items-center justify-center rounded-lg text-ink-300 transition-colors hover:bg-tint hover:text-ink-100"
+          >
+            <MoreVertical className="size-5" aria-hidden="true" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {overflow.map((action) => (
+            <DropdownMenuItem key={action.label} onSelect={action.onSelect}>
               <svg
                 viewBox="0 0 24 24"
                 className="size-4"
@@ -1367,11 +1406,11 @@ function SheetActions({
               >
                 {action.icon}
               </svg>
-            ),
-            onSelect: action.onSelect,
-          })),
-        ]}
-      />
+              <span>{action.label}</span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
@@ -1473,11 +1512,12 @@ function SwipeNeighbour({
   );
 }
 
-function IconButton({
+function ViewerIconButton({
   label,
   onClick,
   active = false,
   badge,
+  portalContainer,
   children,
 }: {
   label: string;
@@ -1486,19 +1526,20 @@ function IconButton({
   /** Badge over the icon. It must remain `aria-hidden`: its information belongs
       in `label`, or a screen reader announces a bare number. */
   badge?: React.ReactNode;
+  portalContainer?: HTMLElement | null;
   children: React.ReactNode;
 }): ReactElement {
   return (
-    <button
-      type="button"
+    <UisIconButton
+      surface="stage"
+      portalContainer={portalContainer}
+      label={label}
       onClick={onClick}
-      aria-label={label}
-      title={label}
       aria-pressed={active}
       // Tighter padding on small screens: five icons plus the cross left roughly
       // forty pixels for the date, so it was always truncated.
-      className={`relative rounded-full p-1.5 transition-colors sm:p-2 hover:bg-white/10 hover:text-white ${
-        active ? 'bg-white/15 text-white' : 'text-ink-200'
+      className={`relative size-auto rounded-full border-transparent p-1.5 sm:p-2 hover:bg-white/10 hover:text-white ${
+        active ? 'bg-white/15 text-white' : 'bg-transparent text-ink-200'
       }`}
     >
       <svg
@@ -1513,7 +1554,7 @@ function IconButton({
         {children}
       </svg>
       {badge}
-    </button>
+    </UisIconButton>
   );
 }
 

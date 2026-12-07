@@ -28,7 +28,7 @@ import {
 import { activeLocale, sessionLocale, setActiveLocale, writeStoredLocale } from './locale';
 import { makeTranslate, type Translate } from './translate';
 
-export { AVAILABLE_LOCALES, LOCALE_NAMES, makeTranslate } from './translate';
+export { AVAILABLE_LOCALES, LOCALE_NAMES, localeOptions, makeTranslate } from './translate';
 export type { MessageKey, Messages, Translate } from './translate';
 
 interface I18n {

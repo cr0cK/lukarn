@@ -5,6 +5,7 @@ import { mediaUrl } from '../api/client';
 import { useAlbums, useMe } from '../api/hooks';
 import { BottomTabs } from '../components/BottomTabs';
 import { CommentsFeed, useActivityFeed } from '../components/CommentsFeed';
+import { FormError } from '../components/FormError';
 import { SearchBox } from '../components/SearchBox';
 import { ShortcutsOverlay } from '../components/ShortcutsOverlay';
 import { Spinner } from '../components/Spinner';
@@ -92,11 +93,7 @@ export default function AlbumsPage(): ReactElement {
       <main className="mx-auto max-w-[2000px] px-4 py-6 pb-[calc(5rem_+_env(safe-area-inset-bottom))] sm:px-6 md:pb-6">
         {isPending && <Spinner label={t('albums.loading')} />}
 
-        {error && (
-          <p role="alert" className="rounded-lg bg-red-500/10 px-4 py-3 text-sm text-red-300">
-            {t('albums.loadFailed')}
-          </p>
-        )}
+        {error && <FormError message={t('albums.loadFailed')} />}
 
         {albums && albums.length === 0 && (
           <div className="rounded-xl border border-dashed border-ink-700 px-6 py-12 text-center">

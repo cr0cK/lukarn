@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import type { S3Draft } from '../../../lib/storageDraft';
 import { useT } from '../../../lib/i18n';
-import { Checkbox, TextField } from '../ui';
+import { LabeledCheckbox, SettingTextField } from '../../FormControls';
 
 /**
  * Where the bucket is, and what opens it.
@@ -33,7 +33,7 @@ export function S3Fields({
   return (
     <div className="space-y-4 border-t border-ink-850 pt-4">
       <div className="grid gap-4 sm:grid-cols-2">
-        <TextField
+        <SettingTextField
           id={`${fieldId}-endpoint`}
           label={t('storage.endpoint')}
           value={draft.endpoint}
@@ -45,7 +45,7 @@ export function S3Fields({
           hint={t('storage.endpointHint')}
         />
 
-        <TextField
+        <SettingTextField
           id={`${fieldId}-region`}
           label={t('storage.region')}
           value={draft.region}
@@ -56,7 +56,7 @@ export function S3Fields({
           hint={t('storage.regionHint')}
         />
 
-        <TextField
+        <SettingTextField
           id={`${fieldId}-bucket`}
           label={t('storage.bucket')}
           value={draft.bucket}
@@ -66,7 +66,7 @@ export function S3Fields({
           error={errors?.bucket ?? null}
         />
 
-        <TextField
+        <SettingTextField
           id={`${fieldId}-prefix`}
           label={t('storage.prefix')}
           value={draft.prefix}
@@ -76,7 +76,7 @@ export function S3Fields({
           hint={t('storage.prefixHint')}
         />
 
-        <TextField
+        <SettingTextField
           id={`${fieldId}-access-key`}
           label={t('storage.accessKeyId')}
           value={draft.accessKeyId}
@@ -86,7 +86,7 @@ export function S3Fields({
           error={errors?.accessKeyId ?? null}
         />
 
-        <TextField
+        <SettingTextField
           id={`${fieldId}-secret-key`}
           label={t('storage.secretAccessKey')}
           value={draft.secretAccessKey}
@@ -99,7 +99,7 @@ export function S3Fields({
         />
       </div>
 
-      <Checkbox
+      <LabeledCheckbox
         id={`${fieldId}-path-style`}
         label={t('storage.pathStyle')}
         hint={t('storage.pathStyleHint')}

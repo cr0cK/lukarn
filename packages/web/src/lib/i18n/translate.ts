@@ -47,6 +47,11 @@ export const LOCALE_NAMES: Record<Locale, string> = { en: 'English', fr: 'Franç
 /** Supported languages, in menu order. */
 export const AVAILABLE_LOCALES = LOCALES;
 
+/** Supported languages formatted as select options, each in its own language. */
+export function localeOptions(): { value: Locale; label: string }[] {
+  return AVAILABLE_LOCALES.map((code) => ({ value: code, label: LOCALE_NAMES[code] }));
+}
+
 /** The translation function for one language. */
 export function makeTranslate(locale: Locale): Translate {
   const catalogue = CATALOGUES[locale];

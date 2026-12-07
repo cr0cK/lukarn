@@ -327,9 +327,8 @@ test('an invitation is written in the language chosen for it, and again in it wh
   // the list, and each language is written in its own words so that somebody looking
   // for theirs finds it on a screen they cannot otherwise read.
   await page.getByRole('button', { name: /^Language of the invitation/ }).click();
-  await page
-    .getByRole('combobox', { name: 'Language of the invitation' })
-    .selectOption({ label: 'Français' });
+  await page.getByRole('combobox', { name: 'Language of the invitation' }).click();
+  await page.getByRole('option', { name: 'Français' }).click();
 
   await page.getByRole('radio', { name: 'Every album' }).check();
   await page.getByRole('button', { name: 'Send the invitation' }).click();

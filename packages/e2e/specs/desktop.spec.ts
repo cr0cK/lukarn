@@ -41,8 +41,50 @@ test.describe('Above the breakpoint', () => {
     // The row with its value on the right belongs to the phone. Here every
     // setting carries its label above the control, like every other form.
     await expect(page.getByRole('button', { name: /^Language/ })).toBeHidden();
-    await expect(page.getByLabel('Language')).toHaveValue('en');
-    await expect(page.getByLabel('Theme')).toHaveValue('dark');
+    await expect(page.getByRole('combobox', { name: 'Language' })).toHaveText('English');
+    await expect(page.getByRole('combobox', { name: 'Theme' })).toHaveText('Dark');
+  });
+
+  test('ResponsiveDialog preserves draft and focus across md breakpoint resize', async ({
+    page,
+  }) => {
+    await openDayAlbum(page);
+    await page.getByRole('button', { name: /Share album/ }).click();
+
+    const modal = page.getByRole('dialog');
+    await expect(modal).toBeVisible();
+    const labelInput = modal.locator('#share-modal-label');
+    await expect(modal.getByRole('switch', { name: 'Allow comments' })).toBeChecked();
+    await labelInput.focus();
+    await labelInput.fill('Draft across resize');
+    await expect(labelInput).toBeFocused();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(labelInput).toHaveValue('Draft across resize');
+    await expect(labelInput).toBeFocused();
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(labelInput).toHaveValue('Draft across resize');
+    await expect(labelInput).toBeFocused();
+    await page.keyboard.press('Escape');
+
+    // InviteMemberModal must likewise preserve focus & draft across md resize.
+    await page.goto('/admin/accounts');
+    await page.getByRole('button', { name: 'Invite a member' }).click();
+    const inviteModal = page.getByRole('dialog', { name: 'Invite a member to the gallery' });
+    await expect(inviteModal).toBeVisible();
+    const nameInput = inviteModal.getByLabel('Display name');
+    await nameInput.focus();
+    await nameInput.fill('Grandma');
+    await expect(nameInput).toBeFocused();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(nameInput).toHaveValue('Grandma');
+    await expect(nameInput).toBeFocused();
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(nameInput).toHaveValue('Grandma');
+    await expect(nameInput).toBeFocused();
   });
 
   test('the viewer opens with its chrome, and the keyboard drives it', async ({ page }) => {

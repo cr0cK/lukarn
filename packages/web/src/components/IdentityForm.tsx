@@ -3,6 +3,8 @@ import { type FormEvent, type ReactElement, useState } from 'react';
 import { errorText } from '../api/client';
 import { useRequestIdentityCode, useVerifyIdentity } from '../api/hooks';
 import { useT } from '../lib/i18n';
+import { FormError } from './FormError';
+import { Button, Input } from './ui';
 
 /**
  * Declares and verifies commenter identity.
@@ -48,7 +50,7 @@ export function IdentityForm({ onDone }: { onDone?: () => void }): ReactElement 
           <span className="text-ink-100">{email}</span>.
         </p>
 
-        <input
+        <Input
           value={code}
           onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
           inputMode="numeric"
@@ -56,33 +58,32 @@ export function IdentityForm({ onDone }: { onDone?: () => void }): ReactElement 
           maxLength={VERIFICATION_CODE_LENGTH}
           placeholder="123456"
           aria-label={t('identity.codeLabel')}
-          className="w-full rounded border border-ink-700 bg-ink-900 px-3 py-2 text-center font-mono text-lg tracking-[0.3em] text-ink-100 placeholder:text-ink-400 focus:border-accent focus:outline-none"
+          className="text-center font-mono text-lg tracking-[0.3em] md:text-lg"
         />
 
         {verify.isError && (
-          <p className="text-xs text-red-400">
-            {errorText(verify.error, t('identity.checkFailed'))}
-          </p>
+          <FormError message={errorText(verify.error, t('identity.checkFailed'))} />
         )}
 
         <div className="flex items-center justify-between gap-3">
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             onClick={() => {
               setStep('declare');
               setCode('');
             }}
-            className="text-xs text-ink-400 transition-colors hover:text-ink-100"
           >
             {t('identity.fixAddress')}
-          </button>
-          <button
+          </Button>
+          <Button
             type="submit"
+            size="sm"
             disabled={code.length !== VERIFICATION_CODE_LENGTH || verify.isPending}
-            className="rounded bg-accent px-3 py-1.5 text-xs font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-40"
           >
             {t(verify.isPending ? 'identity.checking' : 'identity.confirm')}
-          </button>
+          </Button>
         </div>
       </form>
     );
@@ -97,38 +98,34 @@ export function IdentityForm({ onDone }: { onDone?: () => void }): ReactElement 
           the first email arrives. */}
       <p className="text-sm text-ink-300">{t('identity.intro')}</p>
 
-      <input
+      <Input
         value={displayName}
         onChange={(event) => setDisplayName(event.target.value)}
         maxLength={64}
         placeholder={t('identity.namePlaceholder')}
         aria-label={t('identity.nameLabel')}
-        className="w-full rounded border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-ink-100 placeholder:text-ink-400 focus:border-accent focus:outline-none"
       />
 
-      <input
+      <Input
         value={email}
         onChange={(event) => setEmail(event.target.value)}
         type="email"
         autoComplete="email"
-        placeholder="you@example.com"
+        placeholder={t('common.emailPlaceholder')}
         aria-label={t('identity.emailLabel')}
-        className="w-full rounded border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-ink-100 placeholder:text-ink-400 focus:border-accent focus:outline-none"
       />
 
       {requestCode.isError && (
-        <p className="text-xs text-red-400">
-          {errorText(requestCode.error, t('identity.sendFailed'))}
-        </p>
+        <FormError message={errorText(requestCode.error, t('identity.sendFailed'))} />
       )}
 
-      <button
+      <Button
         type="submit"
         disabled={!email.trim() || !displayName.trim() || requestCode.isPending}
-        className="w-full rounded bg-accent px-3 py-2 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-40"
+        className="w-full"
       >
         {t(requestCode.isPending ? 'common.sending' : 'identity.getCode')}
-      </button>
+      </Button>
     </form>
   );
 }

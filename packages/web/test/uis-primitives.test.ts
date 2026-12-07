@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -120,10 +120,10 @@ const {
   Skeleton,
   Switch,
   Textarea,
-} = await import('../src/components/ui/next');
+} = await import('../src/components/ui');
 
 const WEB = fileURLToPath(new URL('..', import.meta.url));
-const NEXT_UI_DIR = join(WEB, 'src/components/ui/next');
+const NEXT_UI_DIR = join(WEB, 'src/components/ui');
 
 afterEach(() => {
   cleanup();
@@ -5958,7 +5958,7 @@ describe('UIS Tier 1 display and toggle primitives', () => {
     assert.ok(container.querySelector('[data-slot="skeleton"]'));
   });
 
-  it('never hardcodes zinc-* or light:* overrides or CSS-var slash opacity modifiers in ui/next', () => {
+  it('never hardcodes zinc-* or light:* overrides or CSS-var slash opacity modifiers in components/ui', () => {
     const files = readdirSync(NEXT_UI_DIR).filter((name) => /\.(ts|tsx)$/.test(name));
     assert.ok(files.length >= 13);
     for (const file of files) {
@@ -5970,6 +5970,46 @@ describe('UIS Tier 1 display and toggle primitives', () => {
         /\b(?:bg|text|border|ring|outline|from|to|via)-(?:primary|destructive|secondary|muted|accent|background|foreground|card|popover|border|input|ring)\/\d+/,
         `${file} must not use slash-opacity modifiers on semantic CSS-var colours`,
       );
+    }
+  });
+
+  it('has zero legacy UI imports across packages/web/src and removes components/ui/next', () => {
+    assert.throws(() => statSync(join(WEB, 'src/components/ui/next')));
+    const srcRoot = join(WEB, 'src');
+    const sourceFiles: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir)) {
+        const full = join(dir, entry);
+        if (statSync(full).isDirectory()) {
+          walk(full);
+        } else if (/\.(ts|tsx)$/.test(entry)) {
+          sourceFiles.push(full);
+        }
+      }
+    };
+    walk(srcRoot);
+    const forbiddenImports = [
+      /from ['"][^'"]*components\/ui\/next['"]/,
+      /from ['"][^'"]*admin\/ui['"]/,
+      /from ['"][^'"]*\/ConfirmDialog['"]/,
+      /from ['"][^'"]*\/ActionMenu['"]/,
+      /from ['"][^'"]*components\/PasswordInput['"]/,
+      /from ['"][^'"]*\/AppTopBar['"]/,
+      /from ['"][^'"]*\/LightboxChrome['"]/,
+      /from ['"][^'"]*\/Toast['"]/,
+      /from ['"][^'"]*\/AccountMenu['"]/,
+      /from ['"][^'"]*\/InstallInstructions['"]/,
+      /from ['"][^'"]*\/ResponsiveDataList['"]/,
+      /from ['"][^'"]*\/ResponsiveSidePanel['"]/,
+      /from ['"][^'"]*\/SettingsShell['"]/,
+      /from ['"][^'"]*\/ResponsiveDialog['"]/,
+      /from ['"][^'"]*\/Tooltip['"]/,
+    ];
+    for (const file of sourceFiles) {
+      const source = readFileSync(file, 'utf8');
+      for (const pattern of forbiddenImports) {
+        assert.doesNotMatch(source, pattern, `${file} must not import legacy module ${pattern}`);
+      }
     }
   });
 });

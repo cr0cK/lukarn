@@ -4,7 +4,9 @@ import { ApiError } from '../api/client';
 import { usePairingPoll } from '../api/hooks';
 import { useT } from '../lib/i18n';
 import { qrCode } from '../lib/qr';
+import { FormError } from './FormError';
 import { Spinner } from './Spinner';
+import { Button } from './ui';
 
 /** White margin around the QR code, in modules. Below four, it becomes unreadable. */
 const QUIET_ZONE = 4;
@@ -65,16 +67,10 @@ export function DeviceLogin({ pairing, error, onRetry, onCancel }: DeviceLoginPr
 
       {message && (
         <div className="space-y-3">
-          <p role="alert" className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">
-            {message}
-          </p>
-          <button
-            type="button"
-            onClick={onRetry}
-            className="w-full rounded-lg bg-accent px-3 py-2.5 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90"
-          >
+          <FormError message={message} />
+          <Button type="button" onClick={onRetry} className="w-full">
             {t('common.tryAgain')}
-          </button>
+          </Button>
         </div>
       )}
 
@@ -117,16 +113,12 @@ export function DeviceLogin({ pairing, error, onRetry, onCancel }: DeviceLoginPr
 
           {expired ? (
             <div className="space-y-3">
-              <p role="alert" className="text-sm text-amber-300">
+              <p role="alert" className="text-sm text-warning-text">
                 {t('device.expired')}
               </p>
-              <button
-                type="button"
-                onClick={onRetry}
-                className="w-full rounded-lg bg-accent px-3 py-2.5 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90"
-              >
+              <Button type="button" onClick={onRetry} className="w-full">
                 {t('device.newCode')}
-              </button>
+              </Button>
             </div>
           ) : (
             <p className="text-sm text-ink-400" aria-live="polite">
@@ -136,13 +128,9 @@ export function DeviceLogin({ pairing, error, onRetry, onCancel }: DeviceLoginPr
         </>
       )}
 
-      <button
-        type="button"
-        onClick={onCancel}
-        className="text-sm text-ink-400 underline-offset-4 transition-colors hover:text-ink-200 hover:underline"
-      >
+      <Button type="button" variant="ghost" onClick={onCancel}>
         {t('device.usePassword')}
-      </button>
+      </Button>
     </div>
   );
 }

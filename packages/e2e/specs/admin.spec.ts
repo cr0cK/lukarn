@@ -153,7 +153,8 @@ test.describe('Shares', () => {
     // a phone. `exact`, because the back arrow is labelled "Back to the albums" and
     // `getByLabel` matches on a substring.
     await page.getByRole('button', { name: /^Album/ }).click();
-    await page.getByLabel('Album', { exact: true }).selectOption(ALBUMS.day.id);
+    await page.getByRole('combobox', { name: 'Album', exact: true }).click();
+    await page.getByRole('option', { name: ALBUMS.day.title }).click();
     await page.getByLabel('Label').fill('For the e2e run');
     await page.getByRole('button', { name: 'Issue the link' }).click();
 
@@ -184,7 +185,8 @@ test.describe('Shares', () => {
     // Issue a link first
     await page.getByRole('button', { name: '+ New share' }).click();
     await page.getByRole('button', { name: /^Album/ }).click();
-    await page.getByLabel('Album', { exact: true }).selectOption(ALBUMS.day.id);
+    await page.getByRole('combobox', { name: 'Album', exact: true }).click();
+    await page.getByRole('option', { name: ALBUMS.day.title }).click();
     await page.getByLabel('Label').fill('Original label');
     await page.getByRole('button', { name: 'Issue the link' }).click();
     await expect(page.getByText('Original label')).toBeVisible();
@@ -210,7 +212,8 @@ test.describe('Shares', () => {
     // Issue a link
     await page.getByRole('button', { name: '+ New share' }).click();
     await page.getByRole('button', { name: /^Album/ }).click();
-    await page.getByLabel('Album', { exact: true }).selectOption(ALBUMS.day.id);
+    await page.getByRole('combobox', { name: 'Album', exact: true }).click();
+    await page.getByRole('option', { name: ALBUMS.day.title }).click();
     await page.getByLabel('Label').fill('To pause and restore');
     await page.getByRole('button', { name: 'Issue the link' }).click();
 
@@ -220,7 +223,7 @@ test.describe('Shares', () => {
 
     // Pause
     await targetRow.getByRole('button', { name: 'Pause' }).click();
-    const confirmDialog = page.getByRole('dialog');
+    const confirmDialog = page.getByRole('alertdialog');
     await expect(confirmDialog).toBeVisible();
     await confirmDialog.getByRole('button', { name: 'Pause' }).click();
     await expect(confirmDialog).toBeHidden();
@@ -257,6 +260,32 @@ test.describe('Shares', () => {
       });
     });
 
+    // Guarantee an active share exists even when this test runs in isolation so the
+    // existing-share tab and target combobox remain unconditionally exercised.
+    const sharesRes = await page.request.get('/api/admin/shares');
+    const existingShares = (await sharesRes.json()) as Array<{
+      revokedAt: string | null;
+      expiresAt: string | null;
+    }>;
+    const now = Date.now();
+    if (
+      !existingShares.some(
+        (share) =>
+          !share.revokedAt && (!share.expiresAt || new Date(share.expiresAt).getTime() > now),
+      )
+    ) {
+      await page.request.post('/api/admin/shares', {
+        data: {
+          albumId: ALBUMS.day.id,
+          mediaId: null,
+          label: 'Existing active share',
+          expiresAt: null,
+          allowComments: true,
+          requireIdentity: false,
+        },
+      });
+    }
+
     await page.goto(`/album/${ALBUMS.day.id}`);
     await expect(page.getByRole('heading', { name: ALBUMS.day.title })).toBeVisible();
 
@@ -271,6 +300,13 @@ test.describe('Shares', () => {
 
     const shareModal = page.getByRole('dialog');
     await expect(shareModal).toBeVisible();
+
+    const existingTab = shareModal.getByRole('tab', { name: 'Add to an existing share' });
+    await expect(existingTab).toBeVisible();
+    await existingTab.click();
+    await expect(existingTab).toHaveAttribute('aria-selected', 'true');
+    await expect(shareModal.getByRole('combobox', { name: 'Existing share link' })).toBeVisible();
+    await shareModal.getByRole('tab', { name: 'Create a new link' }).click();
 
     await shareModal.locator('input#share-modal-label').fill('Friend on album page');
     await shareModal.getByRole('button', { name: 'Issue the link' }).click();
@@ -336,7 +372,7 @@ test.describe('Storage, on a phone', () => {
     // Removing it would leave every thumbnail of those two albums failing, with
     // nothing on the screen explaining why. The dialog says which albums and
     // refuses to send: the server's 409 is the boundary, not the way to find out.
-    const dialog = page.getByRole('dialog');
+    const dialog = page.getByRole('alertdialog');
     await expect(dialog).toContainText('2 albums still read this storage');
     await expect(dialog.getByRole('button', { name: 'Delete' })).toBeDisabled();
     await dialog.getByRole('button', { name: 'Cancel' }).click();
@@ -346,7 +382,8 @@ test.describe('Storage, on a phone', () => {
     await page.getByRole('button', { name: '+ Add storage' }).click();
     await page.getByRole('textbox', { name: 'Name' }).fill('Bucket a corriger');
     await page.getByRole('button', { name: /^Kind/ }).click();
-    await page.getByLabel('Kind', { exact: true }).selectOption('s3');
+    await page.getByRole('combobox', { name: 'Kind', exact: true }).click();
+    await page.getByRole('option', { name: 'S3-compatible bucket' }).click();
     await page.getByRole('textbox', { name: 'Endpoint' }).fill('https://s3.exemple.invalid');
     await page.getByRole('textbox', { name: 'Bucket' }).fill('famille');
     await page.getByRole('textbox', { name: 'Access key' }).fill('AKIAIOSFODNN7EXAMPLE');
@@ -375,6 +412,10 @@ test.describe('Storage, on a phone', () => {
     // Saved without a word about the missing key: retyping one to change an address
     // is what deleting and recreating the connection used to cost.
     await expect(page.getByRole('status')).toContainText('saved');
+    const toastClose = page.locator('[data-slot="toast"] button');
+    if ((await toastClose.count()) > 0) {
+      await toastClose.first().click();
+    }
     await page.getByRole('button', { name: 'Edit the storage Bucket a corriger' }).click();
     await expect(page.getByRole('button', { name: /^Endpoint/ })).toContainText(
       'https://s3.exemple.test',
@@ -390,7 +431,8 @@ test.describe('Storage, on a phone', () => {
     // The kind is a closed row here: a list always has a value to read, so it is
     // the one control on this form that has to be opened before it can be used.
     await page.getByRole('button', { name: /^Kind/ }).click();
-    await page.getByLabel('Kind', { exact: true }).selectOption({ label: 'S3-compatible bucket' });
+    await page.getByRole('combobox', { name: 'Kind', exact: true }).click();
+    await page.getByRole('option', { name: 'S3-compatible bucket' }).click();
 
     // A bucket is authorised by what is typed here and nowhere else: there is no
     // consent screen to come back from, so the fields appear with the kind.
@@ -426,7 +468,8 @@ test.describe('Storage, on a phone', () => {
     await expect(page.getByText('Enter the Drive folder.')).toBeVisible();
 
     await page.getByRole('button', { name: /^Storage/ }).click();
-    await page.getByLabel('Storage', { exact: true }).selectOption(LOCAL_CONNECTION.id);
+    await page.getByRole('combobox', { name: 'Storage', exact: true }).click();
+    await page.getByRole('option', { name: LOCAL_CONNECTION.label }).click();
 
     // Empty now means the whole of what that connection declares: a bucket or a
     // folder holding one gallery has no subfolder to invent.
@@ -455,7 +498,9 @@ test.describe('Storage, on a phone', () => {
     await expect(row).toContainText('Google Drive');
 
     await row.click();
-    await expect(page.getByLabel('Storage', { exact: true })).toHaveValue('drive');
+    await expect(page.getByRole('combobox', { name: 'Storage', exact: true })).toHaveText(
+      'Google Drive',
+    );
   });
 
   test('a WebDAV storage asks for its address and password before it is created', async ({
@@ -467,7 +512,8 @@ test.describe('Storage, on a phone', () => {
     // The kind decides which fields exist at all: a Drive is authorised by a
     // button afterwards, a WebDAV server by what is typed here and nowhere else.
     await page.getByRole('button', { name: /^Kind/ }).click();
-    await page.getByLabel('Kind', { exact: true }).selectOption('webdav');
+    await page.getByRole('combobox', { name: 'Kind', exact: true }).click();
+    await page.getByRole('option', { name: 'WebDAV server' }).click();
 
     const address = page.getByRole('textbox', { name: 'WebDAV address' });
     await expect(address).toBeVisible();

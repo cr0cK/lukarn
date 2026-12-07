@@ -1,10 +1,18 @@
-import { type ReactElement, type ReactNode } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { MoreVertical } from 'lucide-react';
 import { useMe } from '../api/hooks';
 import { useT, type Translate } from '../lib/i18n';
 import { useHideOnScroll } from '../lib/useHideOnScroll';
-import { AccountIcon, AccountMenu } from './AccountMenu';
-import { ActionMenu } from './ActionMenu';
+import {
+  AccountIcon,
+  AccountMenu,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  IconButton,
+} from './ui';
 import { Brand } from './Brand';
 
 /**
@@ -127,6 +135,7 @@ export function TopBar({
   const { data: user } = useMe();
   const t = useT();
   const hidden = useHideOnScroll();
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
 
   return (
     // Use `ink-800` on an `ink-900` body: the bar is a surface, not part of the
@@ -215,12 +224,13 @@ export function TopBar({
           }`}
         >
           {favorites && (
-            <button
-              type="button"
+            <IconButton
+              surface="ghost"
               onClick={favorites.onToggle}
+              active={favorites.active}
+              activeTone="gold"
               aria-pressed={favorites.active}
-              title={t(favorites.active ? 'favorites.showAll' : 'favorites.filterTooltip')}
-              aria-label={t(favorites.active ? 'favorites.showAll' : 'favorites.filterTooltip')}
+              label={t(favorites.active ? 'favorites.showAll' : 'favorites.filterTooltip')}
               className={`relative flex size-10 shrink-0 items-center justify-center rounded-lg transition-colors md:size-9 ${
                 favorites.active
                   ? 'bg-amber-500/15 text-amber-400 hover:bg-amber-500/25'
@@ -248,7 +258,7 @@ export function TopBar({
                   {favorites.count > 99 ? '99+' : favorites.count}
                 </span>
               )}
-            </button>
+            </IconButton>
           )}
 
           {/* Activity stays **inline from `md`**, never inside the View menu: its
@@ -257,12 +267,11 @@ export function TopBar({
             the same reason as the viewer's "Comments" button. Below `md` it is
             not folded either but **moved**, to the tab that now owns it. */}
           {feed && (
-            <button
-              type="button"
+            <IconButton
+              surface="ghost"
               onClick={feed.onOpen}
-              title={t('topbar.activity')}
-              aria-label={feedLabel(feed.unread, t)}
-              className={`relative hidden size-9 shrink-0 items-center justify-center rounded-lg text-ink-300 transition-colors hover:bg-tint hover:text-ink-100 md:flex`}
+              label={feedLabel(feed.unread, t)}
+              className="relative hidden size-9 shrink-0 items-center justify-center rounded-lg text-ink-300 transition-colors hover:bg-tint hover:text-ink-100 md:flex"
             >
               <svg
                 viewBox="0 0 24 24"
@@ -286,7 +295,7 @@ export function TopBar({
                   {feed.unread > 9 ? '9+' : feed.unread}
                 </span>
               )}
-            </button>
+            </IconButton>
           )}
 
           {notifications}
@@ -302,16 +311,15 @@ export function TopBar({
             the effect would leave the starting point implicit. */}
           <div className="hidden shrink-0 items-center gap-1 md:flex lg:gap-2">
             {actions.map((item) => (
-              <button
+              <IconButton
                 key={item.label}
-                type="button"
+                surface="ghost"
                 onClick={item.onSelect}
-                title={t('topbar.actionTooltip', item.label, item.action)}
-                aria-label={t('topbar.actionLabel', item.label, item.action)}
+                label={t('topbar.actionLabel', item.label, item.action)}
                 className={CLASSE_BOUTON}
               >
                 <IconeAction taille="size-5">{item.icon}</IconeAction>
-              </button>
+              </IconButton>
             ))}
           </div>
 
@@ -321,17 +329,37 @@ export function TopBar({
             everything else moved to the tabs. */}
           {actions.length > 0 && (
             <div className="md:hidden">
-              <ActionMenu
-                label={t('topbar.view')}
-                triggerClassName={CLASSE_BOUTON}
-                groupes={[
-                  actions.map((item) => ({
-                    label: item.action,
-                    icon: <IconeAction taille="size-4">{item.icon}</IconeAction>,
-                    onSelect: item.onSelect,
-                  })),
-                ]}
-              />
+              <DropdownMenu open={viewMenuOpen} onOpenChange={setViewMenuOpen}>
+                <DropdownMenuTrigger asChild>
+                  <IconButton
+                    surface="ghost"
+                    label={t('topbar.view')}
+                    hideTooltip={viewMenuOpen}
+                    className={CLASSE_BOUTON}
+                  >
+                    <MoreVertical className="size-5" aria-hidden="true" />
+                  </IconButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  onCloseAutoFocus={(event) => {
+                    if (
+                      document.querySelector(
+                        '[data-slot="responsive-dialog"][data-state="open"], [data-slot="dialog-content"][data-state="open"]',
+                      )
+                    ) {
+                      event.preventDefault();
+                    }
+                  }}
+                >
+                  {actions.map((item) => (
+                    <DropdownMenuItem key={item.action} onSelect={item.onSelect}>
+                      <IconeAction taille="size-4">{item.icon}</IconeAction>
+                      <span>{item.action}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           )}
 

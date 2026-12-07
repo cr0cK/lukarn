@@ -5,15 +5,15 @@ import { errorText } from '../../api/client';
 import { useDeleteAlbum, useResync, useUpdateAlbum } from '../../api/hooks';
 import { formatRelative } from '../../lib/format';
 import { useT, type Translate } from '../../lib/i18n';
+import { Button, ConfirmDialog, toast } from '../ui';
 import { AlbumForm } from './AlbumForm';
-import { ConfirmDialog } from './ConfirmDialog';
-import { Button, ROW_ACTIONS_CLASS, ROW_CLASS, Section, type Notify } from './ui';
+import { AdminSectionCard, ROW_ACTIONS_CLASS, ROW_CLASS } from './layout';
 
 const SYNC_LABELS: Record<SyncStatus, { text: Parameters<Translate>[0]; className: string }> = {
   never: { text: 'adminAlbums.statusNever', className: 'text-ink-400' },
   running: { text: 'adminAlbums.statusRunning', className: 'text-accent' },
-  ok: { text: 'adminAlbums.statusOk', className: 'text-emerald-400' },
-  error: { text: 'adminAlbums.statusError', className: 'text-red-400' },
+  ok: { text: 'adminAlbums.statusOk', className: 'text-success-text' },
+  error: { text: 'adminAlbums.statusError', className: 'text-destructive-text' },
 };
 
 interface AlbumsSectionProps {
@@ -24,11 +24,10 @@ interface AlbumsSectionProps {
    * album reading a bucket that answers perfectly well.
    */
   storage: StorageConnectionStatus[];
-  notify: Notify;
 }
 
 /** "Albums" section: list, create, edit, delete and resynchronise. */
-export function AlbumsSection({ albums, storage, notify }: AlbumsSectionProps): ReactElement {
+export function AlbumsSection({ albums, storage }: AlbumsSectionProps): ReactElement {
   const t = useT();
   const resync = useResync();
   const remove = useDeleteAlbum();
@@ -46,18 +45,17 @@ export function AlbumsSection({ albums, storage, notify }: AlbumsSectionProps): 
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<AdminAlbum | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const startResync = (albumId?: string): void => {
     resync.mutate(albumId, {
       onSuccess: ({ started }) =>
-        notify({
-          tone: 'ok',
-          text: started.length
+        toast.success(
+          started.length
             ? t('adminAlbums.syncStarted', started.join(', '))
             : t('adminAlbums.nothingToSync'),
-        }),
-      onError: (error) =>
-        notify({ tone: 'error', text: errorText(error, t('adminAlbums.syncFailed')) }),
+        ),
+      onError: (error) => toast.error(errorText(error, t('adminAlbums.syncFailed'))),
     });
   };
 
@@ -70,33 +68,35 @@ export function AlbumsSection({ albums, storage, notify }: AlbumsSectionProps): 
     update.mutate(
       { albumId: album.id, body: { coverId: null } },
       {
-        onSuccess: () => notify({ tone: 'ok', text: t('adminAlbums.coverCleared', album.title) }),
-        onError: (error) =>
-          notify({ tone: 'error', text: errorText(error, t('adminAlbums.updateFailed')) }),
+        onSuccess: () => toast.success(t('adminAlbums.coverCleared', album.title)),
+        onError: (error) => toast.error(errorText(error, t('adminAlbums.updateFailed'))),
       },
     );
   };
 
   const confirmDelete = (album: AdminAlbum): void => {
+    setDeleteError(null);
     remove.mutate(album.id, {
       onSuccess: () => {
-        notify({ tone: 'ok', text: t('adminAlbums.deleted', album.title) });
+        toast.success(t('adminAlbums.deleted', album.title));
         setConfirming(null);
       },
       onError: (error) => {
-        notify({ tone: 'error', text: errorText(error, t('adminAlbums.deleteFailed')) });
-        setConfirming(null);
+        setDeleteError(errorText(error, t('adminAlbums.deleteFailed')));
       },
     });
   };
 
   return (
-    <Section
+    <AdminSectionCard
       title={t('adminAlbums.title')}
       description={t('adminAlbums.description')}
       action={
         <div className="flex gap-2">
           <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={() => startResync(undefined)}
             disabled={!anyConnected || resync.isPending}
             title={anyConnected ? undefined : t('adminAlbums.noStorage')}
@@ -104,7 +104,8 @@ export function AlbumsSection({ albums, storage, notify }: AlbumsSectionProps): 
             {t('adminAlbums.resyncAll')}
           </Button>
           <Button
-            variant="primary"
+            type="button"
+            size="sm"
             onClick={() => {
               setEditing(null);
               setCreating(true);
@@ -117,9 +118,7 @@ export function AlbumsSection({ albums, storage, notify }: AlbumsSectionProps): 
         </div>
       }
     >
-      {creating && (
-        <AlbumForm storage={storage} onClose={() => setCreating(false)} notify={notify} />
-      )}
+      {creating && <AlbumForm storage={storage} onClose={() => setCreating(false)} />}
 
       {/* Upstream first: a reader who has connected nothing is told what to do,
           rather than left with a form whose last click cannot succeed. */}
@@ -145,7 +144,6 @@ export function AlbumsSection({ albums, storage, notify }: AlbumsSectionProps): 
             album={album}
             storage={storage}
             onClose={() => setEditing(null)}
-            notify={notify}
           />
         ) : (
           <div
@@ -172,7 +170,7 @@ export function AlbumsSection({ albums, storage, notify }: AlbumsSectionProps): 
                   : t('adminAlbums.assignedToNobody')}
               </p>
               {album.syncError && (
-                <p className="mt-1 text-xs break-words text-red-400">{album.syncError}</p>
+                <p className="mt-1 text-xs break-words text-destructive-text">{album.syncError}</p>
               )}
             </div>
 
@@ -185,9 +183,12 @@ export function AlbumsSection({ albums, storage, notify }: AlbumsSectionProps): 
               </span>
 
               <Button
+                type="button"
+                variant="outline"
+                size="sm"
                 onClick={() => startResync(album.id)}
                 disabled={album.syncStatus === 'running' || !connected.has(album.connectionId)}
-                ariaLabel={t('adminAlbums.resyncAlbum', album.title)}
+                aria-label={t('adminAlbums.resyncAlbum', album.title)}
               >
                 {t('adminAlbums.resync')}
               </Button>
@@ -197,29 +198,40 @@ export function AlbumsSection({ albums, storage, notify }: AlbumsSectionProps): 
                   indicator is no indicator. */}
               {album.coverId && (
                 <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
                   onClick={() => clearCover(album)}
                   disabled={update.isPending}
                   title={t('adminAlbums.automaticCoverHint')}
-                  ariaLabel={t('adminAlbums.automaticCoverLabel', album.title)}
+                  aria-label={t('adminAlbums.automaticCoverLabel', album.title)}
                 >
                   {t('adminAlbums.automaticCover')}
                 </Button>
               )}
 
               <Button
+                type="button"
+                variant="outline"
+                size="sm"
                 onClick={() => {
                   setCreating(false);
                   setEditing(album.id);
                 }}
-                ariaLabel={t('adminAlbums.editAlbum', album.title)}
+                aria-label={t('adminAlbums.editAlbum', album.title)}
               >
                 {t('adminAlbums.edit')}
               </Button>
 
               <Button
-                variant="danger"
-                onClick={() => setConfirming(album)}
-                ariaLabel={t('adminAlbums.deleteAlbum', album.title)}
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={() => {
+                  setDeleteError(null);
+                  setConfirming(album);
+                }}
+                aria-label={t('adminAlbums.deleteAlbum', album.title)}
               >
                 {t('adminAlbums.delete')}
               </Button>
@@ -228,25 +240,36 @@ export function AlbumsSection({ albums, storage, notify }: AlbumsSectionProps): 
         ),
       )}
 
-      {confirming && (
-        <ConfirmDialog
-          title={t('adminAlbums.confirmTitle', confirming.title)}
-          confirmLabel={t('adminAlbums.confirmButton')}
-          busy={remove.isPending}
-          onConfirm={() => confirmDelete(confirming)}
-          onCancel={() => setConfirming(null)}
-        >
-          <p>{t('adminAlbums.confirmMedia', confirming.itemCount)}</p>
-          {/* An album may read the whole of what its storage declares, in which case
-              there is no folder to name — and naming Drive here stopped being right
-              the day a bucket could serve an album. */}
-          <p className="break-all text-ink-200">
-            {confirming.folderId
-              ? t('adminAlbums.confirmKeeps', confirming.folderId)
-              : t('adminAlbums.confirmKeepsAll')}
-          </p>
-        </ConfirmDialog>
-      )}
-    </Section>
+      <ConfirmDialog
+        open={confirming !== null}
+        onOpenChange={(open) => {
+          if (!open && !remove.isPending) {
+            setConfirming(null);
+            setDeleteError(null);
+          }
+        }}
+        title={confirming ? t('adminAlbums.confirmTitle', confirming.title) : ''}
+        confirmLabel={t('adminAlbums.confirmButton')}
+        pending={remove.isPending}
+        error={deleteError}
+        onConfirm={() => {
+          if (confirming) confirmDelete(confirming);
+        }}
+      >
+        {confirming && (
+          <>
+            <p>{t('adminAlbums.confirmMedia', confirming.itemCount)}</p>
+            {/* An album may read the whole of what its storage declares, in which case
+                there is no folder to name — and naming Drive here stopped being right
+                the day a bucket could serve an album. */}
+            <p className="break-all text-ink-200">
+              {confirming.folderId
+                ? t('adminAlbums.confirmKeeps', confirming.folderId)
+                : t('adminAlbums.confirmKeepsAll')}
+            </p>
+          </>
+        )}
+      </ConfirmDialog>
+    </AdminSectionCard>
   );
 }

@@ -373,7 +373,7 @@ function EditForm({
         }}
         rows={2}
         maxLength={COMMENT_MAX_LENGTH}
-        className="w-full resize-none rounded border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-ink-100 focus:border-accent focus:outline-none"
+        className="w-full resize-none rounded border border-ink-700 bg-ink-900 px-3 py-2 text-base md:text-sm text-ink-100 focus:border-accent focus:outline-none"
       />
 
       {error && <p className="mt-1 text-xs text-red-400">{error}</p>}
@@ -560,7 +560,7 @@ function CommentForm({
         rows={parentId === null ? 2 : 1}
         maxLength={COMMENT_MAX_LENGTH}
         placeholder={placeholder}
-        className="w-full resize-none rounded border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-ink-100 placeholder:text-ink-400 focus:border-accent focus:outline-none"
+        className="w-full resize-none rounded border border-ink-700 bg-ink-900 px-3 py-2 text-base md:text-sm text-ink-100 placeholder:text-ink-400 focus:border-accent focus:outline-none"
       />
 
       {create.isError && (

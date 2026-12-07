@@ -176,6 +176,22 @@ export function Sheet({
 
   const settleTo = useCallback(
     (next: number, from: number, velocity: number) => {
+      if (commit.current) {
+        clearTimeout(commit.current);
+        commit.current = null;
+      }
+      if (
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      ) {
+        setSettleMs(0);
+        setDragged(0);
+        if (next !== stop) {
+          tapFeedback();
+          onStopChange(next);
+        }
+        return;
+      }
       const target = next < 0 ? 0 : (heights[next] ?? 0);
       const duration = settleDuration(target - from, velocity);
       setSettleMs(duration);
@@ -262,7 +278,16 @@ export function Sheet({
 
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
-        // Stop propagation like `ActionMenu`: in the viewer the same key also
+        // Yield to any open Radix floating overlay above the sheet so one Escape
+        // press closes only the topmost layer (`menu -> sheet -> viewer`).
+        if (
+          document.querySelector(
+            '[role="menu"][data-state="open"], [role="listbox"][data-state="open"], [data-slot="popover-content"][data-state="open"], [data-slot="dialog-content"][data-state="open"], [data-slot="alert-dialog-content"][data-state="open"], [data-slot="responsive-dialog"][data-state="open"], [data-slot="sheet-content"][data-state="open"]',
+          )
+        ) {
+          return;
+        }
+        // Stop propagation like overlay dialogs: in the viewer the same key also
         // closes the photo, and one press must not do both.
         event.stopPropagation();
         onStopChange(layerFrom - 1);

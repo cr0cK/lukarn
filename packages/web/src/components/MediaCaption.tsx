@@ -294,7 +294,7 @@ function CaptionEditor({
         placeholder={t('caption.placeholder')}
         aria-label={t('caption.label')}
         autoFocus
-        className="w-full resize-none rounded-lg border border-ink-700 bg-ink-850 px-3 py-1.5 text-sm outline-none placeholder:text-ink-500 focus:border-accent-dim"
+        className="w-full resize-none rounded-lg border border-ink-700 bg-ink-850 px-3 py-1.5 text-base md:text-sm outline-none placeholder:text-ink-500 focus:border-accent-dim"
       />
 
       {update.error && (

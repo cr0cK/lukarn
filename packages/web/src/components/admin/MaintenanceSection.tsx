@@ -5,31 +5,25 @@ import { api, errorText } from '../../api/client';
 import { queryKeys } from '../../api/hooks';
 import { formatBytes } from '../../lib/format';
 import { useT } from '../../lib/i18n';
-import { Button, ROW_ACTIONS_CLASS, ROW_CLASS, Section, type Notify } from './ui';
+import { Button, toast } from '../ui';
+import { AdminSectionCard, ROW_ACTIONS_CLASS, ROW_CLASS } from './layout';
 
 /** "Maintenance" section: cache usage and purge. */
-export function MaintenanceSection({
-  status,
-  notify,
-}: {
-  status: AdminStatus;
-  notify: Notify;
-}): ReactElement {
+export function MaintenanceSection({ status }: { status: AdminStatus }): ReactElement {
   const t = useT();
   const queryClient = useQueryClient();
 
   const clearCache = useMutation({
     mutationFn: api.clearCache,
     onSuccess: () => {
-      notify({ tone: 'ok', text: t('maintenance.cleared') });
+      toast.success(t('maintenance.cleared'));
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminStatus });
     },
-    onError: (error) =>
-      notify({ tone: 'error', text: errorText(error, t('maintenance.clearFailed')) }),
+    onError: (error) => toast.error(errorText(error, t('maintenance.clearFailed'))),
   });
 
   return (
-    <Section title={t('maintenance.title')}>
+    <AdminSectionCard title={t('maintenance.title')}>
       <div className={`${ROW_CLASS} px-4 py-4 xl:items-center`}>
         <div className="min-w-0 flex-1">
           <p className="text-sm text-ink-200">
@@ -46,7 +40,8 @@ export function MaintenanceSection({
 
         <div className={ROW_ACTIONS_CLASS}>
           <Button
-            variant="danger"
+            variant="destructive"
+            size="sm"
             onClick={() => clearCache.mutate()}
             disabled={clearCache.isPending}
           >
@@ -54,6 +49,6 @@ export function MaintenanceSection({
           </Button>
         </div>
       </div>
-    </Section>
+    </AdminSectionCard>
   );
 }

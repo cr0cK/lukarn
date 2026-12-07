@@ -12,8 +12,17 @@ import {
 } from '../api/hooks';
 import { Brand } from '../components/Brand';
 import { DeviceLogin } from '../components/DeviceLogin';
-import { PasswordInput } from '../components/PasswordInput';
+import { FormError } from '../components/FormError';
 import { Spinner } from '../components/Spinner';
+import {
+  Button,
+  Field,
+  FieldControl,
+  FieldDescription,
+  FieldLabel,
+  Input,
+  PasswordInput,
+} from '../components/ui';
 import { appName } from '../lib/appName';
 import { useT } from '../lib/i18n';
 
@@ -163,14 +172,6 @@ export default function LoginPage(): ReactElement {
   const codeReady =
     code.length === VERIFICATION_CODE_LENGTH && (!nameNeeded || displayName.trim().length > 0);
 
-  const fieldClass =
-    'w-full rounded-lg border border-ink-700 bg-ink-850 px-3 py-2.5 text-sm outline-none transition-colors placeholder:text-ink-400 focus:border-accent-dim';
-  const primaryClass =
-    'w-full rounded-lg bg-accent px-3 py-2.5 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50';
-  const secondaryClass =
-    'w-full rounded-lg border border-ink-700 px-3 py-2.5 text-sm text-ink-300 transition-colors hover:border-ink-500 hover:text-ink-100 disabled:cursor-not-allowed disabled:opacity-50';
-  const alertClass = 'rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300';
-
   return (
     <div className="flex min-h-full items-center justify-center px-6 py-12">
       <div className="w-full max-w-sm">
@@ -200,85 +201,69 @@ export default function LoginPage(): ReactElement {
                 : t('login.codeFromEmail', VERIFICATION_CODE_LENGTH, email)}
             </p>
 
-            <div>
-              <label htmlFor="code" className="mb-1.5 block text-sm text-ink-300">
-                {t('login.codeLabel')}
-              </label>
-              <input
-                id="code"
-                name="code"
-                // Six digits typed on a phone keyboard, or pasted from the message with
-                // the spaces a selection brings along: everything but a digit is
-                // dropped, since the server trims and then requires exactly six.
-                onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
-                value={code}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={VERIFICATION_CODE_LENGTH}
-                required
-                autoFocus
-                placeholder="123456"
-                className={`${fieldClass} text-center font-mono text-lg tracking-[0.3em]`}
-              />
-            </div>
-
-            {nameNeeded && (
-              <div>
-                <p className="mb-3 text-sm text-ink-300">{t('login.nameNeeded')}</p>
-                <label htmlFor="displayName" className="mb-1.5 block text-sm text-ink-300">
-                  {t('login.nameLabel')}
-                </label>
-                <input
-                  id="displayName"
-                  name="displayName"
-                  type="text"
-                  autoComplete="name"
-                  maxLength={64}
+            <Field>
+              <FieldLabel htmlFor="code">{t('login.codeLabel')}</FieldLabel>
+              <FieldControl>
+                <Input
+                  id="code"
+                  name="code"
+                  // Six digits typed on a phone keyboard, or pasted from the message with
+                  // the spaces a selection brings along: everything but a digit is
+                  // dropped, since the server trims and then requires exactly six.
+                  onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
+                  value={code}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={VERIFICATION_CODE_LENGTH}
                   required
                   autoFocus
-                  value={displayName}
-                  onChange={(event) => setDisplayName(event.target.value)}
-                  placeholder={t('login.namePlaceholder')}
-                  className={fieldClass}
+                  placeholder="123456"
+                  className="text-center font-mono text-lg tracking-[0.3em] md:text-lg"
                 />
-              </div>
+              </FieldControl>
+            </Field>
+
+            {nameNeeded && (
+              <Field>
+                <p className="mb-1 text-sm text-ink-300">{t('login.nameNeeded')}</p>
+                <FieldLabel htmlFor="displayName">{t('login.nameLabel')}</FieldLabel>
+                <FieldControl>
+                  <Input
+                    id="displayName"
+                    name="displayName"
+                    type="text"
+                    autoComplete="name"
+                    maxLength={64}
+                    required
+                    autoFocus
+                    value={displayName}
+                    onChange={(event) => setDisplayName(event.target.value)}
+                    placeholder={t('login.namePlaceholder')}
+                  />
+                </FieldControl>
+              </Field>
             )}
 
-            {codeMessage && (
-              <p role="alert" className={alertClass}>
-                {codeMessage}
-              </p>
-            )}
-            {requestMessage && (
-              <p role="alert" className={alertClass}>
-                {requestMessage}
-              </p>
-            )}
+            <FormError message={codeMessage} />
+            <FormError message={requestMessage} />
 
-            <button
-              type="submit"
-              disabled={!codeReady || verifyCode.isPending}
-              className={primaryClass}
-            >
+            <Button type="submit" disabled={!codeReady || verifyCode.isPending} className="w-full">
               {t(verifyCode.isPending ? 'login.submitting' : 'login.submit')}
-            </button>
+            </Button>
 
             <div className="flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={useAnotherAddress}
-                className="text-xs text-ink-400 transition-colors hover:text-ink-100"
-              >
+              <Button type="button" variant="ghost" size="sm" onClick={useAnotherAddress}>
                 {t('login.otherAddress')}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 onClick={() => askForCode(email.trim(), () => setCodeSent(true))}
                 disabled={requestCode.isPending}
-                className="text-xs text-ink-400 transition-colors hover:text-ink-100 disabled:opacity-50"
               >
                 {t(requestCode.isPending ? 'common.sending' : 'login.resend')}
-              </button>
+              </Button>
             </div>
 
             {/* An invitation that has run out leaves nothing to send again, and the
@@ -293,66 +278,60 @@ export default function LoginPage(): ReactElement {
             Saying so avoids looking for a failure when one installation step
             merely remains. */}
             {setup?.needsSetup && (
-              <div className="mb-6 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+              <div className="mb-6 rounded-lg border border-warning bg-warning-soft px-4 py-3 text-sm text-warning-text">
                 <p className="font-medium">{t('login.noAccount')}</p>
                 {/* Both forms: this screen cannot tell which one the reader can run,
                 and the published image carries no pnpm — naming only that one left
                 every container installation with a command that does not exist
                 there (D260815e). */}
-                <p className="mt-1 text-amber-200/80">{t('login.createAdmin')}</p>
-                <code className="mt-2 block rounded bg-black/30 px-2 py-1 font-mono text-xs break-all text-amber-100">
+                <p className="mt-1 opacity-90">{t('login.createAdmin')}</p>
+                <code className="mt-2 block rounded bg-scrim px-2 py-1 font-mono text-xs break-all text-warning-text">
                   docker compose exec app node packages/server/dist/scripts/create-admin.js
                   &lt;username&gt;
                 </code>
-                <p className="mt-2 text-amber-200/80">{t('login.createAdminFromSource')}</p>
-                <code className="mt-1 block rounded bg-black/30 px-2 py-1 font-mono text-xs break-all text-amber-100">
+                <p className="mt-2 opacity-90">{t('login.createAdminFromSource')}</p>
+                <code className="mt-1 block rounded bg-scrim px-2 py-1 font-mono text-xs break-all text-warning-text">
                   pnpm create-admin &lt;username&gt;
                 </code>
               </div>
             )}
 
             <form onSubmit={submit} className="space-y-4">
-              <div>
-                <label htmlFor="username" className="mb-1.5 block text-sm text-ink-300">
-                  {t('login.username')}
-                </label>
-                <input
-                  id="username"
-                  name="username"
-                  type="text"
-                  autoComplete="username"
-                  autoFocus
-                  required
-                  value={username}
-                  onChange={(event) => setUsername(event.target.value)}
-                  className={fieldClass}
-                />
-              </div>
+              <Field>
+                <FieldLabel htmlFor="username">{t('login.username')}</FieldLabel>
+                <FieldControl>
+                  <Input
+                    id="username"
+                    name="username"
+                    type="text"
+                    autoComplete="username"
+                    autoFocus
+                    required
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                  />
+                </FieldControl>
+              </Field>
 
-              <div>
-                <label htmlFor="password" className="mb-1.5 block text-sm text-ink-300">
-                  {t('login.password')}
-                </label>
-                <PasswordInput
-                  id="password"
-                  name="password"
-                  autoComplete="current-password"
-                  required
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  className={fieldClass}
-                />
-              </div>
+              <Field>
+                <FieldLabel htmlFor="password">{t('login.password')}</FieldLabel>
+                <FieldControl>
+                  <PasswordInput
+                    id="password"
+                    name="password"
+                    autoComplete="current-password"
+                    required
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                  />
+                </FieldControl>
+              </Field>
 
-              {message && (
-                <p role="alert" className={alertClass}>
-                  {message}
-                </p>
-              )}
+              <FormError message={message} />
 
-              <button type="submit" disabled={login.isPending} className={primaryClass}>
+              <Button type="submit" disabled={login.isPending} className="w-full">
                 {t(login.isPending ? 'login.submitting' : 'login.submit')}
-              </button>
+              </Button>
             </form>
 
             {/* The other way in, on the same screen and shown at the same time: whoever
@@ -360,45 +339,46 @@ export default function LoginPage(): ReactElement {
                 made them work out which of the two is theirs would already have lost
                 them. */}
             <form onSubmit={submitEmail} className="mt-6 space-y-4 border-t border-ink-700 pt-6">
-              <div>
-                <label htmlFor="email" className="mb-1.5 block text-sm text-ink-300">
-                  {t('login.email')}
-                </label>
-                <input
-                  id="email"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  placeholder="you@example.com"
-                  className={fieldClass}
-                />
-                <p className="mt-1.5 text-xs text-ink-400">{t('login.emailHint')}</p>
-              </div>
+              <Field>
+                <FieldLabel htmlFor="email">{t('login.email')}</FieldLabel>
+                <FieldControl>
+                  <Input
+                    id="email"
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    required
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    placeholder={t('common.emailPlaceholder')}
+                  />
+                </FieldControl>
+                <FieldDescription>{t('login.emailHint')}</FieldDescription>
+              </Field>
 
-              {requestMessage && (
-                <p role="alert" className={alertClass}>
-                  {requestMessage}
-                </p>
-              )}
+              <FormError message={requestMessage} />
 
-              <button type="submit" disabled={requestCode.isPending} className={secondaryClass}>
+              <Button
+                type="submit"
+                variant="outline"
+                disabled={requestCode.isPending}
+                className="w-full"
+              >
                 {t(requestCode.isPending ? 'common.sending' : 'login.sendCode')}
-              </button>
+              </Button>
             </form>
 
             {/* The third path is for a screen without a keyboard: a television
                 where every character is entered by remote (D260809c). It opens
                 no request until clicked. */}
-            <button
+            <Button
               type="button"
+              variant="outline"
               onClick={() => pairing.mutate()}
-              className={`mt-6 ${secondaryClass}`}
+              className="mt-6 w-full"
             >
               {t('login.withPhone')}
-            </button>
+            </Button>
           </>
         )}
       </div>

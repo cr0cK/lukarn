@@ -13,6 +13,10 @@ in this application migrates volumes or renames files on its own.
 
 ## [Unreleased]
 
+### UIS migration across pages, gallery chrome, and administration
+
+Promoted the staged UI primitives from `packages/web/src/components/ui/next/` into `packages/web/src/components/ui/`, migrated all pages, gallery chrome, and administration sections to shared Radix dialogs, menus, popovers, selects, and toasts, removed the legacy UI modules, and aligned mobile input typography at 16 px or above.
+
 ### UIS overlay, navigation, table primitives, and composed patterns
 
 Staged Tier 2 Radix primitives (`Dialog`, `AlertDialog`, `ConfirmDialog`, `Sheet`, `DropdownMenu`, `Popover`, `Tooltip`, `IconButton`, `Tabs`, `Table`, `Toaster`/`toast`) and Tier 3 composed patterns (`PageHeader`, `EmptyState`, `ResponsiveDialog`, `AccountMenu`, `SettingRow`, `DataTableShell`) under `packages/web/src/components/ui/next/` with localized accessibility labels and root `TooltipProvider` and `Toaster` mounted in `App.tsx`.

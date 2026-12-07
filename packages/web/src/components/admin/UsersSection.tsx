@@ -17,24 +17,16 @@ import {
 } from '../../api/hooks';
 import { formatAlbumAccess, validateEmail } from '../../lib/adminForm';
 import { formatDate } from '../../lib/format';
-import { useT } from '../../lib/i18n';
+import { localeOptions, useT } from '../../lib/i18n';
 import type { MessageKey, Translate } from '../../lib/i18n/translate';
+import { SettingSelectField, SettingTextField } from '../FormControls';
+import { FormError } from '../FormError';
 import { Spinner } from '../Spinner';
-import { ConfirmDialog } from './ConfirmDialog';
+import { Badge, type BadgeProps, Button, ConfirmDialog, toast } from '../ui';
 import { InviteLinkModal } from './InviteLinkModal';
 import { InviteMemberModal } from './InviteMemberModal';
 import { UserForm } from './UserForm';
-import {
-  Button,
-  FormError,
-  ROW_ACTIONS_CLASS,
-  ROW_CLASS,
-  Section,
-  SelectField,
-  TextField,
-  localeOptions,
-  type Notify,
-} from './ui';
+import { AdminSectionCard, ROW_ACTIONS_CLASS, ROW_CLASS } from './layout';
 
 /**
  * Colour of the state badge, by state.
@@ -44,11 +36,11 @@ import {
  * label reading "no way in" is a grey label nobody reads. The other three describe
  * a working account and say so quietly.
  */
-const STATE_BADGE: Record<AccountState, string> = {
-  shared_key: 'bg-ink-800 text-ink-300',
-  person: 'bg-emerald-500/15 text-emerald-300',
-  invited: 'bg-amber-500/10 text-amber-200',
-  no_way_in: 'border border-red-500/40 bg-red-500/15 font-medium text-red-300',
+const STATE_BADGE: Record<AccountState, BadgeProps['variant']> = {
+  shared_key: 'secondary',
+  person: 'success',
+  invited: 'warning',
+  no_way_in: 'destructive',
 };
 
 function credentialLabel(user: AdminUser): MessageKey {
@@ -78,13 +70,7 @@ function stateDetail(user: AdminUser, t: Translate): string | null {
 }
 
 /** "Users" section: list, create, edit, invite and delete accounts. */
-export function UsersSection({
-  albums,
-  notify,
-}: {
-  albums: AdminAlbum[];
-  notify: Notify;
-}): ReactElement {
+export function UsersSection({ albums }: { albums: AdminAlbum[] }): ReactElement {
   const t = useT();
   const { data: users, isPending, error } = useAdminUsers();
   const { data: me } = useMe();
@@ -98,7 +84,9 @@ export function UsersSection({
   const [invitingMember, setInvitingMember] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<AdminUser | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [converting, setConverting] = useState<AdminUser | null>(null);
+  const [convertError, setConvertError] = useState<string | null>(null);
   const [offlineInviteUrl, setOfflineInviteUrl] = useState<string | null>(null);
   const [address, setAddress] = useState('');
   // The language whoever is inviting reads themselves: they are usually about to
@@ -112,14 +100,14 @@ export function UsersSection({
   const titles = useMemo(() => new Map(albums.map((album) => [album.id, album.title])), [albums]);
 
   const confirmDelete = (user: AdminUser): void => {
+    setDeleteError(null);
     remove.mutate(user.username, {
       onSuccess: () => {
-        notify({ tone: 'ok', text: t('adminUsers.deleted', user.username) });
+        toast.success(t('adminUsers.deleted', user.username));
         setConfirming(null);
       },
-      onError: (deleteError) => {
-        notify({ tone: 'error', text: errorText(deleteError, t('adminUsers.deleteFailed')) });
-        setConfirming(null);
+      onError: (err) => {
+        setDeleteError(errorText(err, t('adminUsers.deleteFailed')));
       },
     });
   };
@@ -127,11 +115,13 @@ export function UsersSection({
   const openConversion = (user: AdminUser): void => {
     setAddress('');
     setLocale(t.locale);
+    setConvertError(null);
     setConverting(user);
   };
 
   const confirmConversion = (user: AdminUser): void => {
     if (addressError) return;
+    setConvertError(null);
     const email = address.trim();
     invite.mutate(
       { username: user.username, body: { email, locale } },
@@ -141,11 +131,11 @@ export function UsersSection({
           if (res && typeof res === 'object' && 'inviteUrl' in res && res.inviteUrl) {
             setOfflineInviteUrl(res.inviteUrl as string);
           } else {
-            notify({ tone: 'ok', text: t('adminUsers.invited', user.username, email) });
+            toast.success(t('adminUsers.invited', user.username, email));
           }
         },
         onError: (inviteError) => {
-          notify({ tone: 'error', text: errorText(inviteError, t('adminUsers.inviteFailed')) });
+          setConvertError(errorText(inviteError, t('adminUsers.inviteFailed')));
         },
       },
     );
@@ -160,22 +150,24 @@ export function UsersSection({
           if (res && typeof res === 'object' && 'inviteUrl' in res && res.inviteUrl) {
             setOfflineInviteUrl(res.inviteUrl as string);
           } else {
-            notify({ tone: 'ok', text: t('adminUsers.resent', user.username) });
+            toast.success(t('adminUsers.resent', user.username));
           }
         },
-        onError: (inviteError) =>
-          notify({ tone: 'error', text: errorText(inviteError, t('adminUsers.inviteFailed')) }),
+        onError: (inviteError) => toast.error(errorText(inviteError, t('adminUsers.inviteFailed'))),
       },
     );
   };
 
   return (
-    <Section
+    <AdminSectionCard
       title={t('adminUsers.title')}
       description={t('adminUsers.description')}
       action={
         <div className="flex items-center gap-2">
           <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={() => {
               setEditing(null);
               setCreating(false);
@@ -185,7 +177,8 @@ export function UsersSection({
             {t('adminUsers.inviteMember')}
           </Button>
           <Button
-            variant="primary"
+            type="button"
+            size="sm"
             onClick={() => {
               setEditing(null);
               setInvitingMember(false);
@@ -199,18 +192,13 @@ export function UsersSection({
       }
     >
       {invitingMember && (
-        <InviteMemberModal
-          albums={albums}
-          onClose={() => setInvitingMember(false)}
-          notify={notify}
-        />
+        <InviteMemberModal albums={albums} onClose={() => setInvitingMember(false)} />
       )}
       {creating && (
         <UserForm
           albums={albums}
           mailConfigured={mailConfigured}
           onClose={() => setCreating(false)}
-          notify={notify}
         />
       )}
 
@@ -239,7 +227,6 @@ export function UsersSection({
             isSelf={user.username === me?.username}
             mailConfigured={mailConfigured}
             onClose={() => setEditing(null)}
-            notify={notify}
           />
         ) : (
           <div
@@ -259,9 +246,12 @@ export function UsersSection({
                   </span>
                 )}
                 {user.admin && (
-                  <span className="shrink-0 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-normal text-accent">
+                  <Badge
+                    variant="default"
+                    className="shrink-0 bg-primary-soft text-primary font-normal"
+                  >
                     {t('adminUsers.administrator')}
-                  </span>
+                  </Badge>
                 )}
                 {user.username === me?.username && (
                   <span className="shrink-0 whitespace-nowrap text-xs font-normal text-ink-400">
@@ -307,7 +297,7 @@ export function UsersSection({
                   }
                   className={`inline-flex items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-xs transition-colors ${
                     (user.roleViewer ?? true)
-                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                      ? 'border-success bg-success-soft text-success-text'
                       : 'border-ink-800 bg-ink-900/50 text-ink-400 hover:text-ink-200'
                   }`}
                 >
@@ -376,17 +366,13 @@ export function UsersSection({
                 that resizes with its neighbour puts it somewhere new on each row. */}
             <div className="min-w-0 xl:w-72 xl:shrink-0">
               <p>
-                <span
-                  className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${STATE_BADGE[user.state]}`}
-                >
-                  {t(credentialLabel(user))}
-                </span>
+                <Badge variant={STATE_BADGE[user.state]}>{t(credentialLabel(user))}</Badge>
               </p>
               {stateDetail(user, t) && (
                 <p className="mt-0.5 text-xs text-ink-400">{stateDetail(user, t)}</p>
               )}
               {user.invitation && user.state === 'shared_key' && (
-                <p className="mt-0.5 text-xs text-amber-200">
+                <p className="mt-0.5 text-xs text-warning-text">
                   {t(
                     'adminUsers.pendingInvitation',
                     user.invitation.email,
@@ -398,11 +384,14 @@ export function UsersSection({
 
             <div className={ROW_ACTIONS_CLASS}>
               <Button
+                type="button"
+                variant="outline"
+                size="sm"
                 onClick={() => {
                   setCreating(false);
                   setEditing(user.username);
                 }}
-                ariaLabel={t('adminUsers.editAccount', user.username)}
+                aria-label={t('adminUsers.editAccount', user.username)}
               >
                 {t('adminUsers.edit')}
               </Button>
@@ -412,26 +401,37 @@ export function UsersSection({
               {!user.identity &&
                 (user.invitation ? (
                   <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
                     onClick={() => resend(user)}
                     disabled={invite.isPending}
-                    ariaLabel={t('adminUsers.resendAccount', user.username)}
+                    aria-label={t('adminUsers.resendAccount', user.username)}
                   >
                     {t('adminUsers.resend')}
                   </Button>
                 ) : (
                   <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
                     onClick={() => openConversion(user)}
-                    ariaLabel={t('adminUsers.inviteAccount', user.username)}
+                    aria-label={t('adminUsers.inviteAccount', user.username)}
                   >
                     {t('adminUsers.invite')}
                   </Button>
                 ))}
 
               <Button
-                variant="danger"
-                onClick={() => setConfirming(user)}
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={() => {
+                  setDeleteError(null);
+                  setConfirming(user);
+                }}
                 disabled={user.username === me?.username}
-                ariaLabel={t('adminUsers.deleteAccount', user.username)}
+                aria-label={t('adminUsers.deleteAccount', user.username)}
                 title={
                   user.username === me?.username ? t('adminUsers.cannotDeleteSelf') : undefined
                 }
@@ -443,72 +443,86 @@ export function UsersSection({
         ),
       )}
 
-      {confirming && (
-        <ConfirmDialog
-          title={t('adminUsers.confirmTitle', confirming.username)}
-          confirmLabel={t('adminUsers.confirmButton', confirming.username)}
-          busy={remove.isPending}
-          onConfirm={() => confirmDelete(confirming)}
-          onCancel={() => setConfirming(null)}
-        >
-          <p>{t('adminUsers.confirmSignIn')}</p>
-          <p>{t('adminUsers.confirmMedia')}</p>
-        </ConfirmDialog>
-      )}
+      <ConfirmDialog
+        open={confirming !== null}
+        onOpenChange={(open) => {
+          if (!open && !remove.isPending) {
+            setConfirming(null);
+            setDeleteError(null);
+          }
+        }}
+        title={confirming ? t('adminUsers.confirmTitle', confirming.username) : ''}
+        confirmLabel={confirming ? t('adminUsers.confirmButton', confirming.username) : ''}
+        pending={remove.isPending}
+        error={deleteError}
+        onConfirm={() => {
+          if (confirming) confirmDelete(confirming);
+        }}
+      >
+        <p>{t('adminUsers.confirmSignIn')}</p>
+        <p>{t('adminUsers.confirmMedia')}</p>
+      </ConfirmDialog>
 
       {/* The same dialog that guards deletion, because this is the same kind of act:
           on an account that still has a password, accepting the invitation closes
           every session it has open and retires that password. */}
-      {converting && (
-        <ConfirmDialog
-          title={t('adminUsers.inviteTitle', converting.username)}
-          confirmLabel={t('adminUsers.inviteButton')}
-          busyLabel={t('adminUsers.inviting')}
-          busy={invite.isPending}
-          confirmDisabled={addressError !== null}
-          onConfirm={() => confirmConversion(converting)}
-          onCancel={() => setConverting(null)}
-        >
-          <p>{t('adminUsers.inviteExplain')}</p>
-          <p>
-            {converting.state === 'shared_key'
-              ? t('adminUsers.inviteConverts', converting.username)
-              : t('adminUsers.inviteRevives')}
-          </p>
-          <TextField
-            id="invite-address"
-            label={t('adminUsers.inviteAddress')}
-            type="email"
-            value={address}
-            onChange={setAddress}
-            autoComplete="off"
-            disabled={invite.isPending}
-            // Only once something has been typed: an error under an untouched field
-            // is the dialog telling somebody off for having just opened it.
-            error={address ? addressError : null}
-          />
-          <SelectField
-            id="invite-locale"
-            label={t('userForm.locale')}
-            value={locale}
-            options={localeOptions()}
-            // Guarded rather than cast, as `/settings` does: a `select` hands back a
-            // string, and the predicate in `@lukarn/shared` is the one thing that
-            // decides what counts as a language.
-            onChange={(value) => isLocale(value) && setLocale(value)}
-            disabled={invite.isPending}
-            hint={t('userForm.localeHint')}
-          />
-        </ConfirmDialog>
-      )}
+      <ConfirmDialog
+        open={converting !== null}
+        onOpenChange={(open) => {
+          if (!open && !invite.isPending) {
+            setConverting(null);
+            setConvertError(null);
+          }
+        }}
+        title={converting ? t('adminUsers.inviteTitle', converting.username) : ''}
+        confirmLabel={t('adminUsers.inviteButton')}
+        busyLabel={t('adminUsers.inviting')}
+        pending={invite.isPending}
+        confirmDisabled={addressError !== null}
+        error={convertError}
+        onConfirm={() => {
+          if (converting) confirmConversion(converting);
+        }}
+      >
+        {converting && (
+          <>
+            <p>{t('adminUsers.inviteExplain')}</p>
+            <p>
+              {converting.state === 'shared_key'
+                ? t('adminUsers.inviteConverts', converting.username)
+                : t('adminUsers.inviteRevives')}
+            </p>
+            <SettingTextField
+              id="invite-address"
+              label={t('adminUsers.inviteAddress')}
+              type="email"
+              value={address}
+              onChange={setAddress}
+              autoComplete="off"
+              disabled={invite.isPending}
+              // Only once something has been typed: an error under an untouched field
+              // is the dialog telling somebody off for having just opened it.
+              error={address ? addressError : null}
+            />
+            <SettingSelectField
+              id="invite-locale"
+              label={t('userForm.locale')}
+              value={locale}
+              options={localeOptions()}
+              // Guarded rather than cast, as `/settings` does: a `select` hands back a
+              // string, and the predicate in `@lukarn/shared` is the one thing that
+              // decides what counts as a language.
+              onChange={(value) => isLocale(value) && setLocale(value)}
+              disabled={invite.isPending}
+              hint={t('userForm.localeHint')}
+            />
+          </>
+        )}
+      </ConfirmDialog>
 
       {offlineInviteUrl && (
-        <InviteLinkModal
-          inviteUrl={offlineInviteUrl}
-          onClose={() => setOfflineInviteUrl(null)}
-          notify={notify}
-        />
+        <InviteLinkModal inviteUrl={offlineInviteUrl} onClose={() => setOfflineInviteUrl(null)} />
       )}
-    </Section>
+    </AdminSectionCard>
   );
 }

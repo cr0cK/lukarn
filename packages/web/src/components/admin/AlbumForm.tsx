@@ -11,7 +11,9 @@ import {
   validateTitle,
 } from '../../lib/adminForm';
 import { useT } from '../../lib/i18n';
-import { Button, Checkbox, FormError, SelectField, TextField, type Notify } from './ui';
+import { LabeledCheckbox, SettingSelectField, SettingTextField } from '../FormControls';
+import { FormError } from '../FormError';
+import { Button, toast } from '../ui';
 
 interface AlbumFormProps {
   /** Absent means creating an album. */
@@ -19,7 +21,6 @@ interface AlbumFormProps {
   /** The storages to choose between. The first one is the default for a new album. */
   storage: StorageConnectionStatus[];
   onClose: () => void;
-  notify: Notify;
 }
 
 /** The way to a source this form cannot offer, wherever the storage is named. */
@@ -33,7 +34,7 @@ function AddStorage(): ReactElement {
 }
 
 /** Form for creating and editing an album. */
-export function AlbumForm({ album, storage, onClose, notify }: AlbumFormProps): ReactElement {
+export function AlbumForm({ album, storage, onClose }: AlbumFormProps): ReactElement {
   const t = useT();
   const fieldId = useId();
   const create = useCreateAlbum();
@@ -93,7 +94,7 @@ export function AlbumForm({ album, storage, onClose, notify }: AlbumFormProps): 
         },
         {
           onSuccess: (created) => {
-            notify({ tone: 'ok', text: t('albumForm.created', created.title) });
+            toast.success(t('albumForm.created', created.title));
             onClose();
           },
         },
@@ -125,7 +126,7 @@ export function AlbumForm({ album, storage, onClose, notify }: AlbumFormProps): 
       { albumId: album.id, body },
       {
         onSuccess: (saved) => {
-          notify({ tone: 'ok', text: t('albumForm.saved', saved.title) });
+          toast.success(t('albumForm.saved', saved.title));
           onClose();
         },
       },
@@ -135,7 +136,7 @@ export function AlbumForm({ album, storage, onClose, notify }: AlbumFormProps): 
   return (
     <form onSubmit={submit} className="space-y-4 border-b border-ink-850 bg-ink-900/40 px-4 py-4">
       <div className="grid gap-4 sm:grid-cols-2">
-        <TextField
+        <SettingTextField
           id={`${fieldId}-title`}
           label={t('albumForm.titleField')}
           value={title}
@@ -145,7 +146,7 @@ export function AlbumForm({ album, storage, onClose, notify }: AlbumFormProps): 
           error={touched ? titleError : null}
         />
 
-        <TextField
+        <SettingTextField
           id={`${fieldId}-id`}
           label={t('albumForm.id')}
           value={albumId}
@@ -161,7 +162,7 @@ export function AlbumForm({ album, storage, onClose, notify }: AlbumFormProps): 
         />
       </div>
 
-      <TextField
+      <SettingTextField
         id={`${fieldId}-description`}
         label={t('albumForm.description')}
         value={description}
@@ -174,7 +175,7 @@ export function AlbumForm({ album, storage, onClose, notify }: AlbumFormProps): 
           answer, and a select with a single option is a control that decides
           nothing. Changing it purges the album index, like changing the folder. */}
       {storage.length > 1 && (
-        <SelectField
+        <SettingSelectField
           id={`${fieldId}-connection`}
           label={t('albumForm.storage')}
           value={connectionId}
@@ -201,7 +202,7 @@ export function AlbumForm({ album, storage, onClose, notify }: AlbumFormProps): 
         </p>
       )}
 
-      <TextField
+      <SettingTextField
         id={`${fieldId}-folder`}
         label={t(kind === 'drive' ? 'albumForm.folder' : 'albumForm.container')}
         value={folder}
@@ -229,7 +230,7 @@ export function AlbumForm({ album, storage, onClose, notify }: AlbumFormProps): 
         }
       />
 
-      <Checkbox
+      <LabeledCheckbox
         id={`${fieldId}-recursive`}
         label={t('albumForm.recursive')}
         checked={recursive}
@@ -238,7 +239,7 @@ export function AlbumForm({ album, storage, onClose, notify }: AlbumFormProps): 
         hint={t('albumForm.recursiveHint')}
       />
 
-      <Checkbox
+      <LabeledCheckbox
         id={`${fieldId}-group-by`}
         label={t('albumForm.byDay')}
         checked={byDay}
@@ -247,7 +248,7 @@ export function AlbumForm({ album, storage, onClose, notify }: AlbumFormProps): 
         hint={t('albumForm.byDayHint')}
       />
 
-      <Checkbox
+      <LabeledCheckbox
         id={`${fieldId}-sort-order`}
         label={t('albumForm.newestFirst')}
         checked={newestFirst}
@@ -259,10 +260,10 @@ export function AlbumForm({ album, storage, onClose, notify }: AlbumFormProps): 
       <FormError message={serverError ? errorText(serverError, t('common.saveFailed')) : null} />
 
       <div className="flex justify-end gap-2">
-        <Button onClick={onClose} disabled={pending}>
+        <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={pending}>
           {t('common.cancel')}
         </Button>
-        <Button type="submit" variant="primary" disabled={pending}>
+        <Button type="submit" size="sm" disabled={pending}>
           {pending ? t('common.saving') : editing ? t('common.save') : t('albumForm.create')}
         </Button>
       </div>

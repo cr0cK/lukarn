@@ -9,20 +9,18 @@ import { errorText } from '../api/client';
 import { useMe, useUpdateProfile } from '../api/hooks';
 import { BottomTabs } from '../components/BottomTabs';
 import { CommentsFeed, useActivityFeed } from '../components/CommentsFeed';
-import { TopBar } from '../components/TopBar';
 import {
-  Button,
-  Checkbox,
-  Section,
-  SelectField,
-  Switch,
-  TextField,
-  localeOptions,
-  type Notice,
+  LabeledCheckbox,
+  LabeledSwitch,
   type SelectOption,
-} from '../components/admin/ui';
+  SettingSelectField,
+  SettingTextField,
+} from '../components/FormControls';
+import { TopBar } from '../components/TopBar';
+import { AdminSectionCard } from '../components/admin/layout';
+import { Button, toast } from '../components/ui';
 import { isProfileDirty, validateDisplayName } from '../lib/adminForm';
-import { useLocale, useT } from '../lib/i18n';
+import { localeOptions, useLocale, useT } from '../lib/i18n';
 import { THEMES, isTheme, readStoredTheme, setTheme, useTheme, type Theme } from '../lib/theme';
 
 /**
@@ -46,7 +44,6 @@ function ProfileSection({
   const [notifyPhotos, setNotifyPhotos] = useState(user.notifyPhotos ?? identity.notify);
   const [notifyComments, setNotifyComments] = useState(user.notifyComments ?? identity.notify);
   const [touched, setTouched] = useState(false);
-  const [notice, setNotice] = useState<Notice | null>(null);
 
   // Synchronize local form state if identity data changes from the server
   useEffect(() => {
@@ -73,40 +70,20 @@ function ProfileSection({
       { displayName: trimmed, notify, notifyPhotos, notifyComments },
       {
         onSuccess: () => {
-          setNotice({ tone: 'ok', text: t('prefs.profileSaved') });
+          toast.success(t('prefs.profileSaved'));
           setTouched(false);
         },
         onError: (err) => {
-          setNotice({ tone: 'error', text: errorText(err, t('common.saveFailed')) });
+          toast.error(errorText(err, t('common.saveFailed')));
         },
       },
     );
   };
 
   return (
-    <Section title={t('prefs.profileSection')} description={t('prefs.profileScope')}>
+    <AdminSectionCard title={t('prefs.profileSection')} description={t('prefs.profileScope')}>
       <form onSubmit={submit} className="space-y-4 px-4 py-4">
-        {notice && (
-          <p
-            role="status"
-            className={`rounded-lg px-4 py-3 text-sm ${
-              notice.tone === 'ok'
-                ? 'bg-emerald-500/15 text-emerald-300'
-                : 'bg-red-500/15 text-red-300'
-            }`}
-          >
-            {notice.text}
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              className="ml-3 text-xs underline underline-offset-2 opacity-70 hover:opacity-100"
-            >
-              {t('common.hide')}
-            </button>
-          </p>
-        )}
-
-        <TextField
+        <SettingTextField
           id="prefs-email"
           label={t('prefs.email')}
           value={identity.email ?? ''}
@@ -115,7 +92,7 @@ function ProfileSection({
           hint={t('prefs.emailHint')}
         />
 
-        <TextField
+        <SettingTextField
           id="prefs-display-name"
           label={t('prefs.displayName')}
           value={displayName}
@@ -129,7 +106,7 @@ function ProfileSection({
           disabled={updateProfile.isPending}
         />
 
-        <Checkbox
+        <LabeledCheckbox
           id="prefs-notify"
           label={t('prefs.notify')}
           hint={t('prefs.notifyHint')}
@@ -144,7 +121,7 @@ function ProfileSection({
         />
 
         <div className="space-y-2 rounded-xl border border-ink-800 bg-ink-850/40 p-3">
-          <Switch
+          <LabeledSwitch
             id="prefs-notify-photos"
             checked={notifyPhotos}
             onChange={(val) => {
@@ -156,7 +133,7 @@ function ProfileSection({
             label={t('prefs.notifyPhotos')}
             hint={t('prefs.notifyPhotosHint')}
           />
-          <Switch
+          <LabeledSwitch
             id="prefs-notify-comments"
             checked={notifyComments}
             onChange={(val) => {
@@ -171,16 +148,12 @@ function ProfileSection({
         </div>
 
         <div className="pt-2">
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={!isDirty || !isValid || updateProfile.isPending}
-          >
+          <Button type="submit" disabled={!isDirty || !isValid || updateProfile.isPending}>
             {updateProfile.isPending ? t('common.saving') : t('common.save')}
           </Button>
         </div>
       </form>
-    </Section>
+    </AdminSectionCard>
   );
 }
 
@@ -230,9 +203,9 @@ export default function SettingsPage(): ReactElement {
         {/* One box rather than one per setting: they are all answers to the same
             question — how this browser shows the gallery — and the description
             states once, for both, where the answer is kept. */}
-        <Section title={t('prefs.section')} description={t('prefs.scope')}>
+        <AdminSectionCard title={t('prefs.section')} description={t('prefs.scope')}>
           <div className="space-y-4 px-4 py-4">
-            <SelectField
+            <SettingSelectField
               id="prefs-language"
               label={t('prefs.language')}
               value={locale}
@@ -248,7 +221,7 @@ export default function SettingsPage(): ReactElement {
                 looking like one they did. Choosing here settles it for good on
                 this browser: a phone that turns dark at night must not undo a
                 reader's decision every evening. */}
-            <SelectField
+            <SettingSelectField
               id="prefs-theme"
               label={t('prefs.theme')}
               value={theme}
@@ -259,7 +232,7 @@ export default function SettingsPage(): ReactElement {
               hint={readStoredTheme() ? undefined : t('prefs.themeHint')}
             />
           </div>
-        </Section>
+        </AdminSectionCard>
       </main>
 
       <BottomTabs current={null} activity={activity} />

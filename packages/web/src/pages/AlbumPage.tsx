@@ -7,6 +7,7 @@ import {
   type ShareItem,
   type SortOrder,
 } from '@lukarn/shared';
+import { Bell, CheckSquare, Image, MoreVertical, Pencil, Share2 } from 'lucide-react';
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -21,11 +22,11 @@ import {
   useUpdateAlbum,
   useUpdateProfile,
 } from '../api/hooks';
-import { ActionMenu } from '../components/ActionMenu';
-import { Switch } from '../components/admin/ui';
 import { AlbumDescription } from '../components/AlbumDescription';
 import { BottomTabs } from '../components/BottomTabs';
 import { CommentsFeed, useActivityFeed } from '../components/CommentsFeed';
+import { LabeledSwitch } from '../components/FormControls';
+import { FormError } from '../components/FormError';
 import { JustifiedGrid } from '../components/JustifiedGrid';
 import { Lightbox } from '../components/Lightbox';
 import { ShareModal } from '../components/ShareModal';
@@ -33,6 +34,17 @@ import { ShortcutsOverlay } from '../components/ShortcutsOverlay';
 import { isPanelTab, type PanelTab } from '../components/SidePanel';
 import { Spinner } from '../components/Spinner';
 import { TopBar } from '../components/TopBar';
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  IconButton,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '../components/ui';
 import { resolveOrder, useStoredOrder } from '../lib/albumOrder';
 import { formatRange } from '../lib/format';
 import { useT } from '../lib/i18n';
@@ -122,6 +134,12 @@ export default function AlbumPage(): ReactElement {
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showShare, setShowShare] = useState(false);
+  const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
+  const actionsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const shareOpenerRef = useRef<HTMLElement | null>(null);
+  const descriptionEditorRef = useRef<HTMLTextAreaElement | null>(null);
+  const skipMenuReturnFocusRef = useRef(false);
+  const focusDescriptionAfterMenuRef = useRef(false);
   const [isSelecting, setIsSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [shareSelectionItems, setShareSelectionItems] = useState<CreateShareItemInput[] | null>(
@@ -393,86 +411,70 @@ export default function AlbumPage(): ReactElement {
         notifications={me?.identity ? <ProfileNotificationsPopover /> : undefined}
         menu={
           me?.admin ? (
-            <ActionMenu
-              label={t('album.actions')}
-              triggerClassName="flex size-10 shrink-0 items-center justify-center rounded-lg text-ink-300 transition-colors hover:bg-tint hover:text-ink-100 md:size-9"
-              groupes={[
-                [
-                  {
-                    label: isSelecting ? t('album.cancelSelection') : t('album.selectPhotos'),
-                    onSelect: () => {
-                      if (isSelecting) cancelSelection();
-                      else setIsSelecting(true);
-                    },
-                    icon: (
-                      <svg
-                        viewBox="0 0 24 24"
-                        className="size-4"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      >
-                        <path d="M9 11l3 3L22 4" />
-                        <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
-                      </svg>
-                    ),
-                  },
-                  {
-                    label: t('album.editDescription'),
-                    onSelect: () => setEditingDescription(true),
-                    icon: (
-                      <svg
-                        viewBox="0 0 24 24"
-                        className="size-4"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      >
-                        <path d="M12 20h9" />
-                        <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                      </svg>
-                    ),
-                  },
-                  ...(album.data?.coverId
-                    ? [
-                        {
-                          label: t('album.resetCover'),
-                          onSelect: () => updateAlbum.mutate({ albumId, body: { coverId: null } }),
-                          icon: (
-                            <svg
-                              viewBox="0 0 24 24"
-                              className="size-4"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                            >
-                              <rect x="3" y="4" width="18" height="16" rx="2" />
-                              <path d="m6 16 4-4 3 3 2-2 3 3" />
-                            </svg>
-                          ),
-                        },
-                      ]
-                    : []),
-                  {
-                    label: t('shares.shareAlbum'),
-                    onSelect: () => setShowShare(true),
-                    icon: (
-                      <svg
-                        viewBox="0 0 24 24"
-                        className="size-4"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      >
-                        <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
-                        <polyline points="16 6 12 2 8 6" />
-                        <line x1="12" y1="2" x2="12" y2="15" />
-                      </svg>
-                    ),
-                  },
-                ],
-              ]}
-            />
+            <DropdownMenu open={albumMenuOpen} onOpenChange={setAlbumMenuOpen}>
+              <DropdownMenuTrigger asChild>
+                <IconButton
+                  ref={actionsTriggerRef}
+                  surface="ghost"
+                  label={t('album.actions')}
+                  hideTooltip={albumMenuOpen}
+                  className="size-10 rounded-lg md:size-9"
+                >
+                  <MoreVertical className="size-5" aria-hidden="true" />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                onCloseAutoFocus={(event) => {
+                  if (skipMenuReturnFocusRef.current) {
+                    skipMenuReturnFocusRef.current = false;
+                    event.preventDefault();
+                    if (focusDescriptionAfterMenuRef.current) {
+                      focusDescriptionAfterMenuRef.current = false;
+                      descriptionEditorRef.current?.focus();
+                    }
+                  }
+                }}
+              >
+                <DropdownMenuItem
+                  onSelect={() => {
+                    if (isSelecting) cancelSelection();
+                    else setIsSelecting(true);
+                  }}
+                >
+                  <CheckSquare className="size-4" aria-hidden="true" />
+                  <span>{isSelecting ? t('album.cancelSelection') : t('album.selectPhotos')}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    skipMenuReturnFocusRef.current = true;
+                    focusDescriptionAfterMenuRef.current = true;
+                    setEditingDescription(true);
+                  }}
+                >
+                  <Pencil className="size-4" aria-hidden="true" />
+                  <span>{t('album.editDescription')}</span>
+                </DropdownMenuItem>
+                {album.data?.coverId && (
+                  <DropdownMenuItem
+                    onSelect={() => updateAlbum.mutate({ albumId, body: { coverId: null } })}
+                  >
+                    <Image className="size-4" aria-hidden="true" />
+                    <span>{t('album.resetCover')}</span>
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem
+                  onSelect={() => {
+                    skipMenuReturnFocusRef.current = true;
+                    shareOpenerRef.current = actionsTriggerRef.current;
+                    setShowShare(true);
+                  }}
+                >
+                  <Share2 className="size-4" aria-hidden="true" />
+                  <span>{t('shares.shareAlbum')}</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           ) : undefined
         }
         actions={[
@@ -495,7 +497,22 @@ export default function AlbumPage(): ReactElement {
                 {
                   label: t('shares.shareAlbum'),
                   action: t('shares.shareAlbum'),
-                  onSelect: () => setShowShare(true),
+                  onSelect: () => {
+                    const headerButtons = Array.from(
+                      document.querySelectorAll<HTMLButtonElement>('header button'),
+                    );
+                    const desktopShareBtn = headerButtons.find((btn) =>
+                      btn.getAttribute('aria-label')?.includes(t('shares.shareAlbum')),
+                    );
+                    const viewBtn = headerButtons.find(
+                      (btn) => btn.getAttribute('aria-label') === t('topbar.view'),
+                    );
+                    shareOpenerRef.current =
+                      desktopShareBtn && desktopShareBtn.offsetParent !== null
+                        ? desktopShareBtn
+                        : (viewBtn ?? actionsTriggerRef.current);
+                    setShowShare(true);
+                  },
                   icon: (
                     <>
                       <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
@@ -540,16 +557,13 @@ export default function AlbumPage(): ReactElement {
             editable={Boolean(me?.admin)}
             editing={editingDescription}
             onEditingChange={setEditingDescription}
+            editorRef={descriptionEditorRef}
           />
         )}
 
         {isPending && <Spinner label={t('album.loadingPhotos')} />}
 
-        {error && (
-          <p role="alert" className="rounded-lg bg-red-500/10 px-4 py-3 text-sm text-red-300">
-            {t('album.loadFailed')}
-          </p>
-        )}
+        {error && <FormError message={t('album.loadFailed')} />}
 
         {!isPending && items.length === 0 && !error && (
           <div className="rounded-xl border border-dashed border-ink-700 px-6 py-12 text-center">
@@ -611,32 +625,30 @@ export default function AlbumPage(): ReactElement {
           aria-label={t('album.selectionActions')}
           className="fixed bottom-20 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border border-ink-700 bg-surface-elevated/95 px-4 py-2 shadow-2xl backdrop-blur md:bottom-8"
         >
-          <button
-            type="button"
-            onClick={cancelSelection}
-            className="rounded-lg px-2 py-1 text-sm font-medium text-ink-300 transition-colors hover:text-ink-100"
-          >
+          <Button type="button" variant="ghost" size="sm" onClick={cancelSelection}>
             {t('common.cancel')}
-          </button>
+          </Button>
           <span className="h-4 w-px bg-ink-700" />
           <span className="text-sm font-medium whitespace-nowrap text-ink-200">
             {t('shares.selectedCount', selectedIds.size)}
           </span>
-          <button
+          <Button
             type="button"
+            size="sm"
             disabled={selectedIds.size === 0}
             onClick={() => {
               const itemsToShare = Array.from(selectedIds).map((id) => ({
                 albumId,
                 mediaId: id,
               }));
+              shareOpenerRef.current = actionsTriggerRef.current;
               setShareSelectionItems(itemsToShare);
               setShowShare(true);
             }}
-            className="rounded-full bg-accent px-3 py-1.5 text-sm font-semibold whitespace-nowrap text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-40"
+            className="rounded-full whitespace-nowrap"
           >
             {t('shares.shareSelection')}
-          </button>
+          </Button>
         </aside>
       )}
 
@@ -677,6 +689,7 @@ export default function AlbumPage(): ReactElement {
         albumTitle={album.data?.title}
         items={shareSelectionItems}
         isOpen={showShare}
+        openerRef={shareOpenerRef}
         onClose={() => {
           setShowShare(false);
           if (shareSelectionItems) {
@@ -694,91 +707,55 @@ function ProfileNotificationsPopover(): ReactElement | null {
   const { data: me } = useMe();
   const updateProfile = useUpdateProfile();
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent): void => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open]);
 
   if (!me?.identity) return null;
   const { displayName, email, notifyPhotos, notifyComments } = me.identity;
   const active = notifyPhotos || notifyComments;
 
   return (
-    <div ref={rootRef} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        aria-label={t('notifications.tooltip')}
-        title={t('notifications.tooltip')}
-        className={`relative flex size-10 shrink-0 items-center justify-center rounded-lg transition-colors md:size-9 ${
-          active ? 'text-accent hover:bg-tint' : 'text-ink-300 hover:bg-tint hover:text-ink-100'
-        }`}
-      >
-        <svg
-          viewBox="0 0 24 24"
-          className="size-5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <IconButton
+          surface="ghost"
+          active={active}
+          activeTone="accent"
+          hideTooltip={open}
+          label={t('notifications.tooltip')}
+          className="size-10 rounded-lg md:size-9"
         >
-          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-          <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-        </svg>
-      </button>
-
-      {open && (
-        <div
-          role="dialog"
-          aria-label={t('notifications.title')}
-          className="absolute right-0 top-full z-40 mt-2 w-80 rounded-2xl border border-ink-700 bg-surface-elevated p-4 shadow-2xl"
-        >
-          <p className="text-sm font-semibold text-ink-100">{t('notifications.title')}</p>
-          <p className="mt-0.5 truncate text-xs text-ink-400">
-            {t('notifications.sendingTo', email ?? '')}
-          </p>
-          <div className="mt-3 divide-y divide-ink-800">
-            <div className="py-2">
-              <Switch
-                checked={Boolean(notifyPhotos)}
-                onChange={(next) =>
-                  updateProfile.mutate({ displayName, notifyPhotos: next, notifyComments })
-                }
-                label={t('notifications.newPhotos')}
-                hint={t('notifications.newPhotosHint')}
-                disabled={updateProfile.isPending}
-              />
-            </div>
-            <div className="py-2">
-              <Switch
-                checked={Boolean(notifyComments)}
-                onChange={(next) =>
-                  updateProfile.mutate({ displayName, notifyPhotos, notifyComments: next })
-                }
-                label={t('notifications.newComments')}
-                hint={t('notifications.newCommentsHint')}
-                disabled={updateProfile.isPending}
-              />
-            </div>
+          <Bell className="size-5" aria-hidden="true" />
+        </IconButton>
+      </PopoverTrigger>
+      <PopoverContent align="end" aria-label={t('notifications.title')} className="w-80">
+        <p className="text-sm font-semibold text-ink-100">{t('notifications.title')}</p>
+        <p className="mt-0.5 truncate text-xs text-ink-400">
+          {t('notifications.sendingTo', email ?? '')}
+        </p>
+        <div className="mt-3 divide-y divide-ink-800">
+          <div className="py-2">
+            <LabeledSwitch
+              checked={Boolean(notifyPhotos)}
+              onChange={(next) =>
+                updateProfile.mutate({ displayName, notifyPhotos: next, notifyComments })
+              }
+              label={t('notifications.newPhotos')}
+              hint={t('notifications.newPhotosHint')}
+              disabled={updateProfile.isPending}
+            />
+          </div>
+          <div className="py-2">
+            <LabeledSwitch
+              checked={Boolean(notifyComments)}
+              onChange={(next) =>
+                updateProfile.mutate({ displayName, notifyPhotos, notifyComments: next })
+              }
+              label={t('notifications.newComments')}
+              hint={t('notifications.newCommentsHint')}
+              disabled={updateProfile.isPending}
+            />
           </div>
         </div>
-      )}
-    </div>
+      </PopoverContent>
+    </Popover>
   );
 }
