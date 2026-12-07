@@ -351,6 +351,7 @@ interface RelationalTrigger {
   watchesIds: boolean;
   hasInputStatePseudo: boolean;
   hasFocusStatePseudo: boolean;
+  hasFocusWithinPseudo: boolean;
   hasToggleStatePseudo: boolean;
 }
 
@@ -375,20 +376,21 @@ const PSEUDO_TO_ATTRS: Record<string, string[]> = {
 };
 
 const DYNAMIC_PSEUDO_PATTERN =
-  /:(?:checked|indeterminate|disabled|enabled|required|optional|read-only|read-write|valid|invalid|user-valid|user-invalid|placeholder-shown|empty|blank|in-range|out-of-range|default|focus|focus-visible|focus-within|open|popover-open|hover|active|target)\b/gi;
+  /:(?:placeholder-shown|focus-visible|focus-within|user-invalid|out-of-range|popover-open|indeterminate|read-write|user-valid|read-only|in-range|disabled|required|optional|checked|enabled|default|invalid|blank|empty|valid|focus|open|hover|active|target)(?![a-zA-Z0-9_-])/gi;
 
 function extractCompoundBeforeOp(part: string): string {
   // Walk right-to-left outside (...) and [...] to extract the subject compound before `~` or `+`.
+  const trimmed = part.trim();
   let depth = 0;
-  for (let i = part.length - 1; i >= 0; i--) {
-    const ch = part[i];
+  for (let i = trimmed.length - 1; i >= 0; i--) {
+    const ch = trimmed[i];
     if (ch === ')' || ch === ']') depth++;
     else if ((ch === '(' || ch === '[') && depth > 0) depth--;
     else if (depth === 0 && (ch === ' ' || ch === '>' || ch === '\t' || ch === '\n')) {
-      return part.slice(i + 1).trim();
+      return trimmed.slice(i + 1).trim();
     }
   }
-  return part.trim();
+  return trimmed;
 }
 
 function stripDynamicConditionsForMatching(
@@ -483,12 +485,15 @@ function collectRelationalTriggerText(selectorText: string, info: ExternalCssInf
       watchesClasses: /(?:^|[^\\])\.[a-zA-Z_-]/.test(lhsAll),
       watchesIds: lhsAll.includes('#'),
       hasInputStatePseudo:
-        /:(?:checked|indeterminate|invalid|user-invalid|valid|user-valid|placeholder-shown|empty|blank|read-only|read-write|in-range|out-of-range|enabled|disabled|required|optional|default)\b/i.test(
+        /:(?:placeholder-shown|user-invalid|out-of-range|indeterminate|read-write|user-valid|read-only|in-range|disabled|required|optional|checked|enabled|default|invalid|blank|empty|valid)(?![a-zA-Z0-9_-])/i.test(
           lhsAll,
         ),
-      hasFocusStatePseudo: /:(?:focus|focus-visible|focus-within|target)\b/i.test(lhsAll),
+      hasFocusStatePseudo: /:(?:focus-visible|focus-within|focus|target)(?![a-zA-Z0-9_-])/i.test(
+        lhsAll,
+      ),
+      hasFocusWithinPseudo: /:focus-within(?![a-zA-Z0-9_-])/i.test(lhsAll),
       hasToggleStatePseudo:
-        /:(?:open|popover-open)\b/i.test(lhsAll) || watchedAttributes.has('open'),
+        /:(?:popover-open|open)(?![a-zA-Z0-9_-])/i.test(lhsAll) || watchedAttributes.has('open'),
     };
     info.triggers.push(trigger);
   }
@@ -957,7 +962,7 @@ function isNodeAffected(
       const elements = target.elements;
       for (let i = 0; i < elements.length; i++) {
         const ctrl = elements[i];
-        if (ctrl && !fieldRoot.contains(ctrl) && isNodeAffected(entry, ctrl, css, 'input', null)) {
+        if (ctrl && isNodeAffected(entry, ctrl, css, 'input', null)) {
           return true;
         }
       }
@@ -973,15 +978,35 @@ function isNodeAffected(
   const targetEl = target.nodeType === 1 ? (target as Element) : target.parentElement;
   if (!targetEl) return false;
 
-  const isFollowing = Boolean(
+  // Locate the ancestor-or-self sibling inside the shared container with `fieldRoot`.
+  let siblingCandidate: Element | null = targetEl;
+  while (siblingCandidate && !siblingCandidate.parentNode?.contains(fieldRoot)) {
+    siblingCandidate = siblingCandidate.parentElement;
+  }
+  const sharesDirectSibling = Boolean(targetEl.parentNode?.contains(fieldRoot));
+  const targetFollowsField = Boolean(
     target.compareDocumentPosition(fieldRoot) & Node.DOCUMENT_POSITION_FOLLOWING,
   );
-  const sharesSiblingAncestor = Boolean(targetEl.parentNode?.contains(fieldRoot));
+  const siblingFollowsField = Boolean(
+    siblingCandidate &&
+    !siblingCandidate.contains(fieldRoot) &&
+    siblingCandidate.compareDocumentPosition(fieldRoot) & Node.DOCUMENT_POSITION_FOLLOWING,
+  );
 
   for (const trigger of css.triggers) {
+    let matchedCandidate = targetEl;
     if (!trigger.isHas) {
-      if (!isFollowing || !sharesSiblingAncestor) continue;
-      if (trigger.lhsMatchSelector && !safeMatchesSelector(targetEl, trigger.lhsMatchSelector)) {
+      const canMatchViaFocusWithin = kind === 'focus' && trigger.hasFocusWithinPseudo;
+      if (canMatchViaFocusWithin && siblingCandidate) {
+        if (!siblingFollowsField) continue;
+        matchedCandidate = siblingCandidate;
+      } else {
+        if (!targetFollowsField || !sharesDirectSibling) continue;
+      }
+      if (
+        trigger.lhsMatchSelector &&
+        !safeMatchesSelector(matchedCandidate, trigger.lhsMatchSelector)
+      ) {
         continue;
       }
       if (!entryMatchesRhsLeaf(entry.el, trigger.rhsMatchSelector)) {

@@ -3240,11 +3240,14 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           '.ext-open-btn[data-open="true"] ~ [data-slot="field"] .rel-feedback{display:inline}' +
           '.ext-swap-btn[data-open="true"] ~ [data-slot="field"] .swap-feedback{display:none}' +
           '.driver-disabled:disabled ~ [data-slot="field"] .disabled-feedback{display:none}' +
-          '.driver-reset:checked ~ [data-slot="field"] .reset-feedback{display:none}';
+          '.driver-reset:checked ~ [data-slot="field"] .reset-feedback{display:none}' +
+          '.driver-inside-reset:checked ~ [data-slot="field-error"] .inside-reset-feedback{display:none}' +
+          '.driver-focus:focus-within ~ [data-slot="field"] .focus-within-feedback{display:none}';
         document.head.appendChild(relStyle);
         const origRelGetComputedStyle = globalThis.getComputedStyle;
         let measuredStyleCalls = 0;
         let trackStyleCalls = false;
+        let focusWithinActive = false;
         Object.defineProperty(globalThis, 'getComputedStyle', {
           configurable: true,
           value: (elt: Element, pseudoElt?: string | null) => {
@@ -3293,6 +3296,27 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               return new Proxy(base, {
                 get(target, prop) {
                   if (prop === 'display') return drv?.checked ? 'none' : 'inline';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            if (elt.classList.contains('inside-reset-feedback')) {
+              const drv = document.getElementById(
+                'driver-inside-reset-cb',
+              ) as HTMLInputElement | null;
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') return drv?.checked ? 'none' : 'inline';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            if (elt.classList.contains('focus-within-feedback')) {
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') return focusWithinActive ? 'none' : 'inline';
                   const v = Reflect.get(target, prop);
                   return typeof v === 'function' ? v.bind(target) : v;
                 },
@@ -3386,10 +3410,46 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                 h(FieldError, null, h('span', { className: 'reset-feedback' }, 'Reset err')),
               ),
               h('form', { id: 'external-reset-form' }),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Inside reset control'),
+                h(
+                  FieldControl,
+                  null,
+                  h('input', {
+                    id: 'driver-inside-reset-cb',
+                    className: 'driver-inside-reset',
+                    type: 'checkbox',
+                    form: 'external-reset-form',
+                  }),
+                ),
+                h(
+                  FieldError,
+                  null,
+                  h('span', { className: 'inside-reset-feedback' }, 'Inside reset err'),
+                ),
+              ),
+              h('div', { className: 'driver-focus' }, h('input', { id: 'nested-focus-driver' })),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Focus within field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  null,
+                  h('span', { className: 'focus-within-feedback' }, 'Focus within err'),
+                ),
+              ),
             ),
           );
           const disabledFieldInput = disabledAndResetView.getByLabelText('Disabled driver field');
           const resetFieldInput = disabledAndResetView.getByLabelText('External reset field');
+          const insideResetCb = document.getElementById(
+            'driver-inside-reset-cb',
+          ) as HTMLInputElement;
+          const focusWithinFieldInput = disabledAndResetView.getByLabelText('Focus within field');
           assert.equal(disabledFieldInput.getAttribute('aria-invalid'), 'true');
           await act(async () => {
             (document.getElementById('driver-disabled-input') as HTMLInputElement).disabled = true;
@@ -3399,27 +3459,41 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
 
           const extResetCb = document.getElementById('driver-reset-checkbox') as HTMLInputElement;
           assert.equal(resetFieldInput.getAttribute('aria-invalid'), 'true');
+          assert.equal(insideResetCb.getAttribute('aria-invalid'), 'true');
           await act(async () => {
             extResetCb.checked = true;
+            insideResetCb.checked = true;
             fireEvent.change(extResetCb);
+            fireEvent.change(insideResetCb);
           });
           assert.equal(resetFieldInput.getAttribute('aria-invalid'), null);
+          assert.equal(insideResetCb.getAttribute('aria-invalid'), null);
           await act(async () => {
             (document.getElementById('external-reset-form') as HTMLFormElement).reset();
             await new Promise((resolve) => setTimeout(resolve, 0));
           });
           assert.equal(extResetCb.checked, false);
+          assert.equal(insideResetCb.checked, false);
           assert.equal(resetFieldInput.getAttribute('aria-invalid'), 'true');
+          assert.equal(insideResetCb.getAttribute('aria-invalid'), 'true');
+
+          assert.equal(focusWithinFieldInput.getAttribute('aria-invalid'), 'true');
+          await act(async () => {
+            focusWithinActive = true;
+            fireEvent.focusIn(document.getElementById('nested-focus-driver')!);
+          });
+          assert.equal(focusWithinFieldInput.getAttribute('aria-invalid'), null);
+          assert.equal(focusWithinFieldInput.getAttribute('aria-describedby'), null);
           disabledAndResetView.unmount();
 
-          // Unrelated `<input>` BEFORE 50 rich fields with `.driver-reset:checked ~ ...` active: 0 calls.
+          // Unrelated `<input>` BEFORE 50 rich fields with matching `.reset-feedback` RHS + spaced `~`: 0 calls.
           const perfFields = Array.from({ length: 50 }, (_, idx) =>
             h(
               Field,
               { key: idx },
               h(FieldLabel, null, `Rich field ${idx}`),
               h(FieldControl, null, h(Input)),
-              h(FieldError, null, h('span', { className: 'rich-msg' }, `Error ${idx}`)),
+              h(FieldError, null, h('span', { className: 'reset-feedback' }, `Error ${idx}`)),
             ),
           );
           const perfView = render(
@@ -3664,8 +3738,12 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     // Disabling SelectTrigger keeps the hidden native select disabled synchronously in the very
     // first commit (`useLayoutEffect` on parent) and across re-renders so form validity and
     // submission remain consistent even for populated or dynamically disabled Selects.
+    // Disabling SelectTrigger keeps the hidden native select disabled synchronously in the very
+    // first commit (`useLayoutEffect` on parent) even inside `FieldControl` and on re-enable
+    // transitions (`disabled: true -> false`), so form validity/submission never lag by a commit.
     let mountEmptyValidity: boolean | undefined;
     let mountEmptyHasAlbum: boolean | undefined;
+    let mountWrappedValidity: boolean | undefined;
     let mountPopulatedHasAlbum: boolean | undefined;
     let toggleDisabledHasAlbum: boolean | undefined;
     let setDynDisabled!: (v: boolean) => void;
@@ -3673,12 +3751,16 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
       const [dynDisabled, setDyn] = useState(false);
       setDynDisabled = setDyn;
       const emptyFormRef = { current: null as HTMLFormElement | null };
+      const wrappedFormRef = { current: null as HTMLFormElement | null };
       const populatedFormRef = { current: null as HTMLFormElement | null };
       const dynamicFormRef = { current: null as HTMLFormElement | null };
       useLayoutEffect(() => {
         if (emptyFormRef.current) {
           mountEmptyValidity = emptyFormRef.current.checkValidity();
           mountEmptyHasAlbum = new window.FormData(emptyFormRef.current).has('album');
+        }
+        if (wrappedFormRef.current) {
+          mountWrappedValidity = wrappedFormRef.current.checkValidity();
         }
         if (populatedFormRef.current) {
           mountPopulatedHasAlbum = new window.FormData(populatedFormRef.current).has('album');
@@ -3707,6 +3789,29 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
               h(SelectValue, { placeholder: 'Pick album' }),
             ),
             h(SelectContent, null, h(SelectItem, { value: 'a1' }, 'Summer')),
+          ),
+        ),
+        h(
+          'form',
+          {
+            ref: (node: HTMLFormElement | null) => {
+              wrappedFormRef.current = node;
+            },
+          },
+          h(
+            Field,
+            null,
+            h(FieldLabel, null, 'Wrapped disabled picker'),
+            h(
+              Select,
+              { name: 'album', required: true, value: null },
+              h(
+                FieldControl,
+                null,
+                h(SelectTrigger, { disabled: true }, h(SelectValue, { placeholder: 'Pick album' })),
+              ),
+              h(SelectContent, null, h(SelectItem, { value: 'a1' }, 'Summer')),
+            ),
           ),
         ),
         h(
@@ -3750,6 +3855,7 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     const disabledFormView = render(h(SyncSelectMountHarness));
     assert.equal(mountEmptyValidity, true);
     assert.equal(mountEmptyHasAlbum, false);
+    assert.equal(mountWrappedValidity, true);
     assert.equal(mountPopulatedHasAlbum, false);
     const dynamicForm = disabledFormView
       .getByLabelText('Dynamic disabled album picker')
@@ -3759,6 +3865,10 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
       setDynDisabled(true);
     });
     assert.equal(toggleDisabledHasAlbum, false);
+    await act(async () => {
+      setDynDisabled(false);
+    });
+    assert.equal(toggleDisabledHasAlbum, true);
     const disabledForm = document.getElementById('select-disabled-form') as HTMLFormElement;
     const nativeHiddenSelect = disabledForm.querySelector('select');
     assert.equal(nativeHiddenSelect?.disabled, true);

@@ -5,7 +5,6 @@ import {
   type ComponentPropsWithoutRef,
   type ComponentRef,
   createContext,
-  Fragment,
   forwardRef,
   isValidElement,
   type ReactElement,
@@ -23,20 +22,26 @@ const SelectDisabledSyncContext = createContext<
   ((slotId: string, disabled: boolean) => void) | null
 >(null);
 
-function hasDisabledSelectTriggerChild(nodes: ReactNode): boolean {
+function inspectSelectTriggerInChildren(nodes: ReactNode): { found: boolean; disabled: boolean } {
   let found = false;
+  let disabled = false;
   Children.forEach(nodes, (child) => {
-    if (found || !isValidElement<{ disabled?: boolean; children?: ReactNode }>(child)) return;
+    if (!isValidElement<{ disabled?: boolean; children?: ReactNode }>(child)) return;
     if (child.type === SelectTrigger) {
-      if (child.props.disabled) found = true;
+      found = true;
+      if (child.props.disabled) disabled = true;
       return;
     }
     if (child.type === Select) return;
-    if (child.type === Fragment || typeof child.type === 'string') {
-      if (hasDisabledSelectTriggerChild(child.props.children)) found = true;
+    if (child.props.children !== undefined) {
+      const nested = inspectSelectTriggerInChildren(child.props.children);
+      if (nested.found) {
+        found = true;
+        if (nested.disabled) disabled = true;
+      }
     }
   });
-  return found;
+  return { found, disabled };
 }
 
 /** Props accepted by the UIS `Select` root, allowing `null` to reset controlled-empty pickers. */
@@ -61,8 +66,9 @@ export function Select({ value, disabled, children, ...props }: SelectProps): Re
     const nextHas = set.size > 0;
     if (nextHas !== prevHas) setHasDisabledTrigger(nextHas);
   }, []);
+  const inspectedTrigger = inspectSelectTriggerInChildren(children);
   const effectiveDisabled = Boolean(
-    disabled || hasDisabledTrigger || hasDisabledSelectTriggerChild(children),
+    disabled || (inspectedTrigger.found ? inspectedTrigger.disabled : hasDisabledTrigger),
   );
 
   return (
