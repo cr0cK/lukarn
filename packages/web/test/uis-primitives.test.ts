@@ -2872,6 +2872,11 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                 ),
               ),
               h(
+                'div',
+                { id: 'cv-ref-block', style: { contentVisibility: 'hidden' } as CSSProperties },
+                'Skipped ref text',
+              ),
+              h(
                 Field,
                 { id: 'cv-hidden-field', error: 'Content visibility fallback' },
                 h(FieldLabel, null, 'Content visibility field'),
@@ -2880,9 +2885,80 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   FieldError,
                   { id: 'cv-hidden-err' },
                   h(
-                    'span',
+                    'div',
                     { style: { contentVisibility: 'hidden' } as CSSProperties },
                     'Collapsed error',
+                  ),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'cv-inline-span-field', error: 'Inline span fallback' },
+                h(FieldLabel, null, 'CV inline span field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'cv-inline-span-err' },
+                  h(
+                    'span',
+                    { style: { contentVisibility: 'hidden' } as CSSProperties },
+                    'Inline span error',
+                  ),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'cv-own-label-field', error: 'Own label fallback' },
+                h(FieldLabel, null, 'CV own label field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'cv-own-label-err' },
+                  h(
+                    'div',
+                    {
+                      style: { contentVisibility: 'hidden' } as CSSProperties,
+                      'aria-label': 'Retained own label',
+                    },
+                    'Skipped child',
+                  ),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'cv-ref-field', error: 'Content visibility ref fallback' },
+                h(FieldLabel, null, 'CV ref field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'cv-ref-err' },
+                  h('span', { role: 'img', 'aria-labelledby': 'cv-ref-block' }),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'visible-nested-svg-field', error: 'Visible nested svg fallback' },
+                h(FieldLabel, null, 'Visible nested svg field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'visible-nested-svg-err' },
+                  h('svg', { role: 'img' }, h('g', null, h('title', null, 'Visible nested'))),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'details-field', error: 'Details fallback' },
+                h(FieldLabel, null, 'Details field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'details-err' },
+                  h(
+                    'details',
+                    { id: 'err-details' },
+                    h('summary', null, h('span', { 'aria-hidden': 'true' }, '*')),
+                    'Closed body error',
                   ),
                 ),
               ),
@@ -2943,10 +3019,125 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         );
         assert.equal(getFallbackSiblingText('cv-hidden-err'), 'Content visibility fallback');
         assert.equal(
+          wrappedRetryView.getByLabelText('CV inline span field').getAttribute('aria-describedby'),
+          'cv-inline-span-err',
+        );
+        assert.equal(getFallbackSiblingText('cv-inline-span-err'), null);
+        assert.equal(
+          wrappedRetryView.getByLabelText('CV own label field').getAttribute('aria-describedby'),
+          'cv-own-label-err',
+        );
+        assert.equal(getFallbackSiblingText('cv-own-label-err'), null);
+        assert.equal(
+          wrappedRetryView.getByLabelText('CV ref field').getAttribute('aria-describedby'),
+          'cv-ref-err',
+        );
+        assert.equal(getFallbackSiblingText('cv-ref-err'), 'Content visibility ref fallback');
+        assert.equal(
+          wrappedRetryView
+            .getByLabelText('Visible nested svg field')
+            .getAttribute('aria-describedby'),
+          'visible-nested-svg-err',
+        );
+        assert.equal(
+          getFallbackSiblingText('visible-nested-svg-err'),
+          'Visible nested svg fallback',
+        );
+        assert.equal(
+          wrappedRetryView.getByLabelText('Details field').getAttribute('aria-describedby'),
+          'details-err',
+        );
+        assert.equal(getFallbackSiblingText('details-err'), 'Details fallback');
+        await act(async () => {
+          const detailsEl = document.getElementById('err-details') as HTMLDetailsElement;
+          detailsEl.setAttribute('open', '');
+        });
+        assert.equal(getFallbackSiblingText('details-err'), null);
+        assert.equal(
           wrappedRetryView.getByLabelText('Graphics role field').getAttribute('aria-describedby'),
           'graphics-role-err',
         );
         assert.equal(getFallbackSiblingText('graphics-role-err'), null);
+
+        // `content-visibility: visible !important` computed override and legacy engines without CSS
+        // `content-visibility` support keep inline error content active.
+        const savedCss = (globalThis as { CSS?: unknown }).CSS;
+        const savedCvGetComputedStyle = globalThis.getComputedStyle;
+        Object.defineProperty(globalThis, 'getComputedStyle', {
+          configurable: true,
+          value: (elt: Element, pseudoElt?: string | null) => {
+            const base = savedCvGetComputedStyle(elt, pseudoElt);
+            if (elt.classList.contains('cv-visible-override')) {
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'getPropertyValue') {
+                    return (name: string) =>
+                      name === 'content-visibility' ? 'visible' : target.getPropertyValue(name);
+                  }
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            return base;
+          },
+        });
+        try {
+          wrappedRetryView.rerender(
+            wrapTree(
+              h(
+                Field,
+                { id: 'cv-override-field', error: 'CV override fallback' },
+                h(FieldLabel, null, 'CV override field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'cv-override-err' },
+                  h(
+                    'div',
+                    {
+                      className: 'cv-visible-override',
+                      style: { contentVisibility: 'hidden' } as CSSProperties,
+                    },
+                    'Visible override',
+                  ),
+                ),
+              ),
+            ),
+          );
+          assert.equal(getFallbackSiblingText('cv-override-err'), null);
+
+          Object.defineProperty(globalThis, 'CSS', {
+            configurable: true,
+            value: { supports: () => false },
+          });
+          wrappedRetryView.rerender(
+            wrapTree(
+              h(
+                Field,
+                { id: 'cv-legacy-field', error: 'CV legacy fallback' },
+                h(FieldLabel, null, 'CV legacy field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'cv-legacy-err' },
+                  h(
+                    'div',
+                    { style: { contentVisibility: 'hidden' } as CSSProperties },
+                    'Legacy visible error',
+                  ),
+                ),
+              ),
+            ),
+          );
+          assert.equal(getFallbackSiblingText('cv-legacy-err'), null);
+        } finally {
+          Object.defineProperty(globalThis, 'CSS', { configurable: true, value: savedCss });
+          Object.defineProperty(globalThis, 'getComputedStyle', {
+            configurable: true,
+            value: savedCvGetComputedStyle,
+          });
+        }
 
         // Delayed stylesheet loads remeasure computed display without leaving listeners attached after unmount.
         const sheetLink = document.createElement('link');

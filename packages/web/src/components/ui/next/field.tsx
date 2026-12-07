@@ -394,24 +394,75 @@ function hasLoadedHiddenClassRule(doc: Document): boolean {
   return false;
 }
 
+function isClosedDetailsElement(el: Element): boolean {
+  return el.localName === 'details' && !el.hasAttribute('open');
+}
+
+function getClosedDetailsSummary(details: Element): Element | null {
+  for (let child = details.firstElementChild; child; child = child.nextElementSibling) {
+    if (child.localName === 'summary') return child;
+  }
+  return null;
+}
+
+function supportsContentVisibility(el: Element): boolean {
+  const winCss =
+    el.ownerDocument?.defaultView?.CSS ?? (typeof CSS !== 'undefined' ? CSS : undefined);
+  return typeof winCss?.supports !== 'function' || winCss.supports('content-visibility', 'hidden');
+}
+
+function hasContentVisibilityHiddenStyle(el: Element): boolean {
+  if (!supportsContentVisibility(el)) return false;
+  if (el.isConnected && typeof getComputedStyle === 'function') {
+    return getComputedStyle(el).getPropertyValue('content-visibility') === 'hidden';
+  }
+  const inlineStyle = 'style' in el ? (el as HTMLElement).style : undefined;
+  return inlineStyle?.getPropertyValue?.('content-visibility') === 'hidden';
+}
+
+function areContentsSkippedByContentVisibility(el: Element): boolean {
+  if (!hasContentVisibilityHiddenStyle(el)) return false;
+  const computedDisplay =
+    el.isConnected && typeof getComputedStyle === 'function' ? getComputedStyle(el).display : '';
+  const inlineDisplay = 'style' in el ? (el as HTMLElement).style?.display : undefined;
+  const effectiveDisplay =
+    computedDisplay || inlineDisplay || (BLOCK_ELEMENT_TAGS.has(el.localName) ? 'block' : 'inline');
+  if (effectiveDisplay === 'contents') return false;
+  // Plain non-replaced inline boxes still lay out and expose their text under `content-visibility: hidden`.
+  if (
+    effectiveDisplay === 'inline' &&
+    el.localName !== 'svg' &&
+    el.namespaceURI !== 'http://www.w3.org/2000/svg'
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function hasSkippedContentVisibilityTarget(
+  el: Element,
+  selfSlotContainer?: Element,
+  selfSlotIds?: ReadonlySet<string>,
+): boolean {
+  if (
+    !isMeasurementWrapper(el, selfSlotContainer, selfSlotIds) &&
+    hasContentVisibilityHiddenStyle(el)
+  ) {
+    return true;
+  }
+  for (let anc = el.parentElement; anc; anc = anc.parentElement) {
+    if (isMeasurementWrapper(anc, selfSlotContainer, selfSlotIds)) continue;
+    if (areContentsSkippedByContentVisibility(anc)) return true;
+  }
+  return false;
+}
+
 function isSubtreeCollapsed(el: Element): boolean {
   if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return true;
-  type StyleWithContentVisibility = CSSStyleDeclaration & { contentVisibility?: string };
-  const inlineStyle = 'style' in el ? (el as HTMLElement).style : undefined;
-  const inlineDisplay = inlineStyle?.display;
-  const inlineContentVisibility =
-    inlineStyle?.getPropertyValue?.('content-visibility') ||
-    (inlineStyle as StyleWithContentVisibility | undefined)?.contentVisibility;
-  if (inlineDisplay === 'none' || inlineContentVisibility === 'hidden') return true;
+  const inlineDisplay = 'style' in el ? (el as HTMLElement).style?.display : undefined;
+  if (inlineDisplay === 'none') return true;
   if (el.isConnected && typeof getComputedStyle === 'function') {
-    const computed = getComputedStyle(el) as StyleWithContentVisibility;
-    if (
-      computed.display === 'none' ||
-      computed.getPropertyValue?.('content-visibility') === 'hidden' ||
-      computed.contentVisibility === 'hidden'
-    ) {
-      return true;
-    }
+    if (getComputedStyle(el).display === 'none') return true;
   }
   if (
     !inlineDisplay &&
@@ -646,8 +697,23 @@ function hasLabelledByTargetContent(
   visited.add(target);
   if (target.getAttribute('aria-label')?.trim()) return true;
   if (target.localName === 'img' && target.getAttribute('alt')?.trim()) return true;
+  if (hasSkippedContentVisibilityTarget(target, selfSlotContainer, selfSlotIds)) {
+    return false;
+  }
   if (hasSvgDirectTitle(target, isReferencedRoot)) {
     return true;
+  }
+  if (isClosedDetailsElement(target)) {
+    const summary = getClosedDetailsSummary(target);
+    if (!summary) return false;
+    return hasLabelledByTargetContent(
+      summary,
+      visited,
+      includeHiddenSubtree,
+      selfSlotContainer,
+      selfSlotIds,
+      false,
+    );
   }
   const inlineWrapper = getSlotInlineWrapper(target);
   const ignoreSlotFallback =
@@ -783,6 +849,21 @@ function hasVisibleDomContent(
   selfSlotIds?: ReadonlySet<string>,
 ): boolean {
   const selfEl = root.nodeType === 1 ? (root as Element) : null;
+  if (selfEl && areContentsSkippedByContentVisibility(selfEl)) return false;
+  if (selfEl && isClosedDetailsElement(selfEl)) {
+    const summary = getClosedDetailsSummary(selfEl);
+    if (!summary || isSubtreeCollapsed(summary)) return false;
+    const summaryInvisible = isSelfInvisible(summary);
+    if (
+      !summaryInvisible &&
+      (hasResolvedAccessibleLabel(summary, visited, selfSlotContainer, selfSlotIds) ||
+        hasDirectTitleLabel(summary) ||
+        (summary.localName === 'img' && Boolean(summary.getAttribute('alt')?.trim())))
+    ) {
+      return true;
+    }
+    return hasVisibleDomContent(summary, summaryInvisible, visited, selfSlotContainer, selfSlotIds);
+  }
   const currentInvisible = selfEl ? isSelfInvisible(selfEl) : parentInvisible;
   for (let child = root.firstChild; child; child = child.nextSibling) {
     if (child.nodeType === 3) {
@@ -796,7 +877,7 @@ function hasVisibleDomContent(
         !childInvisible &&
         (hasResolvedAccessibleLabel(el, visited, selfSlotContainer, selfSlotIds) ||
           hasDirectTitleLabel(el) ||
-          hasSvgDirectTitle(el) ||
+          (!areContentsSkippedByContentVisibility(el) && hasSvgDirectTitle(el)) ||
           (el.localName === 'img' && Boolean(el.getAttribute('alt')?.trim())))
       ) {
         return true;
