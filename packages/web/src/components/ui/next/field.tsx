@@ -545,13 +545,41 @@ function stripEmptyFunctionalPseudos(selector: string): string {
   }
 }
 
-function stripDynamicConditionsForMatching(
+function splitTopLevelCommas(selectorText: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote: '"' | "'" | null = null;
+  let start = 0;
+  for (let i = 0; i < selectorText.length; i++) {
+    const ch = selectorText[i];
+    if (ch === '\\') {
+      i = advancePastCssEscape(selectorText, i);
+      continue;
+    }
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(' || ch === '[') depth++;
+    else if ((ch === ')' || ch === ']') && depth > 0) depth--;
+    else if (ch === ',' && depth === 0) {
+      parts.push(selectorText.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(selectorText.slice(start));
+  return parts;
+}
+
+function stripDynamicConditionsDetailed(
   compound: string,
   stripAllAttrs: boolean,
-): string | null {
+): { selector: string | null; strippedCondition: boolean } {
   let cleaned = '';
   let bracketDepth = 0;
   let quote: '"' | "'" | null = null;
+  let strippedCondition = false;
   const keepCurrent = () => !(bracketDepth > 0 && stripAllAttrs);
   for (let i = 0; i < compound.length; i++) {
     const ch = compound[i]!;
@@ -579,37 +607,76 @@ function stripDynamicConditionsForMatching(
           }
         }
         cleaned += rawEsc;
+      } else {
+        strippedCondition = true;
       }
       i = end;
       continue;
     }
     if (quote !== null) {
       if (keepCurrent()) cleaned += ch;
+      else strippedCondition = true;
       if (ch === quote) quote = null;
       continue;
     }
     if (ch === '"' || ch === "'") {
       quote = ch;
       if (keepCurrent()) cleaned += ch;
+      else strippedCondition = true;
       continue;
     }
     if (ch === '[') {
       bracketDepth++;
       if (!stripAllAttrs) cleaned += ch;
+      else strippedCondition = true;
       continue;
     }
     if (ch === ']' && bracketDepth > 0) {
       bracketDepth--;
       if (!stripAllAttrs) cleaned += ch;
+      else strippedCondition = true;
       continue;
     }
     if (bracketDepth > 0) {
       if (!stripAllAttrs) cleaned += ch;
+      else strippedCondition = true;
       continue;
     }
     if (ch === ':') {
-      const m = DYNAMIC_PSEUDO_AT_START.exec(compound.slice(i));
+      const rest = compound.slice(i);
+      const fnMatch = /^:(is|where|not)\(/i.exec(rest);
+      if (fnMatch) {
+        const fnName = fnMatch[1]!;
+        const openIdx = i + fnMatch[0].length - 1;
+        const { arg, nextIdx } = extractBalancedGroupArg(compound, openIdx);
+        const branches = splitTopLevelCommas(arg).map((b) => b.trim());
+        const results = branches.map((b) => stripDynamicConditionsDetailed(b, stripAllAttrs));
+        if (results.some((r) => r.strippedCondition)) {
+          strippedCondition = true;
+        }
+        if (fnName.toLowerCase() === 'not') {
+          // Dropping any condition inside `:not(...)` would tighten negation, so relax the wrapper away.
+          if (results.some((r) => r.strippedCondition || r.selector === null)) {
+            strippedCondition = true;
+            i = nextIdx - 1;
+            continue;
+          }
+          cleaned += `:${fnName}(${results.map((r) => r.selector!).join(', ')})`;
+          i = nextIdx - 1;
+          continue;
+        }
+        if (results.some((r) => r.selector === null)) {
+          strippedCondition = true;
+          i = nextIdx - 1;
+          continue;
+        }
+        cleaned += `:${fnName}(${results.map((r) => r.selector!).join(', ')})`;
+        i = nextIdx - 1;
+        continue;
+      }
+      const m = DYNAMIC_PSEUDO_AT_START.exec(rest);
       if (m) {
+        strippedCondition = true;
         i += m[0].length - 1;
         continue;
       }
@@ -617,7 +684,14 @@ function stripDynamicConditionsForMatching(
     cleaned += ch;
   }
   const stripped = stripEmptyFunctionalPseudos(cleaned).trim();
-  return stripped || null;
+  return { selector: stripped || null, strippedCondition };
+}
+
+function stripDynamicConditionsForMatching(
+  compound: string,
+  stripAllAttrs: boolean,
+): string | null {
+  return stripDynamicConditionsDetailed(compound, stripAllAttrs).selector;
 }
 
 function unescapeCssIdentifier(ident: string): string {

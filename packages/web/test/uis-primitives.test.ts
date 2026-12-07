@@ -4335,6 +4335,35 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         assert.ok(escAttrInput.getAttribute('aria-describedby')?.includes('description'));
         escAttrSibView.unmount();
       }
+
+      hoverStyleTag.textContent =
+        'input:not(.armed:is(:where([data-mode=z]))):checked ~ [data-slot="field"] .help { display: block; }';
+      hoverActive = false;
+      const armedNegView = render(
+        h(
+          'div',
+          null,
+          h('input', { type: 'checkbox', className: 'armed', 'data-mode': 'a' }),
+          h(
+            Field,
+            null,
+            h(FieldControl, null, h(Input)),
+            h(FieldDescription, { className: 'help' }, 'Armed negation sibling help'),
+          ),
+        ),
+      );
+      const armedCheckbox = document.querySelector('[data-mode="a"]') as HTMLInputElement;
+      const armedDesc = document.querySelector('[data-slot="field-description"]') as HTMLElement;
+      const armedInput = armedNegView.getByRole('textbox');
+      assert.equal(armedDesc.hidden, true);
+      hoverActive = true;
+      await act(async () => {
+        armedCheckbox.checked = true;
+        fireEvent.input(armedCheckbox);
+      });
+      assert.equal(armedDesc.hidden, false);
+      assert.ok(armedInput.getAttribute('aria-describedby')?.includes('description'));
+      armedNegView.unmount();
     } finally {
       hoverStyleTag.remove();
       window.getComputedStyle = savedHoverGcs;
