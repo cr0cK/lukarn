@@ -4262,6 +4262,11 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           '.hover\\2d group:hover .help { display: block; }',
           { className: 'hover-group' },
         ],
+        [
+          'literal empty wrapper text',
+          '.help:is([data-label=":is()"]:hover *) { display: block; }',
+          { 'data-label': ':is()' },
+        ],
       ] as const) {
         hoverStyleTag.textContent = selector;
         hoverActive = false;
@@ -4294,6 +4299,36 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         assert.equal(escDesc.hidden, true);
         escapeView.unmount();
       }
+
+      // Escaped attribute value inside sibling selector must not leak escapes into stripped selector.
+      hoverStyleTag.textContent =
+        'input[data-mode=\\z]:checked ~ [data-slot="field"] .help { display: block; }';
+      hoverActive = false;
+      const escAttrSibView = render(
+        h(
+          'div',
+          null,
+          h('input', { type: 'checkbox', 'data-mode': 'z' }),
+          h(
+            Field,
+            null,
+            h(FieldControl, null, h(Input)),
+            h(FieldDescription, { className: 'help' }, 'Escaped attr sibling help'),
+          ),
+        ),
+      );
+      const escAttrCheckbox = document.querySelector('[data-mode="z"]') as HTMLInputElement;
+      const escAttrDesc = document.querySelector('[data-slot="field-description"]') as HTMLElement;
+      const escAttrInput = escAttrSibView.getByRole('textbox');
+      assert.equal(escAttrDesc.hidden, true);
+      hoverActive = true;
+      await act(async () => {
+        escAttrCheckbox.checked = true;
+        fireEvent.input(escAttrCheckbox);
+      });
+      assert.equal(escAttrDesc.hidden, false);
+      assert.ok(escAttrInput.getAttribute('aria-describedby')?.includes('description'));
+      escAttrSibView.unmount();
     } finally {
       hoverStyleTag.remove();
       window.getComputedStyle = savedHoverGcs;

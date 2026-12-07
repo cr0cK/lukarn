@@ -495,6 +495,50 @@ function extractCompoundsFromSelector(part: string): string[] {
   return compounds;
 }
 
+function stripEmptyFunctionalPseudos(selector: string): string {
+  let out = '';
+  let bracketDepth = 0;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < selector.length; i++) {
+    const ch = selector[i]!;
+    if (ch === '\\') {
+      const end = advancePastCssEscape(selector, i);
+      out += selector.slice(i, end + 1);
+      i = end;
+      continue;
+    }
+    if (quote !== null) {
+      out += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === '[') {
+      bracketDepth++;
+      out += ch;
+      continue;
+    }
+    if (ch === ']' && bracketDepth > 0) {
+      bracketDepth--;
+      out += ch;
+      continue;
+    }
+    if (bracketDepth === 0 && ch === ':') {
+      const emptyMatch = /^:(?:not|where|is)\(\s*\)/i.exec(selector.slice(i));
+      if (emptyMatch) {
+        i += emptyMatch[0].length - 1;
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
 function stripDynamicConditionsForMatching(
   compound: string,
   stripAllAttrs: boolean,
@@ -502,42 +546,45 @@ function stripDynamicConditionsForMatching(
   let cleaned = '';
   let bracketDepth = 0;
   let quote: '"' | "'" | null = null;
+  const keepCurrent = () => !(bracketDepth > 0 && stripAllAttrs);
   for (let i = 0; i < compound.length; i++) {
     const ch = compound[i]!;
     if (ch === '\\') {
       const end = advancePastCssEscape(compound, i);
       const rawEsc = compound.slice(i, end + 1);
-      if (quote === null && bracketDepth === 0) {
-        const hexMatch = /^\\([0-9a-fA-F]{1,6})[ \t\n\r\f]?$/.exec(rawEsc);
-        if (hexMatch) {
-          const cp = Number.parseInt(hexMatch[1]!, 16);
-          if (cp > 0 && cp <= 0x10ffff) {
-            const decoded = String.fromCodePoint(cp);
-            if (/^[a-zA-Z_-\u0080-\uFFFF]$/.test(decoded)) {
-              cleaned += decoded;
-              i = end;
-              continue;
-            }
-            if (cp >= 0x21 && cp <= 0x7e && !/^[0-9]$/.test(decoded)) {
-              cleaned += `\\${decoded}`;
-              i = end;
-              continue;
+      if (keepCurrent()) {
+        if (quote === null && bracketDepth === 0) {
+          const hexMatch = /^\\([0-9a-fA-F]{1,6})[ \t\n\r\f]?$/.exec(rawEsc);
+          if (hexMatch) {
+            const cp = Number.parseInt(hexMatch[1]!, 16);
+            if (cp > 0 && cp <= 0x10ffff) {
+              const decoded = String.fromCodePoint(cp);
+              if (/^[a-zA-Z_-\u0080-\uFFFF]$/.test(decoded)) {
+                cleaned += decoded;
+                i = end;
+                continue;
+              }
+              if (cp >= 0x21 && cp <= 0x7e && !/^[0-9]$/.test(decoded)) {
+                cleaned += `\\${decoded}`;
+                i = end;
+                continue;
+              }
             }
           }
         }
+        cleaned += rawEsc;
       }
-      cleaned += rawEsc;
       i = end;
       continue;
     }
     if (quote !== null) {
-      cleaned += ch;
+      if (keepCurrent()) cleaned += ch;
       if (ch === quote) quote = null;
       continue;
     }
     if (ch === '"' || ch === "'") {
       quote = ch;
-      cleaned += ch;
+      if (keepCurrent()) cleaned += ch;
       continue;
     }
     if (ch === '[') {
@@ -563,12 +610,8 @@ function stripDynamicConditionsForMatching(
     }
     cleaned += ch;
   }
-  cleaned = cleaned
-    .replace(/:not\(\s*\)/gi, '')
-    .replace(/:where\(\s*\)/gi, '')
-    .replace(/:is\(\s*\)/gi, '')
-    .trim();
-  return cleaned || null;
+  const stripped = stripEmptyFunctionalPseudos(cleaned).trim();
+  return stripped || null;
 }
 
 function unescapeCssIdentifier(ident: string): string {
