@@ -2491,6 +2491,58 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                     }),
                   ),
                 ),
+                h(
+                  Field,
+                  { id: 'probe-2desc-field' },
+                  h(FieldLabel, null, 'Probe 2desc field'),
+                  h(FieldControl, null, h(Input)),
+                  h(FieldDescription, null, 'First hint'),
+                  h(
+                    FieldDescription,
+                    null,
+                    h('span', { role: 'img', 'aria-labelledby': 'probe-2desc-err-slot' }),
+                  ),
+                ),
+                h(
+                  Field,
+                  { id: 'probe-2desc-err-field', error: 'Probe 2desc fallback' },
+                  h(FieldLabel, null, 'Probe 2desc err field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    { id: 'probe-2desc-err-slot' },
+                    h('span', {
+                      role: 'img',
+                      'aria-labelledby': 'probe-2desc-field-description-2',
+                    }),
+                  ),
+                ),
+                h(
+                  Field,
+                  { id: 'recip-css-inv-field' },
+                  h(FieldLabel, null, 'Recip CSS inv field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldDescription,
+                    null,
+                    h('span', { role: 'img', 'aria-labelledby': 'recip-css-inv-err-slot' }),
+                  ),
+                ),
+                h(
+                  Field,
+                  { id: 'recip-css-inv-err-field', error: 'Recip CSS inv fallback' },
+                  h(FieldLabel, null, 'Recip CSS inv err field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    { id: 'recip-css-inv-err-slot' },
+                    h('span', {
+                      style: { visibility: 'hidden' },
+                      role: 'img',
+                      'aria-labelledby': 'recip-css-inv-field-description',
+                    }),
+                  ),
+                ),
               ),
             ),
           );
@@ -2528,6 +2580,18 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           assert.equal(
             document.getElementById('recip-vis-err-slot')?.textContent,
             'Recip visible fallback',
+          );
+          assert.equal(
+            wrappedRetryView.getByLabelText('Probe 2desc field').getAttribute('aria-describedby'),
+            'probe-2desc-field-description',
+          );
+          assert.equal(
+            document.getElementById('probe-2desc-err-slot')?.textContent,
+            'Probe 2desc fallback',
+          );
+          assert.equal(
+            wrappedRetryView.getByLabelText('Recip CSS inv field').getAttribute('aria-describedby'),
+            'recip-css-inv-field-description',
           );
           assert.equal(document.getElementById('move-ext-field-error')?.textContent, '');
           await act(async () => {

@@ -26,6 +26,8 @@ interface FieldMetaValue {
   errorId: string;
   resolvedDescriptionIds: Map<string, string>;
   resolvedErrorIds: Map<string, string>;
+  predictDescriptionId: (slotId: string, requestedId?: string) => string;
+  predictErrorId: (slotId: string, requestedId?: string) => string;
   error: string | null | undefined;
 }
 
@@ -170,9 +172,47 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
       errorId,
       resolvedDescriptionIds,
       resolvedErrorIds,
+      predictDescriptionId: (slotId, requestedId) => {
+        if (requestedId) return requestedId;
+        const existing = resolvedDescriptionIds.get(slotId);
+        if (existing) return existing;
+        const nextRegistry = new Map(descriptionRegistry);
+        nextRegistry.set(slotId, null);
+        return (
+          resolveRegisteredIds(nextRegistry, descriptionId, explicitErrorIds).resolvedIds.get(
+            slotId,
+          ) ?? descriptionId
+        );
+      },
+      predictErrorId: (slotId, requestedId) => {
+        if (requestedId) return requestedId;
+        const existing = resolvedErrorIds.get(slotId);
+        if (existing) return existing;
+        const nextEntries = new Map<string, string | null>();
+        for (const [idKey, entry] of errorRegistry) {
+          nextEntries.set(idKey, entry.requestedId);
+        }
+        nextEntries.set(slotId, null);
+        return (
+          resolveRegisteredIds(nextEntries, errorId, resolvedDescriptionSet).resolvedIds.get(
+            slotId,
+          ) ?? errorId
+        );
+      },
       error,
     }),
-    [controlId, descriptionId, errorId, resolvedDescriptionIds, resolvedErrorIds, error],
+    [
+      controlId,
+      descriptionId,
+      errorId,
+      descriptionRegistry,
+      errorRegistry,
+      explicitErrorIds,
+      resolvedDescriptionIds,
+      resolvedDescriptionSet,
+      resolvedErrorIds,
+      error,
+    ],
   );
 
   const control = useMemo<FieldControlValue>(
@@ -392,7 +432,8 @@ function reachesSlotContainer(
   const doc = node.ownerDocument;
   if (!doc) return false;
   const checkTree = (el: Element): boolean => {
-    const labelledBy = el.getAttribute('aria-labelledby')?.trim();
+    const canExposeLabel = el.hasAttribute('data-field-inline') || !isSelfInvisible(el);
+    const labelledBy = canExposeLabel ? el.getAttribute('aria-labelledby')?.trim() : undefined;
     if (labelledBy) {
       for (const token of labelledBy.split(/\s+/)) {
         if (!token) continue;
@@ -804,7 +845,8 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
   const hasStaticContent = normalized.hasContent;
   const hasElement = hasStaticContent && containsElementNode(normalized.node);
   const effectiveId = id ?? ctx.resolvedDescriptionIds.get(slotId) ?? ctx.descriptionId;
-  const elementPresence = useRenderedElementPresence(hasStaticContent, hasElement, effectiveId);
+  const candidateSlotId = ctx.predictDescriptionId(slotId, id);
+  const elementPresence = useRenderedElementPresence(hasStaticContent, hasElement, candidateSlotId);
   const hasContent = elementPresence.present;
 
   useLayoutEffect(() => {
@@ -1122,7 +1164,8 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
   const hasStaticInline = normalizedInline.hasContent;
   const hasElement = hasStaticInline && containsElementNode(normalizedInline.node);
   const effectiveId = id ?? ctx.resolvedErrorIds.get(slotId) ?? ctx.errorId;
-  const inlinePresence = useRenderedElementPresence(hasStaticInline, hasElement, effectiveId);
+  const candidateSlotId = ctx.predictErrorId(slotId, id);
+  const inlinePresence = useRenderedElementPresence(hasStaticInline, hasElement, candidateSlotId);
   const hasInlineChildren = inlinePresence.present;
   const fallback = normalizeRenderableNode(ctx.error);
   const hasContent = hasInlineChildren || fallback.hasContent;
