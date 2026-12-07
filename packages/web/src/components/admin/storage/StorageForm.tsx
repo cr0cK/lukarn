@@ -13,7 +13,9 @@ import {
   type StorageDraft,
 } from '../../../lib/storageDraft';
 import { useT } from '../../../lib/i18n';
-import { Button, FormError, SelectField, TextField, type Notify } from '../ui';
+import { SettingSelectField, SettingTextField } from '../../FormControls';
+import { FormError } from '../../FormError';
+import { Button, toast } from '../../ui';
 import { LocalFields } from './LocalFields';
 import { S3Fields } from './S3Fields';
 import { WebdavFields } from './WebdavFields';
@@ -35,7 +37,6 @@ export function StorageForm({
   kinds,
   localRoot,
   onClose,
-  notify,
 }: {
   /** Absent means adding a connection. */
   connection?: StorageConnectionStatus;
@@ -43,7 +44,6 @@ export function StorageForm({
   /** What a local subpath is relative to, or `null` when the server declared none. */
   localRoot: string | null;
   onClose: () => void;
-  notify: Notify;
 }): ReactElement {
   const t = useT();
   const fieldId = useId();
@@ -83,7 +83,7 @@ export function StorageForm({
         { id: connection.id, body: { label: label.trim(), ...draftUpdate(draft, typed) } },
         {
           onSuccess: (saved) => {
-            notify({ tone: 'ok', text: t('storage.saved', saved.label) });
+            toast.success(t('storage.saved', saved.label));
             onClose();
           },
         },
@@ -104,7 +104,7 @@ export function StorageForm({
       },
       {
         onSuccess: (created) => {
-          notify({ tone: 'ok', text: t('storage.created', created.label) });
+          toast.success(t('storage.created', created.label));
           onClose();
         },
       },
@@ -119,7 +119,7 @@ export function StorageForm({
 
   return (
     <form onSubmit={submit} className="space-y-4 border-b border-ink-850 bg-ink-900/40 px-4 py-4">
-      <TextField
+      <SettingTextField
         id={`${fieldId}-label`}
         label={t('storage.label')}
         value={label}
@@ -133,7 +133,7 @@ export function StorageForm({
           by identifier, and a connection that changed backend under it would leave
           every one of its media addressed in a language the new one does not speak. */}
       {editing ? (
-        <TextField
+        <SettingTextField
           id={`${fieldId}-kind`}
           label={t('storage.kind')}
           value={`${t(KIND_LABELS[connection.kind])} · ${connection.id}`}
@@ -143,7 +143,7 @@ export function StorageForm({
           hint={t('storage.kindFixed')}
         />
       ) : (
-        <SelectField
+        <SettingSelectField
           id={`${fieldId}-kind`}
           label={t('storage.kind')}
           value={draft.kind}
@@ -174,10 +174,10 @@ export function StorageForm({
       <FormError message={serverError ? errorText(serverError, t('common.saveFailed')) : null} />
 
       <div className="flex justify-end gap-2">
-        <Button onClick={onClose} disabled={pending}>
+        <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={pending}>
           {t('common.cancel')}
         </Button>
-        <Button type="submit" variant="primary" disabled={pending}>
+        <Button type="submit" size="sm" disabled={pending}>
           {pending ? t('common.saving') : editing ? t('common.save') : t('storage.create')}
         </Button>
       </div>

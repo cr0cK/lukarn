@@ -19,10 +19,15 @@ import { MemoryRouter } from 'react-router-dom';
 /** Controllable `matchMedia` stub allowing tests to simulate viewport crossings across `md`. */
 function createMatchMediaController(initialPhone = false) {
   let phone = initialPhone;
+  let reducedMotion = false;
   const listeners = new Map<string, Set<(event: MediaQueryListEvent) => void>>();
 
   const matchMedia = (query: string): MediaQueryList => {
-    const matchesQuery = (): boolean => (query.includes('47.99rem') ? phone : false);
+    const matchesQuery = (): boolean => {
+      if (query.includes('47.99rem')) return phone;
+      if (query.includes('prefers-reduced-motion')) return reducedMotion;
+      return false;
+    };
 
     return {
       get matches() {
@@ -71,7 +76,11 @@ function createMatchMediaController(initialPhone = false) {
     }
   };
 
-  return { matchMedia, setPhone };
+  const setReducedMotion = (nextReduced: boolean): void => {
+    reducedMotion = nextReduced;
+  };
+
+  return { matchMedia, setPhone, setReducedMotion };
 }
 
 const mediaController = createMatchMediaController(false);
@@ -187,6 +196,11 @@ const {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
   EmptyState,
+  Field,
+  FieldControl,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
   IconButton,
   Input,
   PageHeader,
@@ -214,7 +228,8 @@ const {
   TooltipProvider,
   TooltipTrigger,
   toast,
-} = await import('../src/components/ui/next');
+} = await import('../src/components/ui');
+const { Sheet: GallerySheet } = await import('../src/components/Sheet');
 
 function Providers({ children }: { children: ReactNode }): ReactElement {
   return h(LocaleProvider, null, h(TooltipProvider, null, children));
@@ -224,6 +239,7 @@ afterEach(() => {
   cleanup();
   toast.dismiss();
   mediaController.setPhone(false);
+  mediaController.setReducedMotion(false);
   setActiveLocale('en');
   document.body.innerHTML = '';
 });
@@ -5240,8 +5256,8 @@ describe('UIS-P2 Tabs, PageHeader, and token hygiene', () => {
     assert.match(appSource, /<Toaster\s*\/>/);
   });
 
-  it('enforces zero zinc-*, zero light:*, and zero slash-opacity CSS variable modifiers in ui/next/', () => {
-    const nextDir = join(fileURLToPath(new URL('../src/components/ui/next', import.meta.url)));
+  it('enforces zero zinc-*, zero light:*, and zero slash-opacity CSS variable modifiers in ui/', () => {
+    const nextDir = join(fileURLToPath(new URL('../src/components/ui', import.meta.url)));
     const files = readdirSync(nextDir).filter(
       (file) => file.endsWith('.tsx') || file.endsWith('.ts'),
     );
@@ -5262,6 +5278,200 @@ describe('UIS-P2 Tabs, PageHeader, and token hygiene', () => {
         false,
         `${file} must not import external CSS bundles`,
       );
+    }
+  });
+});
+
+describe('UIS-P3 Sheet.tsx Escape precedence and reduced-motion settlement', () => {
+  const flushMicrotasks = async (): Promise<void> => {
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+
+  it('yields capture Escape while DropdownMenu is open and enforces menu -> sheet -> viewer precedence', async () => {
+    let viewerClosedCount = 0;
+    const onWindowKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') viewerClosedCount += 1;
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+
+    function Harness(): ReactElement {
+      const [stop, setStop] = useState(1);
+      const [menuOpen, setMenuOpen] = useState(true);
+      return h(
+        Providers,
+        null,
+        h(GallerySheet, {
+          stop,
+          onStopChange: setStop,
+          stops: [60, 200, 420],
+          layerFrom: 1,
+          label: 'Viewer controls',
+          children: h(
+            Fragment,
+            null,
+            h('div', { 'data-testid': 'sheet-stop' }, String(stop)),
+            h(
+              DropdownMenu,
+              { open: menuOpen, onOpenChange: setMenuOpen },
+              h(DropdownMenuTrigger, { asChild: true }, h('button', { type: 'button' }, 'Actions')),
+              h(
+                DropdownMenuContent,
+                null,
+                h(DropdownMenuItem, { onSelect: () => {} }, 'Copy link'),
+              ),
+            ),
+          ),
+        }),
+      );
+    }
+
+    try {
+      const view = render(h(Harness));
+      assert.ok(
+        document.body.querySelector('[role="menu"][data-state="open"]'),
+        'DropdownMenu must start open above Sheet',
+      );
+
+      // 1st Escape: closes menu only; Sheet remains at stop 1; viewer stays open.
+      document.dispatchEvent(
+        new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+      await flushMicrotasks();
+      assert.equal(
+        document.body.querySelector('[role="menu"][data-state="open"]'),
+        null,
+        '1st Escape must close DropdownMenu',
+      );
+      assert.equal(view.getByTestId('sheet-stop').textContent, '1');
+      assert.equal(viewerClosedCount, 0);
+
+      // 2nd Escape: closes Sheet (drops to stop 0), stops propagation so viewer stays open.
+      document.dispatchEvent(
+        new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+      await flushMicrotasks();
+      assert.equal(view.getByTestId('sheet-stop').textContent, '0');
+      assert.equal(viewerClosedCount, 0);
+
+      // 3rd Escape: reaches window listener to close viewer.
+      document.dispatchEvent(
+        new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+      await flushMicrotasks();
+      assert.equal(viewerClosedCount, 1);
+    } finally {
+      window.removeEventListener('keydown', onWindowKeyDown);
+    }
+  });
+
+  it('commits stop change immediately under prefers-reduced-motion: reduce', () => {
+    mediaController.setReducedMotion(true);
+    let currentStop = 1;
+
+    function Harness(): ReactElement {
+      const [stop, setStop] = useState(1);
+      return h(
+        Providers,
+        null,
+        h(GallerySheet, {
+          stop,
+          onStopChange: (next: number) => {
+            currentStop = next;
+            setStop(next);
+          },
+          stops: [60, 300],
+          label: 'Caption sheet',
+          children: h('div', null, 'Content'),
+        }),
+      );
+    }
+
+    render(h(Harness));
+    const dialog = document.body.querySelector('[role="dialog"][aria-label="Caption sheet"]');
+    assert.ok(dialog);
+    const grip = dialog.querySelector('button[aria-expanded="true"]') as HTMLButtonElement | null;
+    assert.ok(grip, 'Grip button must exist on expanded two-stop Sheet');
+    fireEvent.click(grip);
+
+    assert.equal(
+      currentStop,
+      0,
+      'Sheet must commit stop synchronously when prefers-reduced-motion is reduce',
+    );
+  });
+
+  it('does not loop overlay visibility sync when opening Select alongside FieldError and dynamic FieldDescription', async () => {
+    const view = render(
+      h(
+        Providers,
+        null,
+        h(
+          'form',
+          null,
+          h(
+            Field,
+            { id: 'storage-field' },
+            h(FieldLabel, null, 'Storage'),
+            h(
+              Select,
+              { defaultValue: 'drive' },
+              h(
+                FieldControl,
+                null,
+                h(SelectTrigger, { 'aria-label': 'Storage' }, h(SelectValue, null)),
+              ),
+              h(
+                SelectContent,
+                null,
+                h(SelectItem, { value: 'drive' }, 'Google Drive'),
+                h(SelectItem, { value: 'local' }, 'Photos on disk'),
+              ),
+            ),
+            h(FieldDescription, null, 'Reads from ', h('a', { href: '#add' }, 'Add storage')),
+          ),
+          h(
+            Field,
+            { id: 'folder-field', error: 'Enter the Drive folder.' },
+            h(FieldLabel, null, 'Folder'),
+            h(FieldControl, null, h(Input, { value: '', onChange: () => {} })),
+            h(FieldError, null),
+          ),
+        ),
+      ),
+    );
+
+    const trigger = view.getByRole('combobox', { name: 'Storage' });
+    const initialDescribedBy = trigger.getAttribute('aria-describedby');
+    assert.ok(initialDescribedBy, 'SelectTrigger should carry FieldDescription id');
+
+    let mutationsObserved = 0;
+    const observer = new dom.window.MutationObserver((records) => {
+      mutationsObserved += records.length;
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      childList: true,
+      subtree: true,
+    });
+
+    try {
+      fireEvent.keyDown(trigger, { key: 'Enter' });
+      await flushMicrotasks();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      assert.equal(trigger.getAttribute('data-state'), 'open', 'Select must open cleanly');
+      assert.equal(
+        trigger.getAttribute('aria-describedby'),
+        initialDescribedBy,
+        'Masking the background subtree must not strip FieldDescription aria-describedby',
+      );
+      assert.ok(
+        mutationsObserved < 250,
+        `Expected bounded DOM mutations on Select open, saw ${mutationsObserved}`,
+      );
+    } finally {
+      observer.disconnect();
     }
   });
 });

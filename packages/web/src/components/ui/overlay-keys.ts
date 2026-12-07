@@ -1007,6 +1007,7 @@ function releaseExternalAriaHidden(mutations: MutationRecord[]): boolean {
   let changed = false;
   const touched = new Set<Element>();
   const byTarget = new Map<Element, MutationRecord[]>();
+  const watchedAttrFirstOld = new Map<Element, Map<string, string | null>>();
 
   for (const mutation of mutations) {
     if (mutation.addedNodes.length > 0 || mutation.removedNodes.length > 0) {
@@ -1015,13 +1016,19 @@ function releaseExternalAriaHidden(mutations: MutationRecord[]): boolean {
     if (mutation.type === 'attributes' && mutation.target instanceof Element) {
       const attr = mutation.attributeName;
       if (
-        attr === 'aria-hidden' ||
         attr === 'role' ||
         attr === 'tabindex' ||
         attr === 'aria-live' ||
         attr === 'contenteditable'
       ) {
-        changed = true;
+        let attrMap = watchedAttrFirstOld.get(mutation.target);
+        if (!attrMap) {
+          attrMap = new Map();
+          watchedAttrFirstOld.set(mutation.target, attrMap);
+        }
+        if (!attrMap.has(attr)) {
+          attrMap.set(attr, mutation.oldValue);
+        }
       }
       if (attr === 'aria-hidden' || attr === 'data-aria-hidden') {
         touched.add(mutation.target);
@@ -1035,6 +1042,16 @@ function releaseExternalAriaHidden(mutations: MutationRecord[]): boolean {
     }
   }
 
+  for (const [el, attrMap] of watchedAttrFirstOld) {
+    for (const [attr, firstOldValue] of attrMap) {
+      if (el.getAttribute(attr) !== firstOldValue) {
+        changed = true;
+        break;
+      }
+    }
+    if (changed) break;
+  }
+
   for (const el of touched) {
     const list = byTarget.get(el)!;
     const ariaRecords = list.filter((m) => m.attributeName === 'aria-hidden');
@@ -1042,7 +1059,11 @@ function releaseExternalAriaHidden(mutations: MutationRecord[]): boolean {
 
     const liveAria = el.getAttribute('aria-hidden');
     const liveDataAria = el.getAttribute('data-aria-hidden');
-    let appOwned = appOwnedAriaHiddenEls.has(el);
+    const hadAppOwned = appOwnedAriaHiddenEls.has(el);
+    const hadUisHidden = el.getAttribute('data-uis-hidden') === 'true';
+    const firstAriaOld = ariaRecords[0]!.oldValue;
+    const dataAriaRecords = list.filter((m) => m.attributeName === 'data-aria-hidden');
+    let appOwned = hadAppOwned;
 
     for (let i = 0; i < ariaRecords.length; i += 1) {
       const rec = ariaRecords[i]!;
@@ -1078,6 +1099,15 @@ function releaseExternalAriaHidden(mutations: MutationRecord[]): boolean {
       appOwnedAriaHiddenEls.add(el);
     } else {
       appOwnedAriaHiddenEls.delete(el);
+    }
+
+    if (
+      appOwned !== hadAppOwned ||
+      (hadUisHidden && appOwned) ||
+      liveAria !== firstAriaOld ||
+      (dataAriaRecords.length > 0 && liveDataAria !== dataAriaRecords[0]!.oldValue)
+    ) {
+      changed = true;
     }
   }
   return changed;

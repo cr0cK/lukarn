@@ -91,6 +91,35 @@ test.describe('The viewer, on a phone', () => {
     await expect(sheet.getByRole('tabpanel')).toContainText('No comments');
   });
 
+  test('Escape unwinds viewer overlays one layer at a time (menu -> sheet -> viewer)', async ({
+    page,
+  }) => {
+    const open = viewer(page);
+    await open.locator('img').last().click();
+
+    const sheet = page.getByRole('dialog', { name: 'Information and comments' });
+    await expect(sheet).toBeVisible();
+
+    await sheet.getByRole('tab', { name: 'Info' }).click();
+    await expect(sheet.getByRole('tabpanel')).toContainText('Camera');
+
+    await sheet.getByRole('button', { name: 'Photo actions' }).click();
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(sheet.getByRole('tabpanel')).toBeVisible();
+    await expect(open).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(sheet.getByRole('tabpanel')).toBeHidden();
+    await expect(open).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(open).toBeHidden();
+  });
+
   test('a pinch asks the server for the 4096 px render', async ({ page }) => {
     // Asserted on the request, not on a transform: the claim is that the gesture
     // fetches pixels that were never on screen, where the browser's own page zoom

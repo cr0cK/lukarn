@@ -9,8 +9,10 @@ import { errorText } from '../../api/client';
 import { useVisits } from '../../api/hooks';
 import { formatDate, formatDateTime, formatRelative } from '../../lib/format';
 import { useT, type Translate } from '../../lib/i18n';
+import { FormError } from '../FormError';
 import { Spinner } from '../Spinner';
-import { Button, FormError, ROW_CLASS, Section } from './ui';
+import { Badge, Button } from '../ui';
+import { AdminSectionCard, ROW_CLASS } from './layout';
 
 /**
  * The stored label is the technical term; the displayed one is ordinary usage.
@@ -62,17 +64,14 @@ function LigneVisiteur({ visiteur }: { visiteur: VisitorRow }): ReactElement {
         <p className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium text-ink-100">
           <span className="truncate">{visiteur.username}</span>
           {visiteur.admin && (
-            <span className="shrink-0 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-normal text-accent">
+            <Badge variant="default" className="shrink-0 bg-primary-soft text-primary font-normal">
               {t('visits.administrator')}
-            </span>
+            </Badge>
           )}
           {visiteur.devices.map((appareil) => (
-            <span
-              key={appareil}
-              className="shrink-0 rounded-full bg-tint px-2 py-0.5 text-xs font-normal text-ink-300"
-            >
+            <Badge key={appareil} variant="secondary" className="shrink-0 font-normal">
               {t(APPAREILS[appareil])}
-            </span>
+            </Badge>
           ))}
         </p>
         <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -142,9 +141,10 @@ export function VisitsSection(): ReactElement {
       {VISIT_WINDOWS.map((valeur) => (
         <Button
           key={valeur}
-          variant={valeur === days ? 'primary' : 'default'}
+          variant={valeur === days ? 'primary' : 'outline'}
+          size="sm"
           onClick={() => setDays(valeur)}
-          ariaLabel={t('visits.lastDays', valeur)}
+          aria-label={t('visits.lastDays', valeur)}
         >
           {t('visits.days', valeur)}
         </Button>
@@ -154,27 +154,27 @@ export function VisitsSection(): ReactElement {
 
   if (error) {
     return (
-      <Section title={t('visits.title')} action={fenetre}>
+      <AdminSectionCard title={t('visits.title')} action={fenetre}>
         <div className="px-4 py-4">
           <FormError message={errorText(error, t('visits.loadFailed'))} />
         </div>
-      </Section>
+      </AdminSectionCard>
     );
   }
 
   if (isPending) {
     return (
-      <Section title={t('visits.title')} action={fenetre}>
+      <AdminSectionCard title={t('visits.title')} action={fenetre}>
         <div className="px-4 py-6">
           <Spinner label={t('visits.loading')} />
         </div>
-      </Section>
+      </AdminSectionCard>
     );
   }
 
   return (
     <>
-      <Section
+      <AdminSectionCard
         title={t('visits.who')}
         description={t('visits.whoDescription', formatDate(`${data.since}T00:00:00.000Z`, t))}
         action={fenetre}
@@ -186,15 +186,18 @@ export function VisitsSection(): ReactElement {
             <LigneVisiteur key={visiteur.username} visiteur={visiteur} />
           ))
         )}
-      </Section>
+      </AdminSectionCard>
 
-      <Section title={t('visits.whichAlbums')} description={t('visits.whichAlbumsDescription')}>
+      <AdminSectionCard
+        title={t('visits.whichAlbums')}
+        description={t('visits.whichAlbumsDescription')}
+      >
         {data.albums.length === 0 ? (
           <p className="px-4 py-6 text-sm text-ink-400">{t('visits.noAlbum')}</p>
         ) : (
           data.albums.map((album) => <LigneAlbum key={album.albumId} album={album} />)
         )}
-      </Section>
+      </AdminSectionCard>
     </>
   );
 }

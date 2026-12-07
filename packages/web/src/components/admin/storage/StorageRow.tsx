@@ -6,7 +6,8 @@ import { useDisconnectStorage, useTestStorage } from '../../../api/hooks';
 import { formatRelative } from '../../../lib/format';
 import { useT } from '../../../lib/i18n';
 import { KIND_LABELS } from '../../../lib/storageDraft';
-import { Button, ROW_ACTIONS_CLASS, ROW_CLASS, type Notify } from '../ui';
+import { Button, toast } from '../../ui';
+import { ROW_ACTIONS_CLASS, ROW_CLASS } from '../layout';
 
 /**
  * One connection: its state, and the controls its kind of **authorisation** allows.
@@ -19,13 +20,11 @@ import { Button, ROW_ACTIONS_CLASS, ROW_CLASS, type Notify } from '../ui';
 export function StorageRow({
   connection,
   oauthConfigured,
-  notify,
   onEdit,
   onDelete,
 }: {
   connection: StorageConnectionStatus;
   oauthConfigured: boolean;
-  notify: Notify;
   onEdit: () => void;
   onDelete: () => void;
 }): ReactElement {
@@ -41,20 +40,19 @@ export function StorageRow({
     onSuccess: ({ url }) => {
       window.location.href = url;
     },
-    onError: (error) =>
-      notify({ tone: 'error', text: errorText(error, t('storage.connectFailed')) }),
+    onError: (error) => toast.error(errorText(error, t('storage.connectFailed'))),
   });
 
   const runTest = (): void => {
     test.mutate(connection.id, {
-      onSuccess: (probe) =>
-        notify(
-          probe.ok
-            ? { tone: 'ok', text: t('storage.testOk', probe.account ?? connection.label) }
-            : { tone: 'error', text: probe.error ?? t('storage.testFailed') },
-        ),
-      onError: (error) =>
-        notify({ tone: 'error', text: errorText(error, t('storage.testFailed')) }),
+      onSuccess: (probe) => {
+        if (probe.ok) {
+          toast.success(t('storage.testOk', probe.account ?? connection.label));
+        } else {
+          toast.error(probe.error ?? t('storage.testFailed'));
+        }
+      },
+      onError: (error) => toast.error(errorText(error, t('storage.testFailed'))),
     });
   };
 
@@ -77,13 +75,13 @@ export function StorageRow({
         {/* The state line answers the only question this screen is opened with:
             can this storage serve anything, and if not what has to be done. */}
         {connection.authorization === 'consent' && !oauthConfigured ? (
-          <p className="mt-1 text-sm text-amber-300">
+          <p className="mt-1 text-sm text-warning-text">
             {t('storage.notConfigured')} <code>.env</code>
             {t('storage.notConfiguredEnd')}
           </p>
         ) : connection.revokedAt ? (
           <>
-            <p className="mt-1 text-sm text-red-300">
+            <p className="mt-1 text-sm text-destructive-text">
               {t('storage.revoked')}
               {connection.account ? ` ${t('storage.revokedFor', connection.account)}` : ''} —{' '}
               {formatRelative(connection.revokedAt, t)}
@@ -112,23 +110,26 @@ export function StorageRow({
       </div>
 
       <div className={ROW_ACTIONS_CLASS}>
-        <Button onClick={runTest} disabled={test.isPending}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={runTest}
+          disabled={test.isPending}
+        >
           {test.isPending ? t('storage.testing') : t('storage.test')}
         </Button>
 
         {connection.authorization === 'consent' &&
           (connection.connected ? (
             <Button
-              variant="danger"
+              type="button"
+              variant="destructive"
+              size="sm"
               onClick={() =>
                 disconnect.mutate(connection.id, {
-                  onSuccess: () =>
-                    notify({ tone: 'ok', text: t('storage.disconnected', connection.label) }),
-                  onError: (error) =>
-                    notify({
-                      tone: 'error',
-                      text: errorText(error, t('storage.disconnectFailed')),
-                    }),
+                  onSuccess: () => toast.success(t('storage.disconnected', connection.label)),
+                  onError: (error) => toast.error(errorText(error, t('storage.disconnectFailed'))),
                 })
               }
               disabled={disconnect.isPending}
@@ -137,7 +138,8 @@ export function StorageRow({
             </Button>
           ) : (
             <Button
-              variant="primary"
+              type="button"
+              size="sm"
               onClick={() => connect.mutate()}
               disabled={!oauthConfigured || connect.isPending}
             >
@@ -147,14 +149,22 @@ export function StorageRow({
 
         {/* A corrected endpoint or a rotated key is an edit, not a deletion followed
             by a recreation — which the albums reading this connection forbid anyway. */}
-        <Button onClick={onEdit} ariaLabel={t('storage.editOne', connection.label)}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={onEdit}
+          aria-label={t('storage.editOne', connection.label)}
+        >
           {t('storage.edit')}
         </Button>
 
         <Button
-          variant="danger"
+          type="button"
+          variant="destructive"
+          size="sm"
           onClick={onDelete}
-          ariaLabel={t('storage.deleteOne', connection.label)}
+          aria-label={t('storage.deleteOne', connection.label)}
         >
           {t('storage.delete')}
         </Button>

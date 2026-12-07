@@ -1,7 +1,9 @@
 import {
   LOGO_MAX_BYTES,
   derivePalette,
+  deriveUisPalette,
   paletteProperties,
+  uisPaletteProperties,
   type AppSettings,
   type UpdateSettingsRequest,
 } from '@lukarn/shared';
@@ -17,9 +19,13 @@ import {
 import { validateInstanceName, validatePrimaryColor } from '../../lib/adminForm';
 import { applyInstanceName, applyPalette, logoChanged } from '../../lib/branding';
 import { useT } from '../../lib/i18n';
+import { useTheme } from '../../lib/theme';
 import { Brand } from '../Brand';
+import { SettingTextField } from '../FormControls';
+import { FormError } from '../FormError';
 import { Spinner } from '../Spinner';
-import { Button, FormError, Section, TextField, type Notify } from './ui';
+import { Button, toast } from '../ui';
+import { AdminSectionCard } from './layout';
 
 /**
  * "Identity": the name, the colour and the mark a visitor meets.
@@ -29,12 +35,12 @@ import { Button, FormError, Section, TextField, type Notify } from './ui';
  * instance does; it changes what it looks like, and the person renaming their
  * gallery is not the person raising a cache limit.
  */
-export function IdentitySection({ notify }: { notify: Notify }): ReactElement {
+export function IdentitySection(): ReactElement {
   const t = useT();
   const { data: settings, isPending, error } = useSettings();
 
   return (
-    <Section title={t('brand.title')} description={t('brand.description')}>
+    <AdminSectionCard title={t('brand.title')} description={t('brand.description')}>
       {isPending && (
         <div className="px-4 py-6">
           <Spinner label={t('settings.loading')} />
@@ -47,20 +53,15 @@ export function IdentitySection({ notify }: { notify: Notify }): ReactElement {
         </div>
       )}
 
-      {settings && <IdentityForm settings={settings} notify={notify} />}
-    </Section>
+      {settings && <IdentityForm settings={settings} />}
+    </AdminSectionCard>
   );
 }
 
 /** Mounted only once settings load, like `SettingsForm`: no invented starting values. */
-function IdentityForm({
-  settings,
-  notify,
-}: {
-  settings: AppSettings;
-  notify: Notify;
-}): ReactElement {
+function IdentityForm({ settings }: { settings: AppSettings }): ReactElement {
   const t = useT();
+  const theme = useTheme();
   const save = useUpdateSettings();
   const upload = useUploadLogo();
   const reset = useResetLogo();
@@ -78,8 +79,14 @@ function IdentityForm({
   const busy = save.isPending || upload.isPending || reset.isPending;
 
   // The preview is computed from the same shared function the server uses, so what
-  // it shows is what a reload would show — not an approximation of it.
-  const preview = paletteProperties(derivePalette(colorError ? settings.primaryColor : color));
+  // it shows is what a reload would show — not an approximation of it. Re-applying
+  // the active theme class alongside `uisPaletteProperties` ensures `--color-ring`
+  // inside the preview tracks the preview swatch instead of inheriting from `<html>`.
+  const activeColor = colorError ? settings.primaryColor : color;
+  const preview = {
+    ...paletteProperties(derivePalette(activeColor)),
+    ...uisPaletteProperties(deriveUisPalette(activeColor)),
+  } as CSSProperties;
 
   const submit = (event: FormEvent): void => {
     event.preventDefault();
@@ -106,7 +113,7 @@ function IdentityForm({
         // already on screen. Without this, every button turns and the logo beside
         // them stays the old colour — the one place the change is most visible.
         if (body.primaryColor) logoChanged();
-        notify({ tone: 'ok', text: t('brand.saved') });
+        toast.success(t('brand.saved'));
       },
     });
   };
@@ -125,7 +132,7 @@ function IdentityForm({
       return;
     }
     setFileError(null);
-    upload.mutate(file, { onSuccess: () => notify({ tone: 'ok', text: t('brand.logoSaved') }) });
+    upload.mutate(file, { onSuccess: () => toast.success(t('brand.logoSaved')) });
   };
 
   const revert = (): void => {
@@ -136,7 +143,7 @@ function IdentityForm({
 
   return (
     <form onSubmit={submit} className="space-y-5 px-4 py-4">
-      <TextField
+      <SettingTextField
         id="brand-name"
         label={t('brand.name')}
         value={name}
@@ -158,7 +165,7 @@ function IdentityForm({
               the form that did not line up. */}
           <div className="flex items-end gap-3">
             <div className="min-w-0 flex-1">
-              <TextField
+              <SettingTextField
                 id="brand-color"
                 label={t('brand.color')}
                 value={color}
@@ -182,14 +189,15 @@ function IdentityForm({
         <div>
           <p className="mb-1.5 text-sm text-ink-300">{t('brand.preview')}</p>
           <div
-            style={preview as CSSProperties}
-            className="flex items-center gap-3 rounded-lg border border-ink-700 bg-ink-850 px-3 py-2.5"
+            data-slot="brand-preview"
+            style={preview}
+            className={`${theme === 'light' ? 'theme-light' : 'theme-dark'} flex items-center gap-3 rounded-lg border border-border bg-surface-elevated px-3 py-2.5`}
           >
-            <span className="size-5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-            <span className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink">
+            <span className="size-5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+            <span className="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground">
               {t('common.save')}
             </span>
-            <span className="min-w-0 truncate rounded-lg bg-accent-soft px-3 py-1.5 text-sm text-ink-200">
+            <span className="min-w-0 truncate rounded-lg bg-primary-soft px-3 py-1.5 text-sm text-foreground">
               {t('brand.previewHover')}
             </span>
           </div>
@@ -208,16 +216,18 @@ function IdentityForm({
             {t(status?.logoCustom ? 'brand.logoCustom' : 'brand.logoBuiltIn')}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={chooseFile} disabled={busy}>
+            <Button type="button" variant="outline" size="sm" onClick={chooseFile} disabled={busy}>
               {t(status?.logoCustom ? 'brand.logoReplace' : 'brand.logoChoose')}
             </Button>
             {status?.logoCustom && (
               <Button
+                type="button"
                 variant="ghost"
+                size="sm"
                 disabled={busy}
                 onClick={() =>
                   reset.mutate(undefined, {
-                    onSuccess: () => notify({ tone: 'ok', text: t('brand.logoRemoved') }),
+                    onSuccess: () => toast.success(t('brand.logoRemoved')),
                   })
                 }
               >
@@ -253,10 +263,16 @@ function IdentityForm({
       <FormError message={save.error ? errorText(save.error, t('common.saveFailed')) : null} />
 
       <div className="flex justify-end gap-2">
-        <Button onClick={revert} disabled={!dirty || busy}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={revert}
+          disabled={!dirty || busy}
+        >
           {t('common.cancel')}
         </Button>
-        <Button type="submit" variant="primary" disabled={!dirty || busy}>
+        <Button type="submit" size="sm" disabled={!dirty || busy}>
           {t(save.isPending ? 'common.saving' : 'common.save')}
         </Button>
       </div>

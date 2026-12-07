@@ -1,30 +1,25 @@
 import { isLocale, type AdminAlbum, type Locale } from '@lukarn/shared';
-import { type FormEvent, type ReactElement, useId, useRef, useState } from 'react';
+import { type FormEvent, type ReactElement, useState } from 'react';
 import { errorText } from '../../api/client';
 import { useInviteMember } from '../../api/hooks';
 import { validateEmail } from '../../lib/adminForm';
-import { useT } from '../../lib/i18n';
+import { localeOptions, useT } from '../../lib/i18n';
+import { SettingSelectField, SettingTextField } from '../FormControls';
+import { FormError } from '../FormError';
+import { Button, Checkbox, ResponsiveDialog, toast } from '../ui';
 import { InviteLinkModal } from './InviteLinkModal';
-import { Button, FormError, SelectField, TextField, localeOptions, type Notify } from './ui';
 
 interface InviteMemberModalProps {
   albums: AdminAlbum[];
   onClose: () => void;
-  notify: Notify;
 }
 
 /**
  * Modal dialog for inviting a member without a password.
  * Captures email, optional display name, album access list, and preferred language.
  */
-export function InviteMemberModal({
-  albums,
-  onClose,
-  notify,
-}: InviteMemberModalProps): ReactElement {
+export function InviteMemberModal({ albums, onClose }: InviteMemberModalProps): ReactElement {
   const t = useT();
-  const titleId = useId();
-  const panelRef = useRef<HTMLDivElement>(null);
   const invite = useInviteMember();
 
   const [email, setEmail] = useState('');
@@ -69,10 +64,7 @@ export function InviteMemberModal({
           if (result.inviteUrl) {
             setOfflineUrl(result.inviteUrl);
           } else {
-            notify({
-              tone: 'ok',
-              text: t('adminUsers.memberInvited', email.trim()),
-            });
+            toast.success(t('adminUsers.memberInvited', email.trim()));
             onClose();
           }
         },
@@ -81,58 +73,26 @@ export function InviteMemberModal({
   };
 
   if (offlineUrl) {
-    return <InviteLinkModal inviteUrl={offlineUrl} onClose={onClose} notify={notify} />;
+    return <InviteLinkModal inviteUrl={offlineUrl} onClose={onClose} />;
   }
 
   return (
-    <div
-      role="presentation"
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') onClose();
+    <ResponsiveDialog
+      open
+      onClose={() => {
+        if (!invite.isPending) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      title={t('adminUsers.inviteMemberTitle')}
+      description={t('adminUsers.inviteMemberExplain')}
+      maxWidthClass="md:max-w-lg"
     >
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-xl border border-ink-700 bg-ink-850 p-6 shadow-2xl outline-none"
-      >
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h2 id={titleId} className="text-base font-medium text-ink-100">
-              {t('adminUsers.inviteMemberTitle')}
-            </h2>
-            <p className="mt-1 text-xs text-ink-400">{t('adminUsers.inviteMemberExplain')}</p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t('common.cancel')}
-            className="rounded-lg p-1 text-ink-400 hover:bg-ink-800 hover:text-ink-100"
-          >
-            <svg
-              className="size-5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <path d="M18 6 6 18M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-
+      <div className="space-y-4">
         {invite.error && (
-          <div className="mt-4">
-            <FormError message={errorText(invite.error, t('adminUsers.inviteFailed'))} />
-          </div>
+          <FormError message={errorText(invite.error, t('adminUsers.inviteFailed'))} />
         )}
 
-        <form onSubmit={submit} className="mt-4 flex-1 overflow-y-auto space-y-4 pr-1">
-          <TextField
+        <form onSubmit={submit} className="space-y-4">
+          <SettingTextField
             id="member-email"
             label={t('adminUsers.memberEmail')}
             type="email"
@@ -144,7 +104,7 @@ export function InviteMemberModal({
             error={touched ? emailError : null}
           />
 
-          <TextField
+          <SettingTextField
             id="member-display-name"
             label={t('adminUsers.memberDisplayName')}
             value={displayName}
@@ -153,7 +113,7 @@ export function InviteMemberModal({
             placeholder={t('adminUsers.memberDisplayNamePlaceholder')}
           />
 
-          <SelectField
+          <SettingSelectField
             id="member-locale"
             label={t('userForm.locale')}
             value={locale}
@@ -196,13 +156,11 @@ export function InviteMemberModal({
                   return (
                     <label
                       key={album.id}
-                      className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-ink-800"
+                      className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-tint"
                     >
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={checked}
-                        onChange={(e) => toggleAlbum(album.id, e.target.checked)}
-                        className="rounded border-ink-600 text-accent focus:ring-accent"
+                        onCheckedChange={(state) => toggleAlbum(album.id, Boolean(state))}
                       />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-medium text-ink-200">{album.title}</p>
@@ -217,16 +175,22 @@ export function InviteMemberModal({
             )}
           </div>
 
-          <div className="mt-6 flex justify-end gap-2 pt-2 border-t border-ink-800">
-            <Button onClick={onClose} disabled={invite.isPending}>
+          <div className="flex justify-end gap-2 border-t border-ink-800 pt-3">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onClose}
+              disabled={invite.isPending}
+            >
               {t('common.cancel')}
             </Button>
-            <Button variant="primary" type="submit" disabled={invite.isPending}>
+            <Button type="submit" size="sm" disabled={invite.isPending}>
               {invite.isPending ? t('common.sending') : t('adminUsers.sendMemberInvite')}
             </Button>
           </div>
         </form>
       </div>
-    </div>
+    </ResponsiveDialog>
   );
 }

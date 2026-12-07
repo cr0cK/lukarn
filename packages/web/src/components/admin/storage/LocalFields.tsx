@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import type { LocalDraft } from '../../../lib/storageDraft';
 import { useT } from '../../../lib/i18n';
-import { TextField } from '../ui';
+import { SettingTextField } from '../../FormControls';
 
 /**
  * Which folder **under `STORAGE_LOCAL_ROOT`** this connection reads.
@@ -34,7 +34,7 @@ export function LocalFields({
   const t = useT();
 
   return (
-    <TextField
+    <SettingTextField
       id={`${fieldId}-path`}
       label={t('storage.path')}
       value={draft.path}

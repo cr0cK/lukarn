@@ -41,7 +41,7 @@ test.describe('Settings, on a phone', () => {
 
     await row.click();
     await expect(row).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByRole('combobox', { name: 'Language' })).toHaveValue('en');
+    await expect(page.getByRole('combobox', { name: 'Language' })).toHaveText('English');
   });
 
   test('choosing a language changes the interface and what the page says it is', async ({
@@ -50,7 +50,8 @@ test.describe('Settings, on a phone', () => {
     await page.goto('/settings');
 
     await page.getByRole('button', { name: /^Language/ }).click();
-    await page.getByRole('combobox', { name: 'Language' }).selectOption('fr');
+    await page.getByRole('combobox', { name: 'Language' }).click();
+    await page.getByRole('option', { name: 'Français' }).click();
 
     await expect(page.locator('header').first()).toContainText('Réglages');
     // Not decoration: `lang` decides hyphenation and how the page is read aloud,
@@ -72,7 +73,8 @@ test.describe('Settings, on a phone', () => {
     // chosen, so that is what the row shows.
     await expect(row).toContainText('Dark');
     await row.click();
-    await page.getByRole('combobox', { name: 'Theme' }).selectOption('light');
+    await page.getByRole('combobox', { name: 'Theme' }).click();
+    await page.getByRole('option', { name: 'Light' }).click();
 
     // The class is the whole mechanism: `styles.css` binds `--color-ink-*` to
     // the ramp it names, and four hundred class names in the application follow
@@ -100,7 +102,8 @@ test.describe('Settings, on a phone', () => {
     await page.getByRole('button', { name: /^Theme/ }).click();
     await expect(page.getByText('Following your device until you choose here.')).toBeVisible();
 
-    await page.getByRole('combobox', { name: 'Theme' }).selectOption('dark');
+    await page.getByRole('combobox', { name: 'Theme' }).click();
+    await page.getByRole('option', { name: 'Dark' }).click();
 
     // A phone that turns itself dark at night must not undo the decision every
     // evening: once made, the choice outranks the device, which still says light.
@@ -124,10 +127,22 @@ test.describe('Settings, on a phone', () => {
 
     // A photograph is judged against what surrounds it, so the ground it sits on
     // is the one surface that does not follow the reader (D260815d).
-    await expect(viewer.locator('.theme-dark').first()).toHaveCSS(
-      'background-color',
-      'rgb(8, 8, 10)',
-    );
+    const darkStage = viewer.locator('.theme-dark').first();
+    await expect(darkStage).toHaveCSS('background-color', 'rgb(8, 8, 10)');
+    const rings = await darkStage.evaluate((el) => {
+      const rootStyle = getComputedStyle(document.documentElement);
+      const stageStyle = getComputedStyle(el);
+      return {
+        rootRing: rootStyle.getPropertyValue('--color-ring').trim(),
+        expectedLightRing: rootStyle.getPropertyValue('--color-accent-ring-light').trim(),
+        stageRing: stageStyle.getPropertyValue('--color-ring').trim(),
+        expectedDarkRing: stageStyle.getPropertyValue('--color-accent-ring-dark').trim(),
+      };
+    });
+    expect(rings.rootRing).not.toBe('');
+    expect(rings.stageRing).not.toBe('');
+    expect(rings.rootRing).toBe(rings.expectedLightRing);
+    expect(rings.stageRing).toBe(rings.expectedDarkRing);
 
     // Everything else in the viewer is chrome and turns with the application.
     // The sheet is the case that had to be got right: it renders through a
@@ -146,5 +161,45 @@ test.describe('Settings, on a phone', () => {
   }) => {
     await page.goto('/settings');
     await expect(page.getByRole('heading', { name: 'Profile & Notifications' })).toHaveCount(0);
+  });
+
+  test('nested IdentitySection preview recomputes --color-ring and phone inputs keep >= 16px font size', async ({
+    page,
+  }) => {
+    await page.goto('/admin/identity');
+    const preview = page.locator('[data-slot="brand-preview"]');
+    await expect(preview).toBeVisible();
+
+    const initialRings = await preview.evaluate((el) => ({
+      rootRing: getComputedStyle(document.documentElement).getPropertyValue('--color-ring').trim(),
+      previewRing: getComputedStyle(el).getPropertyValue('--color-ring').trim(),
+    }));
+    expect(initialRings.previewRing).not.toBe('');
+
+    const colorRow = page.getByRole('button', { name: /^Primary colour/ });
+    await colorRow.click();
+    await page.locator('#brand-color').fill('#1e3a8a');
+
+    const updatedRings = await preview.evaluate((el) => ({
+      rootRing: getComputedStyle(document.documentElement).getPropertyValue('--color-ring').trim(),
+      previewRing: getComputedStyle(el).getPropertyValue('--color-ring').trim(),
+    }));
+    expect(updatedRings.previewRing).not.toBe('');
+    expect(updatedRings.previewRing).not.toBe(updatedRings.rootRing);
+
+    await page.goto('/admin/server');
+    await page.getByRole('button', { name: /^Sync interval \(minutes\)/ }).click();
+    const settingInputFont = await page
+      .locator('#settings-interval')
+      .evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
+    expect(settingInputFont).toBeGreaterThanOrEqual(16);
+
+    await page.goto(`/album/${ALBUMS.day.id}`);
+    await page.getByRole('button', { name: 'Album actions' }).click();
+    await page.getByRole('menuitem', { name: 'Edit the album description' }).click();
+    const inlineEditorFont = await page
+      .getByRole('textbox', { name: 'Album description' })
+      .evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
+    expect(inlineEditorFont).toBeGreaterThanOrEqual(16);
   });
 });

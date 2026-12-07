@@ -50,6 +50,10 @@ async function synced(page: Page, album: { title: string }, label: string): Prom
 
   // Disabled while the pass runs, enabled again when it returns.
   await expect(button).toBeEnabled({ timeout: 60_000 });
+  const toastClose = page.locator('[data-slot="toast"] button');
+  if ((await toastClose.count()) > 0) {
+    await toastClose.first().click();
+  }
   await expect(page.locator('main')).toContainText(`${PHOTO_COUNT} items · ${label}`, {
     timeout: 60_000,
   });

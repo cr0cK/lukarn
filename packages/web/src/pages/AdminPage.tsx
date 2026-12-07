@@ -1,12 +1,13 @@
 import type { AdminAlbum } from '@lukarn/shared';
-import { type ReactElement, useState } from 'react';
+import { MoreVertical } from 'lucide-react';
+import { type ReactElement, useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { errorText } from '../api/client';
 import { useAdminAlbums, useAdminStatus } from '../api/hooks';
 import { BottomTabs } from '../components/BottomTabs';
 import { CommentsFeed, useActivityFeed } from '../components/CommentsFeed';
+import { FormError } from '../components/FormError';
 import { Spinner } from '../components/Spinner';
-import { ActionMenu } from '../components/ActionMenu';
 import { useT } from '../lib/i18n';
 import { PHONE_QUERY, useMediaQuery } from '../lib/useMediaQuery';
 import { TopBar } from '../components/TopBar';
@@ -26,8 +27,16 @@ import { MaintenanceSection } from '../components/admin/MaintenanceSection';
 import { SettingsSection } from '../components/admin/SettingsSection';
 import { UsersSection } from '../components/admin/UsersSection';
 import { VisitsSection } from '../components/admin/VisitsSection';
+import { AdminSectionCard } from '../components/admin/layout';
 import { PoweredBy } from '../components/PoweredBy';
-import { FormError, Section, type Notice } from '../components/admin/ui';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  IconButton,
+  toast,
+} from '../components/ui';
 
 export default function AdminPage(): ReactElement {
   const t = useT();
@@ -36,7 +45,7 @@ export default function AdminPage(): ReactElement {
   const status = useAdminStatus();
   const albums = useAdminAlbums();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [sectionMenuOpen, setSectionMenuOpen] = useState(false);
   // Administration also carries the tab bar on a phone, and a tab that does
   // nothing on one page is exactly the irregularity these tabs remove. The
   // drawer is global anyway — its scope is `null`, every album the account sees.
@@ -44,14 +53,23 @@ export default function AdminPage(): ReactElement {
   const phone = useMediaQuery(PHONE_QUERY);
 
   const oauthResult = searchParams.get('oauth');
-  const retourOauth = oauthResult ? OAUTH_MESSAGES[oauthResult] : undefined;
-  const message: Notice | null =
-    notice ?? (retourOauth ? { tone: retourOauth.tone, text: t(retourOauth.text) } : null);
-
-  const dismiss = (): void => {
-    setNotice(null);
-    if (oauthResult) setSearchParams({}, { replace: true });
-  };
+  const handledOauthRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!oauthResult) {
+      handledOauthRef.current = null;
+      return;
+    }
+    if (handledOauthRef.current === oauthResult) return;
+    handledOauthRef.current = oauthResult;
+    const entry = OAUTH_MESSAGES[oauthResult];
+    if (entry) {
+      if (entry.tone === 'ok') toast.success(t(entry.text));
+      else toast.error(t(entry.text));
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('oauth');
+    setSearchParams(next, { replace: true });
+  }, [oauthResult, searchParams, setSearchParams, t]);
 
   // Two sections await the same album list: neither account assignment nor sync
   // status can appear before it is known, or they would wrongly announce "no albums".
@@ -70,16 +88,16 @@ export default function AdminPage(): ReactElement {
     switch (courante) {
       case 'albums':
         return avecAlbums((liste) => (
-          <AlbumsSection albums={liste} storage={status.data?.storage ?? []} notify={setNotice} />
+          <AlbumsSection albums={liste} storage={status.data?.storage ?? []} />
         ));
       case 'accounts':
-        return avecAlbums((liste) => <UsersSection albums={liste} notify={setNotice} />);
+        return avecAlbums((liste) => <UsersSection albums={liste} />);
       case 'shares':
-        return avecAlbums((liste) => <SharesSection albums={liste} notify={setNotice} />);
+        return avecAlbums((liste) => <SharesSection albums={liste} />);
       case 'comments':
-        return <CommentsSection notify={setNotice} />;
+        return <CommentsSection />;
       case 'identity':
-        return <IdentitySection notify={setNotice} />;
+        return <IdentitySection />;
       case 'storage':
         return (
           <>
@@ -87,7 +105,7 @@ export default function AdminPage(): ReactElement {
             {status.error && (
               <FormError message={errorText(status.error, t('admin.statusFailed'))} />
             )}
-            {status.data && <StorageSection status={status.data} notify={setNotice} />}
+            {status.data && <StorageSection status={status.data} />}
           </>
         );
       case 'server':
@@ -99,16 +117,16 @@ export default function AdminPage(): ReactElement {
             {status.error && (
               <FormError message={errorText(status.error, t('admin.statusFailed'))} />
             )}
-            <SettingsSection notify={setNotice} />
-            {status.data && <MaintenanceSection status={status.data} notify={setNotice} />}
+            <SettingsSection />
+            {status.data && <MaintenanceSection status={status.data} />}
             {/* Last, and its own section: whoever operates the instance is here,
                 not in the account menu, and an available release is the one thing
                 on this page that comes from outside the machine. */}
-            <Section title={t('version.title')}>
+            <AdminSectionCard title={t('version.title')}>
               <div className="px-4 py-4">
                 <PoweredBy />
               </div>
-            </Section>
+            </AdminSectionCard>
           </>
         );
       case 'visits':
@@ -143,16 +161,28 @@ export default function AdminPage(): ReactElement {
         backTo={phone && !root ? '/admin' : '/'}
         menu={
           phone && !root ? (
-            <ActionMenu
-              label={t('admin.sections')}
-              groupes={[
-                ADMIN_TABS.map((entry) => ({
-                  label: `${tab === entry.slug ? '✓ ' : ''}${t(entry.label)}`,
-                  icon: null,
-                  onSelect: () => navigate(`/admin/${entry.slug}`),
-                })),
-              ]}
-            />
+            <DropdownMenu open={sectionMenuOpen} onOpenChange={setSectionMenuOpen}>
+              <DropdownMenuTrigger asChild>
+                <IconButton
+                  surface="ghost"
+                  label={t('admin.sections')}
+                  hideTooltip={sectionMenuOpen}
+                  className="size-12 rounded-lg md:size-9"
+                >
+                  <MoreVertical className="size-5" aria-hidden="true" />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {ADMIN_TABS.map((entry) => (
+                  <DropdownMenuItem
+                    key={entry.slug}
+                    onSelect={() => navigate(`/admin/${entry.slug}`)}
+                  >
+                    {`${tab === entry.slug ? '✓ ' : ''}${t(entry.label)}`}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           ) : undefined
         }
       />
@@ -166,28 +196,6 @@ export default function AdminPage(): ReactElement {
         <AdminNav />
 
         <div className="min-w-0 flex-1 space-y-6">
-          {message && (
-            // Keep it beneath the bar: the comments section remains long, and a
-            // message at the very top would go unnoticed from the bottom of the queue.
-            <p
-              role="status"
-              className={`sticky top-16 z-20 rounded-lg px-4 py-3 text-sm ${
-                message.tone === 'ok'
-                  ? 'bg-emerald-500/15 text-emerald-300'
-                  : 'bg-red-500/15 text-red-300'
-              }`}
-            >
-              {message.text}
-              <button
-                type="button"
-                onClick={dismiss}
-                className="ml-3 text-xs underline underline-offset-2 opacity-70 hover:opacity-100"
-              >
-                {t('common.hide')}
-              </button>
-            </p>
-          )}
-
           {root ? <AdminMenu unread={activity.unread} /> : rubrique(tab)}
         </div>
       </main>

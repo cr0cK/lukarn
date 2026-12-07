@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useMe } from './api/hooks';
 import { Spinner } from './components/Spinner';
-import { Toaster, TooltipProvider } from './components/ui/next';
+import { Toaster, TooltipProvider } from './components/ui';
 import { useT } from './lib/i18n';
 import AdminPage from './pages/AdminPage';
 import AlbumPage from './pages/AlbumPage';

@@ -1,7 +1,9 @@
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { type ReactElement, type ReactNode, useId, useState } from 'react';
 import { formatLocalDateTime } from '../lib/format';
 import { useT } from '../lib/i18n';
 import { COARSE_POINTER_QUERY, useMediaQuery } from '../lib/useMediaQuery';
+import { Button, Field, FieldControl, FieldDescription, FieldLabel, IconButton, Input } from './ui';
 
 export interface DateTimePickerProps {
   id?: string;
@@ -186,12 +188,8 @@ export function DateTimePicker({
     : '12:00';
 
   return (
-    <div className="space-y-2">
-      {label && (
-        <label htmlFor={inputId} className="block text-xs font-medium text-ink-300">
-          {label}
-        </label>
-      )}
+    <Field>
+      {label && <FieldLabel htmlFor={inputId}>{label}</FieldLabel>}
 
       {/* Quick duration presets */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -203,19 +201,18 @@ export function DateTimePicker({
             ['custom', 'shares.expiryCustom'],
           ] as const
         ).map(([key, labelKey]) => (
-          <button
+          <Button
             key={key}
             type="button"
+            variant={preset === key ? 'secondary' : 'outline'}
+            size="sm"
             onClick={() => selectPreset(key)}
             disabled={disabled}
-            className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
-              preset === key
-                ? 'border-accent bg-accent-soft text-accent'
-                : 'border-ink-700 bg-ink-800 text-ink-300 hover:border-ink-600 hover:text-ink-100'
-            } disabled:cursor-not-allowed disabled:opacity-50`}
+            aria-pressed={preset === key}
+            className={preset === key ? 'border-primary bg-primary-soft text-primary' : undefined}
           >
             {t(labelKey)}
-          </button>
+          </Button>
         ))}
       </div>
 
@@ -224,22 +221,21 @@ export function DateTimePicker({
         <div className="mt-3 rounded-xl border border-ink-800 bg-ink-850 p-4">
           {isCoarse ? (
             /* Mobile touch devices fallback */
-            <div>
-              <label htmlFor={inputId} className="mb-1.5 block text-xs text-ink-400">
-                {t('shares.expiryCustom')}
-              </label>
-              <input
-                id={inputId}
-                type="datetime-local"
-                value={toLocalDatetimeInput(value)}
-                onChange={(e) => {
-                  const val = e.target.value ? new Date(e.target.value).toISOString() : null;
-                  onChange(val);
-                }}
-                disabled={disabled}
-                className="w-full rounded-lg border border-ink-700 bg-ink-800 px-3 py-2 text-sm text-ink-100 outline-none transition-colors focus:border-accent-dim disabled:opacity-60"
-              />
-            </div>
+            <Field>
+              <FieldLabel htmlFor={inputId}>{t('shares.expiryCustom')}</FieldLabel>
+              <FieldControl>
+                <Input
+                  id={inputId}
+                  type="datetime-local"
+                  value={toLocalDatetimeInput(value)}
+                  onChange={(e) => {
+                    const val = e.target.value ? new Date(e.target.value).toISOString() : null;
+                    onChange(val);
+                  }}
+                  disabled={disabled}
+                />
+              </FieldControl>
+            </Field>
           ) : (
             /* Desktop custom calendar and time selector */
             <div className="space-y-4">
@@ -247,40 +243,28 @@ export function DateTimePicker({
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-ink-100">{capitalizedMonthTitle}</span>
                 <div className="flex items-center gap-1">
-                  <button
+                  <IconButton
                     type="button"
+                    surface="outline"
+                    size="icon-sm"
                     onClick={prevMonth}
                     disabled={disabled}
-                    aria-label={t('shares.previousMonth')}
-                    className="rounded-md border border-ink-700 bg-ink-800 p-1 text-ink-300 hover:bg-tint hover:text-ink-100 disabled:opacity-50"
+                    label={t('shares.previousMonth')}
+                    className="rounded-md"
                   >
-                    <svg
-                      className="size-4"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    >
-                      <path d="m15 18-6-6 6-6" />
-                    </svg>
-                  </button>
-                  <button
+                    <ChevronLeft className="size-4" aria-hidden="true" />
+                  </IconButton>
+                  <IconButton
                     type="button"
+                    surface="outline"
+                    size="icon-sm"
                     onClick={nextMonth}
                     disabled={disabled}
-                    aria-label={t('shares.nextMonth')}
-                    className="rounded-md border border-ink-700 bg-ink-800 p-1 text-ink-300 hover:bg-tint hover:text-ink-100 disabled:opacity-50"
+                    label={t('shares.nextMonth')}
+                    className="rounded-md"
                   >
-                    <svg
-                      className="size-4"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    >
-                      <path d="m9 18 6-6-6-6" />
-                    </svg>
-                  </button>
+                    <ChevronRight className="size-4" aria-hidden="true" />
+                  </IconButton>
                 </div>
               </div>
 
@@ -331,13 +315,13 @@ export function DateTimePicker({
                   <label htmlFor={`${inputId}-time`} className="text-xs text-ink-400">
                     {t('shares.time')}
                   </label>
-                  <input
+                  <Input
                     id={`${inputId}-time`}
                     type="time"
                     value={timeVal}
                     onChange={(e) => handleTimeChange(e.target.value)}
                     disabled={disabled}
-                    className="rounded-lg border border-ink-700 bg-ink-800 px-2 py-1 text-xs text-ink-100 outline-none focus:border-accent-dim"
+                    className="h-auto w-auto px-2 py-1 text-xs md:text-xs"
                   />
                 </div>
 
@@ -352,7 +336,7 @@ export function DateTimePicker({
         </div>
       )}
 
-      {hint && <p className="text-xs text-ink-400">{hint}</p>}
-    </div>
+      {hint && <FieldDescription>{hint}</FieldDescription>}
+    </Field>
   );
 }

@@ -1,7 +1,8 @@
 import { ALL_ALBUMS, type AdminAlbum } from '@lukarn/shared';
 import { type ReactElement, useId, useState } from 'react';
 import { useT } from '../../lib/i18n';
-import { Choice } from './ui';
+import { Checkbox } from '../ui';
+import { Choice } from './layout';
 
 interface AlbumAccessPickerProps {
   albums: AdminAlbum[];
@@ -108,7 +109,7 @@ export function AlbumAccessPicker({
             </div>
           )}
 
-          {allChecked && <p className="mt-2 text-xs text-amber-300">{t('access.allTicked')}</p>}
+          {allChecked && <p className="mt-2 text-xs text-warning-text">{t('access.allTicked')}</p>}
         </div>
       )}
     </fieldset>
@@ -133,12 +134,11 @@ function AlbumCheckbox({
       htmlFor={id}
       className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-tint"
     >
-      <input
+      <Checkbox
         id={id}
-        type="checkbox"
         checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        className="size-4 shrink-0 accent-accent"
+        onCheckedChange={(state) => onChange(Boolean(state))}
+        className="shrink-0"
       />
       <span className="min-w-0">
         <span className="block truncate text-sm text-ink-200">{title}</span>

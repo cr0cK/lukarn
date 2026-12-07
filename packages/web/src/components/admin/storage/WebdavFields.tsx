@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import type { WebdavDraft } from '../../../lib/storageDraft';
 import { useT } from '../../../lib/i18n';
-import { TextField } from '../ui';
+import { SettingTextField } from '../../FormControls';
 
 /**
  * The address, the folder and the credentials of a WebDAV server.
@@ -31,7 +31,7 @@ export function WebdavFields({
 
   return (
     <div className="space-y-4">
-      <TextField
+      <SettingTextField
         id={`${fieldId}-webdav-url`}
         label={t('storage.webdavUrl')}
         value={draft.url}
@@ -42,7 +42,7 @@ export function WebdavFields({
         hint={t('storage.webdavUrlHint')}
       />
 
-      <TextField
+      <SettingTextField
         id={`${fieldId}-webdav-root`}
         label={t('storage.webdavRoot')}
         value={draft.root}
@@ -53,7 +53,7 @@ export function WebdavFields({
       />
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <TextField
+        <SettingTextField
           id={`${fieldId}-webdav-username`}
           label={t('storage.webdavUsername')}
           value={draft.username}
@@ -63,7 +63,7 @@ export function WebdavFields({
           error={errors?.username ?? null}
         />
 
-        <TextField
+        <SettingTextField
           id={`${fieldId}-webdav-password`}
           label={t('storage.webdavPassword')}
           value={draft.password}

@@ -4,16 +4,19 @@ import { errorText } from '../../api/client';
 import { useAdminStatus, useSettings, useUpdateSettings } from '../../api/hooks';
 import { parseNumber, validateCacheSizeGB, validateIntervalMinutes } from '../../lib/adminForm';
 import { useT } from '../../lib/i18n';
+import { LabeledCheckbox, SettingTextField } from '../FormControls';
+import { FormError } from '../FormError';
 import { Spinner } from '../Spinner';
-import { Button, Checkbox, FormError, Section, TextField, type Notify } from './ui';
+import { Button, toast } from '../ui';
+import { AdminSectionCard } from './layout';
 
 /** "Settings" section: sync frequency and cache size. */
-export function SettingsSection({ notify }: { notify: Notify }): ReactElement {
+export function SettingsSection(): ReactElement {
   const t = useT();
   const { data: settings, isPending, error } = useSettings();
 
   return (
-    <Section title={t('settings.title')} description={t('settings.description')}>
+    <AdminSectionCard title={t('settings.title')} description={t('settings.description')}>
       {isPending && (
         <div className="px-4 py-6">
           <Spinner label={t('settings.loading')} />
@@ -26,8 +29,8 @@ export function SettingsSection({ notify }: { notify: Notify }): ReactElement {
         </div>
       )}
 
-      {settings && <SettingsForm settings={settings} notify={notify} />}
-    </Section>
+      {settings && <SettingsForm settings={settings} />}
+    </AdminSectionCard>
   );
 }
 
@@ -35,13 +38,7 @@ export function SettingsSection({ notify }: { notify: Notify }): ReactElement {
  * Mounted only after settings load: form state is initialised from the server
  * and therefore cannot start from invented values.
  */
-function SettingsForm({
-  settings,
-  notify,
-}: {
-  settings: AppSettings;
-  notify: Notify;
-}): ReactElement {
+function SettingsForm({ settings }: { settings: AppSettings }): ReactElement {
   const t = useT();
   const save = useUpdateSettings();
   // Already loaded by the dashboard, so this read uses the cache. Without SMTP,
@@ -97,7 +94,7 @@ function SettingsForm({
     if (Object.keys(body).length === 0) return;
 
     save.mutate(body, {
-      onSuccess: () => notify({ tone: 'ok', text: t('settings.saved') }),
+      onSuccess: () => toast.success(t('settings.saved')),
     });
   };
 
@@ -115,7 +112,7 @@ function SettingsForm({
   return (
     <form onSubmit={submit} className="space-y-4 px-4 py-4">
       <div className="grid gap-4 sm:grid-cols-2">
-        <TextField
+        <SettingTextField
           id="settings-interval"
           label={t('settings.interval')}
           value={minutes}
@@ -126,7 +123,7 @@ function SettingsForm({
           hint={t('settings.intervalHint')}
         />
 
-        <TextField
+        <SettingTextField
           id="settings-cache"
           label={t('settings.cache')}
           value={cacheSize}
@@ -137,7 +134,7 @@ function SettingsForm({
           hint={t('settings.cacheHint')}
         />
 
-        <TextField
+        <SettingTextField
           id="settings-video-cache"
           label={t('settings.videoCache')}
           value={videoCacheSize}
@@ -149,7 +146,7 @@ function SettingsForm({
         />
       </div>
 
-      <TextField
+      <SettingTextField
         id="settings-moderation-email"
         label={t('settings.moderationEmail')}
         type="email"
@@ -159,7 +156,7 @@ function SettingsForm({
         hint={t(mailConfigured ? 'settings.moderationEmailHint' : 'settings.moderationEmailNoMail')}
       />
 
-      <Checkbox
+      <LabeledCheckbox
         id="settings-startup"
         label={t('settings.onStartup')}
         checked={onStartup}
@@ -168,7 +165,7 @@ function SettingsForm({
         hint={t('settings.onStartupHint')}
       />
 
-      <Checkbox
+      <LabeledCheckbox
         id="settings-prewarm"
         label={t('settings.prewarm')}
         checked={prewarm}
@@ -177,7 +174,7 @@ function SettingsForm({
         hint={t('settings.prewarmHint')}
       />
 
-      <Checkbox
+      <LabeledCheckbox
         id="settings-transcode"
         label={t('settings.transcode')}
         checked={transcode}
@@ -189,10 +186,16 @@ function SettingsForm({
       <FormError message={save.error ? errorText(save.error, t('common.saveFailed')) : null} />
 
       <div className="flex justify-end gap-2">
-        <Button onClick={reset} disabled={!dirty || save.isPending}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={reset}
+          disabled={!dirty || save.isPending}
+        >
           {t('common.cancel')}
         </Button>
-        <Button type="submit" variant="primary" disabled={!dirty || save.isPending}>
+        <Button type="submit" size="sm" disabled={!dirty || save.isPending}>
           {t(save.isPending ? 'common.saving' : 'common.save')}
         </Button>
       </div>

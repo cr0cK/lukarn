@@ -1127,7 +1127,15 @@ function isSubtreeCollapsed(
   styleCache?: StyleCache,
   hasHiddenRule?: boolean,
 ): boolean {
-  if (el.getAttribute('aria-hidden') === 'true') return true;
+  // Ignore temporary modal backdrop masking (`data-uis-hidden` / `data-aria-hidden`) so opening a
+  // Select/Dialog does not collapse underlying field feedback or mutate attributes inside a loop.
+  if (
+    el.getAttribute('aria-hidden') === 'true' &&
+    el.getAttribute('data-uis-hidden') !== 'true' &&
+    el.getAttribute('data-aria-hidden') !== 'true'
+  ) {
+    return true;
+  }
   const inlineDisplay = 'style' in el ? (el as HTMLElement).style?.display : undefined;
   const computed = getCachedComputedStyle(el, styleCache);
   if (computed) {
