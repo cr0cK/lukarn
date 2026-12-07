@@ -2676,6 +2676,35 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           wrappedRetryView.getByLabelText('Osc swap').getAttribute('aria-describedby'),
           'osc-swap-error osc-swap-error-2',
         );
+
+        // Removing an explicit FieldDescription id must not suppress valid feedback when the
+        // error slot still references the old id before re-rendering.
+        const renderRmIdProbe = (explicitDescId: string | undefined, descContent: ReactNode) =>
+          wrapTree(
+            h(
+              Field,
+              { id: 'rm-desc-id', error: 'Fallback rm-id' },
+              h(FieldLabel, null, 'Rm desc id'),
+              h(FieldControl, null, h(Input)),
+              h(FieldDescription, explicitDescId ? { id: explicitDescId } : null, descContent),
+              h(
+                FieldError,
+                null,
+                h('span', { role: 'img', 'aria-labelledby': 'rm-desc-id-error-2' }),
+              ),
+            ),
+          );
+        wrappedRetryView.rerender(renderRmIdProbe('rm-desc-id-error-2', 'Initial explicit hint'));
+        wrappedRetryView.rerender(
+          renderRmIdProbe(
+            undefined,
+            h('span', { role: 'img', 'aria-labelledby': 'rm-desc-id-error' }),
+          ),
+        );
+        assert.equal(
+          wrappedRetryView.getByLabelText('Rm desc id').getAttribute('aria-describedby'),
+          'rm-desc-id-error rm-desc-id-description',
+        );
       } finally {
         Object.defineProperty(Object, 'hasOwn', { value: savedHasOwn, configurable: true });
       }

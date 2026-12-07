@@ -174,8 +174,11 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
       resolvedErrorIds,
       predictDescriptionId: (slotId, requestedId) => {
         if (requestedId) return requestedId;
-        const existing = resolvedDescriptionIds.get(slotId);
-        if (existing) return existing;
+        const currentRequested = descriptionRegistry.get(slotId);
+        if (currentRequested === null) {
+          const existing = resolvedDescriptionIds.get(slotId);
+          if (existing) return existing;
+        }
         const nextRegistry = new Map(descriptionRegistry);
         nextRegistry.set(slotId, null);
         return (
@@ -186,8 +189,11 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
       },
       predictErrorId: (slotId, requestedId) => {
         if (requestedId) return requestedId;
-        const existing = resolvedErrorIds.get(slotId);
-        if (existing) return existing;
+        const currentEntry = errorRegistry.get(slotId);
+        if (currentEntry && currentEntry.requestedId === null) {
+          const existing = resolvedErrorIds.get(slotId);
+          if (existing) return existing;
+        }
         const nextEntries = new Map<string, string | null>();
         for (const [idKey, entry] of errorRegistry) {
           nextEntries.set(idKey, entry.requestedId);
@@ -657,6 +663,8 @@ function useRenderedElementPresence(
   const nodeRef = useRef<HTMLSpanElement | null>(null);
   const selfSlotIdRef = useRef<string | undefined>(selfSlotId);
   selfSlotIdRef.current = selfSlotId;
+  const measurementStateRef = useRef({ active, hasElement });
+  measurementStateRef.current = { active, hasElement };
   const lastPropsRef = useRef<object | undefined>(propsIdentity);
   const recentSelfIdsRef = useRef<Set<string>>(new Set());
   if (propsIdentity !== undefined && lastPropsRef.current !== propsIdentity) {
@@ -684,13 +692,32 @@ function useRenderedElementPresence(
 
   useLayoutEffect(() => {
     const recent = recentSelfIdsRef.current;
+    let unmounted = false;
     const clearStale = () => {
+      if (unmounted) return;
+      const hadExtra =
+        recent.size > 1 ||
+        (recent.size === 1 &&
+          selfSlotIdRef.current !== undefined &&
+          !recent.has(selfSlotIdRef.current));
       recent.clear();
       if (selfSlotIdRef.current) recent.add(selfSlotIdRef.current);
+      if (
+        hadExtra &&
+        measurementStateRef.current.active &&
+        measurementStateRef.current.hasElement &&
+        nodeRef.current?.isConnected
+      ) {
+        measure();
+      }
     };
     if (typeof queueMicrotask === 'function') queueMicrotask(clearStale);
     else void Promise.resolve().then(clearStale);
-    if (!active || !hasElement) return;
+    if (!active || !hasElement) {
+      return () => {
+        unmounted = true;
+      };
+    }
     const currentNode = nodeRef.current;
     if (!currentNode) return;
     const el: HTMLSpanElement = currentNode;
@@ -783,6 +810,7 @@ function useRenderedElementPresence(
     const win = el.ownerDocument?.defaultView;
     win?.addEventListener('resize', measure);
     return () => {
+      unmounted = true;
       observer.disconnect();
       missingObserver.disconnect();
       win?.removeEventListener('resize', measure);
