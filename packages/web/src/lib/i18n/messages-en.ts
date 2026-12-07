@@ -27,6 +27,8 @@ export const en = {
   'common.tryAgain': 'Try again',
   'common.hide': 'hide',
   'common.menu': 'Menu',
+  'toast.providerLabel': 'Notification',
+  'toast.viewportLabel': 'Notifications ({hotkey})',
 
   /* ------------------------------------------------------- Dates and units */
 

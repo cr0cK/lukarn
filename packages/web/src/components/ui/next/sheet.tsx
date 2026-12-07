@@ -1,0 +1,197 @@
+import * as DialogPrimitive from '@radix-ui/react-dialog';
+import { X } from 'lucide-react';
+import {
+  type ComponentPropsWithoutRef,
+  type ComponentRef,
+  forwardRef,
+  type HTMLAttributes,
+  type ReactElement,
+} from 'react';
+import { cn } from '@/lib/cn';
+import { useT } from '@/lib/i18n';
+import { stopOverlayKeyPropagation } from './overlay-keys';
+
+/** Root modal drawer controller built on `@radix-ui/react-dialog`. */
+export const Sheet = DialogPrimitive.Root;
+
+/** Trigger element opening a `Sheet`. */
+export const SheetTrigger = DialogPrimitive.Trigger;
+
+/** Portal mount for `SheetContent` and `SheetOverlay`. */
+export const SheetPortal = DialogPrimitive.Portal;
+
+/** Button or element closing the enclosing `Sheet`. */
+export const SheetClose = DialogPrimitive.Close;
+
+/** Props accepted by `SheetOverlay`. */
+export type SheetOverlayProps = ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>;
+
+/** Modal drawer backdrop rendered with `--color-scrim`. */
+export const SheetOverlay = forwardRef<
+  ComponentRef<typeof DialogPrimitive.Overlay>,
+  SheetOverlayProps
+>(function SheetOverlay({ className, ...props }, ref): ReactElement {
+  return (
+    <DialogPrimitive.Overlay
+      ref={ref}
+      data-slot="sheet-overlay"
+      className={cn(
+        'fixed inset-0 z-50 bg-scrim transition-opacity motion-reduce:transition-none',
+        className,
+      )}
+      {...props}
+    />
+  );
+});
+
+/** Anchor edge preset for `SheetContent` (`'responsive'` anchors bottom on phone, right on `>= md`). */
+export type SheetSide = 'responsive' | 'right' | 'bottom' | 'left';
+
+const SHEET_SIDE_CLASSES: Record<SheetSide, string> = {
+  responsive:
+    'inset-x-0 bottom-0 max-h-[90dvh] w-full rounded-t-lg border-t pb-[env(safe-area-inset-bottom)] md:inset-y-0 md:right-0 md:left-auto md:h-full md:max-h-none md:w-full md:max-w-md md:rounded-none md:rounded-l-lg md:border-t-0 md:border-l md:pb-0',
+  right: 'inset-y-0 right-0 h-full w-full max-w-md rounded-l-lg border-l',
+  bottom:
+    'inset-x-0 bottom-0 max-h-[90dvh] w-full rounded-t-lg border-t pb-[env(safe-area-inset-bottom)]',
+  left: 'inset-y-0 left-0 h-full w-full max-w-md rounded-r-lg border-r',
+};
+
+/** Props accepted by `SheetContent`. */
+export interface SheetContentProps extends ComponentPropsWithoutRef<
+  typeof DialogPrimitive.Content
+> {
+  /** Edge placement (default: `'responsive'`, bottom on phone `< md`, right on desktop `>= md`). */
+  side?: SheetSide;
+  /** Optional portal mount target. */
+  portalContainer?: HTMLElement | null;
+  /** Shows the top-right close button (default: `true`). */
+  showCloseButton?: boolean;
+}
+
+/**
+ * Single-stop modal drawer anchored to the right on desktop (`>= md`) and the
+ * bottom edge with safe-area padding on phone (`< md`).
+ */
+export const SheetContent = forwardRef<
+  ComponentRef<typeof DialogPrimitive.Content>,
+  SheetContentProps
+>(function SheetContent(
+  {
+    side = 'responsive',
+    className,
+    children,
+    portalContainer,
+    showCloseButton = true,
+    onEscapeKeyDown,
+    'aria-describedby': ariaDescribedby,
+    ...props
+  },
+  ref,
+): ReactElement {
+  const t = useT();
+
+  return (
+    <SheetPortal container={portalContainer ?? undefined}>
+      <SheetOverlay />
+      <DialogPrimitive.Content
+        ref={ref}
+        data-slot="sheet-content"
+        aria-describedby={ariaDescribedby}
+        onEscapeKeyDown={(event) => {
+          stopOverlayKeyPropagation(event);
+          onEscapeKeyDown?.(event);
+        }}
+        className={cn(
+          'fixed z-50 flex flex-col gap-4 border-border bg-card p-6 text-card-foreground shadow-dialog transition-transform outline-none motion-reduce:transition-none',
+          SHEET_SIDE_CLASSES[side],
+          className,
+        )}
+        {...props}
+      >
+        {(side === 'responsive' || side === 'bottom') && (
+          <div
+            className={cn(
+              'flex justify-center pt-0.5',
+              side === 'responsive' ? 'md:hidden' : undefined,
+            )}
+            aria-hidden="true"
+          >
+            <span className="h-1 w-9 rounded-full bg-border" />
+          </div>
+        )}
+        {children}
+        {showCloseButton && (
+          <DialogPrimitive.Close
+            aria-label={t('common.close')}
+            className="absolute top-4 right-4 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-tint hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </DialogPrimitive.Close>
+        )}
+      </DialogPrimitive.Content>
+    </SheetPortal>
+  );
+});
+
+/** Props accepted by `SheetHeader` and `SheetFooter`. */
+export type SheetSlotProps = HTMLAttributes<HTMLDivElement>;
+
+/** Header layout container for `SheetTitle` and `SheetDescription`. */
+export function SheetHeader({ className, ...props }: SheetSlotProps): ReactElement {
+  return (
+    <div
+      data-slot="sheet-header"
+      className={cn('flex flex-col gap-1.5 text-left', className)}
+      {...props}
+    />
+  );
+}
+
+/** Footer layout container pinned to the bottom of `SheetContent`. */
+export function SheetFooter({ className, ...props }: SheetSlotProps): ReactElement {
+  return (
+    <div
+      data-slot="sheet-footer"
+      className={cn('mt-auto flex flex-col-reverse gap-2 sm:flex-row sm:justify-end', className)}
+      {...props}
+    />
+  );
+}
+
+/** Props accepted by `SheetTitle`. */
+export type SheetTitleProps = ComponentPropsWithoutRef<typeof DialogPrimitive.Title>;
+
+/** Accessible title heading inside `SheetContent`. */
+export const SheetTitle = forwardRef<ComponentRef<typeof DialogPrimitive.Title>, SheetTitleProps>(
+  function SheetTitle({ className, ...props }, ref): ReactElement {
+    return (
+      <DialogPrimitive.Title
+        ref={ref}
+        data-slot="sheet-title"
+        className={cn(
+          'text-base leading-snug font-semibold tracking-tight text-foreground',
+          className,
+        )}
+        {...props}
+      />
+    );
+  },
+);
+
+/** Props accepted by `SheetDescription`. */
+export type SheetDescriptionProps = ComponentPropsWithoutRef<typeof DialogPrimitive.Description>;
+
+/** Optional accessible description inside `SheetContent`. */
+export const SheetDescription = forwardRef<
+  ComponentRef<typeof DialogPrimitive.Description>,
+  SheetDescriptionProps
+>(function SheetDescription({ className, ...props }, ref): ReactElement {
+  return (
+    <DialogPrimitive.Description
+      ref={ref}
+      data-slot="sheet-description"
+      className={cn('text-sm text-muted-foreground', className)}
+      {...props}
+    />
+  );
+});

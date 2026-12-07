@@ -1,0 +1,263 @@
+import { Download, LogOut, Settings, SlidersHorizontal, User } from 'lucide-react';
+import { type ReactElement, type ReactNode, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useLogout, useMe } from '@/api/hooks';
+import { PoweredBy } from '@/components/PoweredBy';
+import { Sheet } from '@/components/Sheet';
+import { type MessageKey, useT } from '@/lib/i18n';
+import { useInstallPrompt } from '@/lib/useInstallPrompt';
+import { PHONE_QUERY, useMediaQuery } from '@/lib/useMediaQuery';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from './dropdown-menu';
+import { ResponsiveDialog } from './responsive-dialog';
+import { Separator } from './separator';
+
+/** Account person icon sized via `className`. */
+export function AccountIcon({ className }: { className?: string }): ReactElement {
+  return <User className={className} aria-hidden="true" />;
+}
+
+/** Props accepted by the Tier 3 `AccountMenu` pattern. */
+export interface AccountMenuProps {
+  /** Trigger contents (top-bar badge on desktop, tab icon + label on phone). */
+  trigger: ReactNode;
+  /** Styling classes applied to the trigger `<button>`. */
+  triggerClassName: string;
+}
+
+interface AccountMenuEntry {
+  id: string;
+  label: string;
+  icon: ReactNode;
+  onSelect: () => void;
+}
+
+const SHEET_STOPS = ['auto'] as const;
+
+const INSTALL_STEPS: readonly [MessageKey, MessageKey][] = [
+  ['install.share', 'install.shareHint'],
+  ['install.addToHome', 'install.addToHomeHint'],
+  ['install.add', 'install.addHint'],
+];
+
+/**
+ * Shared account menu switching at `PHONE_QUERY`: renders an anchored
+ * `DropdownMenu` at `>= md` and retains the touch gesture `Sheet` below `md`.
+ */
+export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): ReactElement {
+  const { data: user } = useMe();
+  const logout = useLogout();
+  const navigate = useNavigate();
+  const install = useInstallPrompt();
+  const t = useT();
+  const phone = useMediaQuery(PHONE_QUERY);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [installHelpOpen, setInstallHelpOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  const handleSignOut = (): void => {
+    logout.mutate(undefined, { onSuccess: () => void navigate('/login', { replace: true }) });
+  };
+
+  const handleInstall = (): void => {
+    if (install.manuel) setInstallHelpOpen(true);
+    else install.installer();
+  };
+
+  const entries: AccountMenuEntry[] = [
+    {
+      id: 'settings',
+      label: t('prefs.title'),
+      icon: <Settings className="size-4 text-muted-foreground" aria-hidden="true" />,
+      onSelect: () => void navigate('/settings'),
+    },
+    ...(user?.admin
+      ? [
+          {
+            id: 'admin',
+            label: t('topbar.admin'),
+            icon: <SlidersHorizontal className="size-4 text-muted-foreground" aria-hidden="true" />,
+            onSelect: () => void navigate('/admin'),
+          },
+        ]
+      : []),
+    {
+      id: 'sign-out',
+      label: t('topbar.signOut'),
+      icon: <LogOut className="size-4 text-muted-foreground" aria-hidden="true" />,
+      onSelect: handleSignOut,
+    },
+    ...(install.disponible
+      ? [
+          {
+            id: 'install',
+            label: t('topbar.install'),
+            icon: <Download className="size-4 text-muted-foreground" aria-hidden="true" />,
+            onSelect: handleInstall,
+          },
+        ]
+      : []),
+  ];
+
+  const headerLines = user
+    ? [
+        ...(user.username === null ? [] : [user.username]),
+        ...(user.identity?.email ? [user.identity.email] : []),
+      ]
+    : [];
+
+  const identityHeader = headerLines.length > 0 && (
+    <div className="flex items-center gap-3 px-4 py-2.5">
+      <span className="shrink-0 text-muted-foreground">
+        <AccountIcon className="size-4" />
+      </span>
+      <div className="min-w-0">
+        {headerLines.map((line, index) => (
+          <p
+            key={`${index}-${line}`}
+            title={line}
+            className={
+              index === 0
+                ? 'truncate text-sm font-medium text-foreground'
+                : 'truncate text-xs text-muted-foreground'
+            }
+          >
+            {line}
+          </p>
+        ))}
+      </div>
+    </div>
+  );
+
+  const installModal = installHelpOpen && (
+    <ResponsiveDialog
+      open={installHelpOpen}
+      onClose={() => setInstallHelpOpen(false)}
+      title={t('install.title')}
+    >
+      <ol className="space-y-4">
+        {INSTALL_STEPS.map(([titleKey, hintKey], index) => (
+          <li key={titleKey} className="flex gap-3">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium text-muted-foreground">
+              {index + 1}
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-foreground">{t(titleKey)}</p>
+              <p className="text-xs text-muted-foreground">{t(hintKey)}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </ResponsiveDialog>
+  );
+
+  if (phone) {
+    return (
+      <>
+        <button
+          ref={triggerRef}
+          type="button"
+          onClick={() => setSheetOpen((open) => !open)}
+          className={triggerClassName}
+          aria-label={t('topbar.account')}
+          aria-haspopup="menu"
+          aria-expanded={sheetOpen}
+        >
+          {trigger}
+        </button>
+
+        {sheetOpen && (
+          <Sheet
+            stops={SHEET_STOPS}
+            stop={0}
+            onStopChange={() => {
+              setSheetOpen(false);
+              triggerRef.current?.focus();
+            }}
+            label={t('topbar.account')}
+          >
+            <div className="pb-2">
+              {identityHeader && (
+                <>
+                  {identityHeader}
+                  <Separator className="mb-1" />
+                </>
+              )}
+
+              <div role="menu">
+                {entries.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setSheetOpen(false);
+                      entry.onSelect();
+                    }}
+                    className="flex min-h-12 w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-tint focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
+                  >
+                    <span className="shrink-0">{entry.icon}</span>
+                    {entry.label}
+                  </button>
+                ))}
+              </div>
+
+              <Separator className="mt-1" />
+              <div className="px-4 py-3">
+                <PoweredBy />
+              </div>
+            </div>
+          </Sheet>
+        )}
+
+        {installModal}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button" className={triggerClassName} aria-label={t('topbar.account')}>
+            {trigger}
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-64 p-0">
+          {identityHeader && (
+            <>
+              {identityHeader}
+              <DropdownMenuSeparator className="mx-0 my-0" />
+            </>
+          )}
+
+          <DropdownMenuGroup className="p-1">
+            {entries.map((entry) => (
+              <DropdownMenuItem
+                key={entry.id}
+                onSelect={entry.onSelect}
+                className="gap-3 px-3 py-2"
+              >
+                {entry.icon}
+                {entry.label}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuGroup>
+
+          <DropdownMenuSeparator className="mx-0 my-0" />
+          <div className="px-4 py-3">
+            <PoweredBy />
+          </div>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      {installModal}
+    </>
+  );
+}
