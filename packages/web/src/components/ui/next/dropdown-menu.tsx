@@ -47,8 +47,40 @@ export const DropdownMenuGroup = DropdownMenuPrimitive.Group;
 /** Portal mount for `DropdownMenuContent` and `DropdownMenuSubContent`. */
 export const DropdownMenuPortal = DropdownMenuPrimitive.Portal;
 
-/** Nested submenu controller. */
-export const DropdownMenuSub = DropdownMenuPrimitive.Sub;
+/** Props accepted by `DropdownMenuSub`. */
+export type DropdownMenuSubProps = ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Sub>;
+
+/** Nested submenu controller built on `@radix-ui/react-dropdown-menu`. */
+export function DropdownMenuSub({
+  open,
+  defaultOpen,
+  onOpenChange,
+  ...props
+}: DropdownMenuSubProps): ReactElement {
+  const parentOverlay = useOverlayClose();
+  const { resolvedOpen, handleOpenChange, close } = useControllableOpen(
+    open,
+    defaultOpen,
+    onOpenChange,
+  );
+  return (
+    <OverlayCloseProvider
+      value={{
+        open: resolvedOpen,
+        // Match Radix MenuSubContent Escape behavior: uncanceled Escape closes the root menu.
+        close: () => {
+          if (parentOverlay) {
+            parentOverlay.close();
+          } else {
+            close();
+          }
+        },
+      }}
+    >
+      <DropdownMenuPrimitive.Sub open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
+    </OverlayCloseProvider>
+  );
+}
 
 /** Exclusive radio item group inside `DropdownMenuContent`. */
 export const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup;
@@ -99,6 +131,19 @@ export const DropdownMenuSubContent = forwardRef<
   { className, portalContainer, onEscapeKeyDown, onKeyDown, ...props },
   ref,
 ): ReactElement {
+  const overlay = useOverlayClose();
+
+  useRegisterOverlayEscape(
+    (event) => {
+      onEscapeKeyDown?.(event);
+      if (!event.defaultPrevented) {
+        overlay?.close();
+      }
+    },
+    undefined,
+    portalContainer,
+  );
+
   return (
     <DropdownMenuPortal container={portalContainer ?? undefined}>
       <DropdownMenuPrimitive.SubContent

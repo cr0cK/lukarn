@@ -69,6 +69,7 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
   const triggerRef = useRef<HTMLButtonElement>(null);
   const phoneMenuRef = useRef<HTMLDivElement>(null);
   const closingSheetRef = useRef(false);
+  const openingInstallModalRef = useRef(false);
   const desktopContentRef = useRef<HTMLDivElement>(null);
   const desktopFooterRef = useRef<HTMLDivElement>(null);
 
@@ -107,8 +108,12 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
   };
 
   const handleInstall = (): void => {
-    if (install.manuel) setInstallHelpOpen(true);
-    else install.installer();
+    if (install.manuel) {
+      openingInstallModalRef.current = true;
+      setInstallHelpOpen(true);
+    } else {
+      install.installer();
+    }
   };
 
   const handlePhoneMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
@@ -241,6 +246,7 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
     <ResponsiveDialog
       open={installHelpOpen}
       onClose={() => setInstallHelpOpen(false)}
+      openerRef={triggerRef}
       title={t('install.title')}
     >
       <ol className="space-y-4">
@@ -335,13 +341,26 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button type="button" className={triggerClassName} aria-label={t('topbar.account')}>
+          <button
+            ref={triggerRef}
+            type="button"
+            className={triggerClassName}
+            aria-label={t('topbar.account')}
+          >
             {trigger}
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
           ref={desktopContentRef}
           align="end"
+          onCloseAutoFocus={(event) => {
+            // Keep Radix DropdownMenu from returning focus to the trigger while
+            // the manual Install ResponsiveDialog is opening.
+            if (openingInstallModalRef.current) {
+              openingInstallModalRef.current = false;
+              event.preventDefault();
+            }
+          }}
           onKeyDown={handleDesktopContentKeyDown}
           className="w-64 p-0"
         >

@@ -43,6 +43,17 @@ export interface ConfirmDialogProps {
   onConfirm: () => void;
 }
 
+function isControlDisabled(element: Element): boolean {
+  if ('disabled' in element && Boolean((element as HTMLButtonElement).disabled)) {
+    return true;
+  }
+  try {
+    return element.matches(':disabled');
+  } catch {
+    return Boolean(element.closest('fieldset[disabled]'));
+  }
+}
+
 /**
  * Controlled confirmation dialog with Cancel-first initial focus, idle-only Escape
  * dismissal, pending interaction lock, and persistent inline error display.
@@ -72,18 +83,29 @@ export function ConfirmDialog({
     const content = contentRef.current;
     if (!content) return;
     const active = document.activeElement;
-    if (pending) {
-      const isDisabledControl =
-        active instanceof HTMLElement &&
-        'disabled' in active &&
-        Boolean((active as HTMLButtonElement).disabled);
-      if (!(active instanceof HTMLElement) || !content.contains(active) || isDisabledControl) {
+    const focusLostToBody =
+      active === null || active === document.body || active === document.documentElement;
+    const focusOnDisabledInnerControl =
+      active instanceof HTMLElement && content.contains(active) && isControlDisabled(active);
+
+    if (focusLostToBody || focusOnDisabledInnerControl) {
+      if (!pending && cancelRef.current && !isControlDisabled(cancelRef.current)) {
+        cancelRef.current.focus();
+      } else {
         content.focus();
       }
-    } else if (active === content && cancelRef.current && !cancelRef.current.disabled) {
+      return;
+    }
+
+    if (
+      !pending &&
+      active === content &&
+      cancelRef.current &&
+      !isControlDisabled(cancelRef.current)
+    ) {
       cancelRef.current.focus();
     }
-  }, [open, pending]);
+  }, [open, pending, confirmDisabled]);
 
   const handleOpenChange = (nextOpen: boolean): void => {
     if (pending && !nextOpen) return;

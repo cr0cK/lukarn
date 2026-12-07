@@ -169,6 +169,9 @@ const {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
   EmptyState,
   IconButton,
@@ -382,6 +385,97 @@ describe('UIS-P2 ConfirmDialog / AlertDialog', () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
     assert.ok(document.activeElement === opener, 'Escape restores focus to opener');
+  });
+
+  it('traps focus on fieldset-disabled and confirmDisabled transitions while keeping child Popover open', () => {
+    function FieldsetAndPopoverHarness(): ReactElement {
+      const [pending, setPending] = useState(false);
+      const [confirmDisabled, setConfirmDisabled] = useState(false);
+      const [popOpen, setPopOpen] = useState(false);
+      return h(
+        FragmentHost,
+        null,
+        h(
+          ConfirmDialog,
+          {
+            open: true,
+            onOpenChange: () => {},
+            title: 'Save setup',
+            confirmLabel: 'Confirm',
+            pending,
+            confirmDisabled,
+            onConfirm: () => setPending(true),
+          },
+          h(
+            'fieldset',
+            { disabled: pending },
+            h('input', { 'aria-label': 'Bucket name', defaultValue: 'photos' }),
+          ),
+          h(
+            Popover,
+            { open: popOpen, onOpenChange: setPopOpen },
+            h(PopoverTrigger, { asChild: true }, h(Button, null, 'Pick help')),
+            h(
+              PopoverContent,
+              null,
+              h('input', { 'aria-label': 'Filter help', defaultValue: 'tips' }),
+            ),
+          ),
+        ),
+        h(Button, { id: 'toggle-pending', onClick: () => setPending((p) => !p) }, 'Toggle pending'),
+        h(
+          Button,
+          { id: 'toggle-confirm-disabled', onClick: () => setConfirmDisabled((d) => !d) },
+          'Toggle confirmDisabled',
+        ),
+        h(Button, { id: 'outside-trap-target' }, 'Outside'),
+      );
+    }
+
+    render(h(Providers, null, h(FieldsetAndPopoverHarness)));
+    const dialog = document.querySelector('[role="alertdialog"]')!;
+    const outsideBtn = document.querySelector<HTMLButtonElement>('#outside-trap-target')!;
+
+    // 1. Focus inside fieldset -> enable pending -> fieldset becomes disabled -> outside focus trapped.
+    const fieldsetInput = dialog.querySelector<HTMLInputElement>(
+      'input[aria-label="Bucket name"]',
+    )!;
+    fieldsetInput.focus();
+    fireEvent.click(document.querySelector('#toggle-pending')!);
+    outsideBtn.focus();
+    assert.ok(
+      dialog.contains(document.activeElement),
+      'Inherited fieldset disabling must keep ConfirmDialog focus trap active',
+    );
+
+    // Clear pending and test confirmDisabled transition while Confirm is focused.
+    fireEvent.click(document.querySelector('#toggle-pending')!);
+    const confirmBtn = Array.from(dialog.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Confirm'),
+    )!;
+    confirmBtn.focus();
+    fireEvent.click(document.querySelector('#toggle-confirm-disabled')!);
+    assert.equal(confirmBtn.disabled, true);
+    outsideBtn.focus();
+    assert.ok(
+      dialog.contains(document.activeElement),
+      'Toggling confirmDisabled must move focus off disabled Confirm so trap holds',
+    );
+
+    // 2. Open child Popover, focus its portaled input, then toggle pending -> Popover stays open.
+    const popTrigger = Array.from(dialog.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Pick help',
+    )!;
+    fireEvent.click(popTrigger);
+    const popInput = document.querySelector<HTMLInputElement>('input[aria-label="Filter help"]')!;
+    assert.ok(popInput);
+    popInput.focus();
+    fireEvent.click(document.querySelector('#toggle-pending')!);
+    assert.ok(
+      document.querySelector('[data-slot="popover-content"]'),
+      'Entering pending must not pull focus out of an open child Popover',
+    );
+    assert.ok(document.activeElement === popInput);
   });
 });
 
@@ -839,6 +933,48 @@ describe('UIS-P2 AccountMenu', () => {
     assert.ok(document.activeElement === changelogLink);
   });
 
+  it('restores focus to desktop Account trigger when manual Install dialog closes on Escape', async () => {
+    const originalUA = Object.getOwnPropertyDescriptor(Navigator.prototype, 'userAgent');
+    Object.defineProperty(navigator, 'userAgent', {
+      value: 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)',
+      configurable: true,
+    });
+    try {
+      mountAccountMenu(false);
+      const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Account"]')!;
+      assert.ok(trigger);
+
+      fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+      fireEvent.click(trigger);
+      const installItem = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ).find((el) => el.textContent?.includes('Install'));
+      assert.ok(installItem, 'Manual Install item should appear on iPad desktop layout');
+
+      installItem.focus();
+      fireEvent.click(installItem);
+
+      const installDialog = document.querySelector('[data-slot="responsive-dialog"]')!;
+      assert.ok(installDialog, 'Install modal should open');
+
+      fireEvent.keyDown(installDialog, { key: 'Escape', bubbles: true });
+      assert.equal(document.querySelector('[data-slot="responsive-dialog"]') === null, true);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+      assert.ok(
+        document.activeElement === trigger,
+        'Closing manual Install dialog on desktop must restore focus to Account trigger',
+      );
+    } finally {
+      if (originalUA) {
+        Object.defineProperty(Navigator.prototype, 'userAgent', originalUA);
+      } else {
+        delete (navigator as { userAgent?: string }).userAgent;
+      }
+    }
+  });
+
   it('renders gesture Sheet with initial menu focus, arrow navigation, and clears state across md round trip', async () => {
     mountAccountMenu(true);
     const trigger = document.querySelector('button[aria-label="Account"]')!;
@@ -1277,6 +1413,128 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
     assert.equal(openA, false, 'Dialog A moved to a new portalContainer becomes topmost');
     assert.equal(openB, true, 'Dialog B must remain open');
+
+    // Concurrent open (same commit with explicit portalContainer) and parent portal move keep Select on top.
+    toast.dismiss();
+    let concurrentDialogOpen = true;
+    let concurrentSelectOpen = true;
+    const renderConcurrent = (container: HTMLElement) =>
+      view.rerender(
+        h(
+          Providers,
+          null,
+          h(ResponsiveDialog, {
+            open: concurrentDialogOpen,
+            title: 'Host Dialog',
+            portalContainer: container,
+            onClose: () => {
+              concurrentDialogOpen = false;
+            },
+            children: h(
+              Select,
+              {
+                open: concurrentSelectOpen,
+                onOpenChange: (next) => {
+                  concurrentSelectOpen = next;
+                },
+                defaultValue: 'viewer',
+              },
+              h(SelectTrigger, { 'aria-label': 'Concurrent role' }, h(SelectValue, null)),
+              h(
+                SelectContent,
+                { portalContainer: container },
+                h(SelectItem, { value: 'viewer' }, 'Viewer'),
+                h(SelectItem, { value: 'admin' }, 'Admin'),
+              ),
+            ),
+          }),
+          h(Toaster),
+        ),
+      );
+
+    renderConcurrent(portalA);
+    renderConcurrent(portalB);
+    act(() => {
+      toast.success('Concurrent');
+    });
+    fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
+    assert.equal(
+      concurrentSelectOpen,
+      false,
+      'Child Select must receive Escape before enclosing ResponsiveDialog even after parent portal move',
+    );
+    assert.equal(concurrentDialogOpen, true, 'Enclosing ResponsiveDialog must stay open');
+  });
+
+  it('respects DropdownMenuSub cancellable onEscapeKeyDown with active Toast', () => {
+    let cancelSubEscape = true;
+    let subEscapeCount = 0;
+
+    function SubmenuHarness(): ReactElement {
+      const [menuOpen, setMenuOpen] = useState(true);
+      const [subOpen, setSubOpen] = useState(false);
+
+      return h(
+        FragmentHost,
+        null,
+        h(
+          DropdownMenu,
+          { open: menuOpen, onOpenChange: setMenuOpen },
+          h(DropdownMenuTrigger, { asChild: true }, h(Button, null, 'Actions')),
+          h(
+            DropdownMenuContent,
+            null,
+            h(
+              DropdownMenuSub,
+              { open: subOpen, onOpenChange: setSubOpen },
+              h(DropdownMenuSubTrigger, { onClick: () => setSubOpen(true) }, 'More'),
+              h(
+                DropdownMenuSubContent,
+                {
+                  onEscapeKeyDown: (event) => {
+                    subEscapeCount += 1;
+                    if (cancelSubEscape) {
+                      event.preventDefault();
+                    }
+                  },
+                },
+                h(DropdownMenuItem, null, 'Nested action'),
+              ),
+            ),
+          ),
+        ),
+        h(Toaster),
+      );
+    }
+
+    render(h(Providers, null, h(SubmenuHarness)));
+
+    const subTrigger = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+      (el) => el.textContent?.includes('More'),
+    )!;
+    assert.ok(subTrigger);
+    fireEvent.click(subTrigger);
+    assert.ok(document.querySelector('[data-slot="dropdown-menu-sub-content"]'));
+
+    act(() => {
+      toast.success('Submenu toast');
+    });
+
+    fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
+    assert.equal(subEscapeCount, 1);
+    assert.ok(
+      document.querySelector('[data-slot="dropdown-menu-sub-content"]'),
+      'preventDefault on submenu Escape must keep submenu open',
+    );
+    assert.ok(
+      document.querySelector('[data-slot="dropdown-menu-content"]'),
+      'preventDefault on submenu Escape must keep parent menu open',
+    );
+
+    cancelSubEscape = false;
+    fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
+    assert.equal(subEscapeCount, 2);
+    assert.equal(document.querySelector('[data-slot="dropdown-menu-content"]') === null, true);
   });
 });
 
@@ -1359,6 +1617,27 @@ describe('UIS-P2 Toaster and toast', () => {
       'Closing the last toast from viewport must restore focus to prior page control',
     );
 
+    // Programmatic toast.dismiss(id) / toast.dismiss() while focus is inside viewport also restores focus.
+    let progToastId = '';
+    act(() => {
+      progToastId = toast.success('Programmatic');
+    });
+    const progCloseBtn = document.querySelector<HTMLButtonElement>(
+      '[data-slot="toast"] button[aria-label="Close"]',
+    )!;
+    assert.ok(progCloseBtn);
+    focusBtn.focus();
+    fireEvent.keyDown(document, { key: 'F8', code: 'F8', bubbles: true });
+    progCloseBtn.focus();
+    act(() => {
+      toast.dismiss(progToastId);
+    });
+    assert.equal(document.querySelector('[data-slot="toast"]') === null, true);
+    assert.ok(
+      document.activeElement === focusBtn,
+      'Programmatic toast.dismiss(id) from viewport must restore focus to prior page control',
+    );
+
     // Switch to French locale on a fresh LocaleProvider and verify localized labels
     // (temporarily override providerLabel to ensure ToastPrimitive.Provider reads it).
     const originalProviderLabel = fr['toast.providerLabel'];
@@ -1416,6 +1695,8 @@ describe('UIS-P2 Tabs, PageHeader, and token hygiene', () => {
 
     const tabs = document.querySelectorAll('[role="tab"]');
     assert.equal(tabs.length, 2);
+    assert.match(tabs[0]?.className ?? '', /\brounded-md\b/);
+    assert.equal(/\brounded-sm\b/.test(tabs[0]?.className ?? ''), false);
     assert.equal(tabs[0]?.getAttribute('aria-selected'), 'true');
     assert.match(document.body.textContent ?? '', /Panel 1/);
 

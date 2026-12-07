@@ -1,10 +1,15 @@
 import {
   createContext,
+  createElement,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
   useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -39,6 +44,7 @@ export function stopOverlayKeyPropagation(
 
 interface ActiveOverlayEntry {
   id: symbol;
+  depth: number;
   onEscape: (event: KeyboardEvent) => void;
 }
 
@@ -47,12 +53,32 @@ const activeOverlays: ActiveOverlayEntry[] = [];
 interface OverlayControlValue {
   open: boolean;
   close: () => void;
+  depth: number;
 }
 
+const OverlayDepthContext = createContext(0);
 const OverlayCloseContext = createContext<OverlayControlValue | null>(null);
 
-/** Provider exposing the enclosing overlay root's open state and close callback. */
-export const OverlayCloseProvider = OverlayCloseContext.Provider;
+/** Provider exposing the enclosing overlay root's open state, close callback, and nesting depth. */
+export function OverlayCloseProvider({
+  value,
+  children,
+}: {
+  value: { open: boolean; close: () => void };
+  children: ReactNode;
+}): ReactElement {
+  const depth = useContext(OverlayDepthContext);
+  const contextValue = useMemo<OverlayControlValue>(
+    () => ({ open: value.open, close: value.close, depth }),
+    [value.open, value.close, depth],
+  );
+
+  return createElement(
+    OverlayCloseContext.Provider,
+    { value: contextValue },
+    createElement(OverlayDepthContext.Provider, { value: depth + 1 }, children),
+  );
+}
 
 /** Reads the enclosing overlay root's open state and close callback. */
 export function useOverlayClose(): OverlayControlValue | null {
@@ -104,6 +130,8 @@ export function useRegisterOverlayEscape(
   layerKey?: unknown,
 ): void {
   const overlay = useOverlayClose();
+  const fallbackDepth = useContext(OverlayDepthContext);
+  const depth = overlay?.depth ?? fallbackDepth;
   const isEnabled = enabled ?? overlay?.open ?? true;
   // Normalize omitted/null/document.body portal targets to one stable identity
   // so no-op portal prop changes (`undefined` <-> `null`) never reorder the stack.
@@ -118,6 +146,7 @@ export function useRegisterOverlayEscape(
     const id = Symbol('overlay');
     activeOverlays.push({
       id,
+      depth,
       onEscape: (event) => onEscapeRef.current(event),
     });
     return () => {
@@ -126,15 +155,20 @@ export function useRegisterOverlayEscape(
         activeOverlays.splice(index, 1);
       }
     };
-  }, [isEnabled, resolvedLayerKey]);
+  }, [isEnabled, depth, resolvedLayerKey]);
 }
 
 /**
- * Forwards `Escape` from a `Toast` or `Tooltip` layer to the topmost active
- * overlay when one is open. Returns `true` when an overlay was present.
+ * Forwards `Escape` from a `Toast` or `Tooltip` layer to the deepest/topmost
+ * active overlay when one is open. Returns `true` when an overlay was present.
  */
 export function dispatchEscapeToTopOverlay(event: KeyboardEvent): boolean {
-  const top = activeOverlays[activeOverlays.length - 1];
+  let top: ActiveOverlayEntry | undefined;
+  for (const entry of activeOverlays) {
+    if (!top || entry.depth >= top.depth) {
+      top = entry;
+    }
+  }
   if (!top) return false;
   top.onEscape(event);
   return true;
@@ -143,9 +177,12 @@ export function dispatchEscapeToTopOverlay(event: KeyboardEvent): boolean {
 /**
  * Captures the active element before a controlled dialog opens and returns an
  * `onCloseAutoFocus` handler (plus an unmount fallback) that restores focus to
- * the opener when the dialog closes or unmounts.
+ * `openerRefOverride` (when provided) or the captured opener on close/unmount.
  */
-export function useRestoreOpenerFocus(open: boolean): (event?: Event) => void {
+export function useRestoreOpenerFocus(
+  open: boolean,
+  openerRefOverride?: RefObject<HTMLElement | null>,
+): (event?: Event) => void {
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
 
@@ -160,18 +197,21 @@ export function useRestoreOpenerFocus(open: boolean): (event?: Event) => void {
     wasOpenRef.current = open;
   }, [open]);
 
-  const restoreFocus = useCallback((event?: Event) => {
-    const opener = openerRef.current;
-    if (opener && opener.isConnected) {
-      event?.preventDefault();
-      opener.focus();
-    }
-  }, []);
+  const restoreFocus = useCallback(
+    (event?: Event) => {
+      const opener = openerRefOverride?.current ?? openerRef.current;
+      if (opener && opener.isConnected) {
+        event?.preventDefault();
+        opener.focus();
+      }
+    },
+    [openerRefOverride],
+  );
 
   useEffect(() => {
     if (!open) return;
     return () => {
-      const opener = openerRef.current;
+      const opener = openerRefOverride?.current ?? openerRef.current;
       queueMicrotask(() => {
         if (
           opener &&
@@ -182,7 +222,7 @@ export function useRestoreOpenerFocus(open: boolean): (event?: Event) => void {
         }
       });
     };
-  }, [open]);
+  }, [open, openerRefOverride]);
 
   return restoreFocus;
 }

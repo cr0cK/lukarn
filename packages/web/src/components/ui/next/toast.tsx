@@ -36,9 +36,16 @@ const DEFAULT_TOAST_DURATION_MS = 5000;
 let nextToastSequence = 0;
 let currentToasts: ToastEntry[] = [];
 const listeners = new Set<() => void>();
+const beforeEmptyListeners = new Set<() => void>();
 
 function emit(): void {
   for (const listener of listeners) {
+    listener();
+  }
+}
+
+function notifyBeforeEmpty(): void {
+  for (const listener of beforeEmptyListeners) {
     listener();
   }
 }
@@ -69,12 +76,16 @@ function pushToast({
 function dismissToast(id?: string): void {
   if (id === undefined) {
     if (currentToasts.length === 0) return;
+    notifyBeforeEmpty();
     currentToasts = [];
     emit();
     return;
   }
   const filtered = currentToasts.filter((entry) => entry.id !== id);
   if (filtered.length !== currentToasts.length) {
+    if (filtered.length === 0) {
+      notifyBeforeEmpty();
+    }
     currentToasts = filtered;
     emit();
   }
@@ -135,8 +146,24 @@ export function Toaster(): ReactElement {
       }
     };
 
+    const onBeforeEmpty = (): void => {
+      const viewport = viewportRef.current;
+      const active = document.activeElement;
+      if (
+        viewport &&
+        active instanceof HTMLElement &&
+        (viewport === active || viewport.contains(active))
+      ) {
+        shouldRestoreFocusRef.current = true;
+      }
+    };
+
+    beforeEmptyListeners.add(onBeforeEmpty);
     document.addEventListener('focusin', onFocusIn);
-    return () => document.removeEventListener('focusin', onFocusIn);
+    return () => {
+      beforeEmptyListeners.delete(onBeforeEmpty);
+      document.removeEventListener('focusin', onFocusIn);
+    };
   }, []);
 
   useLayoutEffect(() => {
@@ -164,18 +191,7 @@ export function Toaster(): ReactElement {
           // Radix's single built-in announcer handles live-region speech once.
           type={item.tone === 'error' ? 'foreground' : 'background'}
           onOpenChange={(open) => {
-            if (!open) {
-              const viewport = viewportRef.current;
-              const active = document.activeElement;
-              if (
-                viewport &&
-                active instanceof HTMLElement &&
-                (viewport === active || viewport.contains(active))
-              ) {
-                shouldRestoreFocusRef.current = true;
-              }
-              dismissToast(item.id);
-            }
+            if (!open) dismissToast(item.id);
           }}
           onEscapeKeyDown={(event) => {
             // Delegate Escape to an active overlay only when one is open; otherwise

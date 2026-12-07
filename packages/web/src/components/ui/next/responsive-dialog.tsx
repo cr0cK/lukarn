@@ -1,6 +1,6 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
-import type { ReactElement, ReactNode } from 'react';
+import type { ReactElement, ReactNode, RefObject } from 'react';
 import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
 import {
@@ -35,6 +35,8 @@ export interface ResponsiveDialogProps {
   maxWidthClass?: string;
   /** Optional portal mount target. */
   portalContainer?: HTMLElement | null;
+  /** Optional explicit opener element to restore focus to upon close. */
+  openerRef?: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -51,10 +53,11 @@ export function ResponsiveDialog({
   footer,
   maxWidthClass = 'md:max-w-lg',
   portalContainer,
+  openerRef,
 }: ResponsiveDialogProps): ReactElement {
   const t = useT();
   const hasDescription = description !== undefined && description !== null && description !== false;
-  const restoreOpenerFocus = useRestoreOpenerFocus(open);
+  const restoreOpenerFocus = useRestoreOpenerFocus(open, openerRef);
 
   useRegisterOverlayEscape(
     (event) => {
