@@ -579,10 +579,23 @@ function collectRelationalTriggerText(selectorText: string, info: ExternalCssInf
 function splitTopLevelCompounds(selector: string): string[] {
   const compounds: string[] = [];
   let depth = 0;
+  let quote: '"' | "'" | null = null;
   let tokenStart = -1;
   for (let i = 0; i < selector.length; i++) {
     const ch = selector[i]!;
-    if (ch === '(' || ch === '[') {
+    if (ch === '\\') {
+      if (tokenStart === -1) tokenStart = i;
+      i++;
+      continue;
+    }
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      if (tokenStart === -1) tokenStart = i;
+      quote = ch;
+    } else if (ch === '(' || ch === '[') {
       if (tokenStart === -1) tokenStart = i;
       depth++;
     } else if ((ch === ')' || ch === ']') && depth > 0) {
@@ -610,17 +623,53 @@ function extractBalancedGroupArg(
   openParenIdx: number,
 ): { arg: string; nextIdx: number } {
   let depth = 0;
+  let bracketDepth = 0;
+  let quote: '"' | "'" | null = null;
   for (let i = openParenIdx; i < compound.length; i++) {
     const ch = compound[i];
-    if (ch === '(') depth++;
-    else if (ch === ')') {
-      depth--;
-      if (depth === 0) {
-        return { arg: compound.slice(openParenIdx + 1, i), nextIdx: i + 1 };
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '[') bracketDepth++;
+    else if (ch === ']' && bracketDepth > 0) bracketDepth--;
+    else if (bracketDepth === 0) {
+      if (ch === '(') depth++;
+      else if (ch === ')') {
+        depth--;
+        if (depth === 0) {
+          return { arg: compound.slice(openParenIdx + 1, i), nextIdx: i + 1 };
+        }
       }
     }
   }
   return { arg: compound.slice(openParenIdx + 1), nextIdx: compound.length };
+}
+
+function findNextTopLevelOpenParen(compound: string, fromIdx: number): number {
+  let bracketDepth = 0;
+  let quote: '"' | "'" | null = null;
+  for (let i = fromIdx; i < compound.length; i++) {
+    const ch = compound[i];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '[') bracketDepth++;
+    else if (ch === ']' && bracketDepth > 0) bracketDepth--;
+    else if (bracketDepth === 0 && ch === '(') return i;
+  }
+  return -1;
 }
 
 function stripInteractiveFunctionalWrappers(compound: string): string | null {
@@ -652,10 +701,20 @@ function collectAncestorInteractiveTriggers(
 ): void {
   const parts: string[] = [];
   let depth = 0;
+  let quote: '"' | "'" | null = null;
   let start = 0;
   for (let i = 0; i < selectorText.length; i++) {
     const ch = selectorText[i];
-    if (ch === '(' || ch === '[') depth++;
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(' || ch === '[') depth++;
     else if ((ch === ')' || ch === ']') && depth > 0) depth--;
     else if (ch === ',' && depth === 0) {
       parts.push(selectorText.slice(start, i));
@@ -676,7 +735,7 @@ function collectAncestorInteractiveTriggers(
 
     for (let i = 0; i < compounds.length - 1; i++) {
       const c = compounds[i]!;
-      const ancestorSelector = stripDynamicConditionsForMatching(c, false);
+      const ancestorSelector = stripInteractiveFunctionalWrappers(c);
       if (/:hover(?![a-zA-Z0-9_-])/i.test(c)) {
         info.ancestorTriggers.push({ kind: 'hover', ancestorSelector, rhsMatchSelector });
       }
@@ -691,7 +750,7 @@ function collectAncestorInteractiveTriggers(
       const c = compounds[i]!;
       let cursor = 0;
       while (cursor < c.length) {
-        const parenIdx = c.indexOf('(', cursor);
+        const parenIdx = findNextTopLevelOpenParen(c, cursor);
         if (parenIdx === -1) break;
         const { arg, nextIdx } = extractBalancedGroupArg(c, parenIdx);
         cursor = nextIdx;

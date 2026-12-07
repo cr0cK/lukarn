@@ -4190,6 +4190,60 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       });
       assert.equal(isDesc.hidden, true);
       isHoverView.unmount();
+
+      // Quoted closing parenthesis inside `:is()` attribute selector and negated `.interactive:hover`.
+      hoverStyleTag.textContent =
+        '.help:is([data-label="Example (compact) )"]:hover *) { display: block; }';
+      const quotedParenView = render(
+        h(
+          'div',
+          { className: 'hover-group', 'data-label': 'Example (compact) )' },
+          h('button', { type: 'button', className: 'quoted-paren-btn' }, 'Trigger'),
+          h(
+            Field,
+            null,
+            h(FieldControl, null, h(Input)),
+            h(FieldDescription, { className: 'help' }, 'Quoted paren help'),
+          ),
+        ),
+      );
+      const quotedDesc = document.querySelector('[data-slot="field-description"]') as HTMLElement;
+      const quotedInput = quotedParenView.getByRole('textbox');
+      assert.equal(quotedDesc.hidden, true);
+      hoverActive = true;
+      await act(async () => {
+        fireEvent.mouseOver(document.querySelector('.quoted-paren-btn') as Element);
+      });
+      assert.equal(quotedDesc.hidden, false);
+      assert.ok(quotedInput.getAttribute('aria-describedby')?.includes('description'));
+      quotedParenView.unmount();
+
+      hoverStyleTag.textContent = '.hover-group:not(.interactive:hover) .help { display: block; }';
+      hoverActive = true;
+      const negatedHoverView = render(
+        h(
+          'div',
+          { className: 'hover-group interactive' },
+          h('button', { type: 'button', className: 'negated-hover-btn' }, 'Trigger'),
+          h(
+            Field,
+            null,
+            h(FieldControl, null, h(Input)),
+            h(FieldDescription, { className: 'help' }, 'Negated hover help'),
+          ),
+        ),
+      );
+      const negatedDesc = document.querySelector('[data-slot="field-description"]') as HTMLElement;
+      const negatedInput = negatedHoverView.getByRole('textbox');
+      assert.equal(negatedDesc.hidden, false);
+      assert.ok(negatedInput.getAttribute('aria-describedby')?.includes('description'));
+      hoverActive = false;
+      await act(async () => {
+        fireEvent.mouseOver(document.querySelector('.negated-hover-btn') as Element);
+      });
+      assert.equal(negatedDesc.hidden, true);
+      assert.equal(negatedInput.getAttribute('aria-describedby'), null);
+      negatedHoverView.unmount();
     } finally {
       hoverStyleTag.remove();
       window.getComputedStyle = savedHoverGcs;
