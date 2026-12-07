@@ -1,15 +1,12 @@
 import * as SelectPrimitive from '@radix-ui/react-select';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react';
 import {
-  Children,
   type ComponentPropsWithoutRef,
   type ComponentRef,
   createContext,
   type Dispatch,
   forwardRef,
-  isValidElement,
   type ReactElement,
-  type ReactNode,
   type SetStateAction,
   useCallback,
   useContext,
@@ -22,32 +19,17 @@ import { flushSync } from 'react-dom';
 import { cn } from '@/lib/cn';
 
 interface SelectDisabledSyncContextValue {
-  staticTriggerDisabled: boolean;
   setTriggerDisabled: Dispatch<SetStateAction<boolean>>;
+  setTriggerDoc: Dispatch<SetStateAction<Document | null>>;
 }
 
 const noopSetTriggerDisabled: Dispatch<SetStateAction<boolean>> = () => {};
+const noopSetTriggerDoc: Dispatch<SetStateAction<Document | null>> = () => {};
 
 const SelectDisabledSyncContext = createContext<SelectDisabledSyncContextValue>({
-  staticTriggerDisabled: false,
   setTriggerDisabled: noopSetTriggerDisabled,
+  setTriggerDoc: noopSetTriggerDoc,
 });
-
-function hasStaticDisabledTrigger(children: ReactNode): boolean {
-  let found = false;
-  Children.forEach(children, (child) => {
-    if (found || !isValidElement<{ disabled?: boolean; children?: ReactNode }>(child)) return;
-    if (child.type === SelectTrigger) {
-      if (child.props.disabled) found = true;
-      return;
-    }
-    if (child.type === Select) return;
-    if (child.props.children !== undefined && hasStaticDisabledTrigger(child.props.children)) {
-      found = true;
-    }
-  });
-  return found;
-}
 
 function isDisabledByAncestorFieldset(el: Element): boolean {
   for (let p = el.parentElement; p; p = p.parentElement) {
@@ -79,6 +61,7 @@ export interface SelectProps extends Omit<
 /** Keyboard-navigable select root supporting `value={null}` resets for controlled-empty pickers. */
 export function Select({
   value,
+  defaultValue,
   disabled,
   open,
   defaultOpen,
@@ -87,17 +70,20 @@ export function Select({
   children,
   ...props
 }: SelectProps): ReactElement {
-  const rootValue = value === null ? '' : value;
+  const isValueControlled = value !== undefined;
+  const [uncontrolledValue, setUncontrolledValue] = useState<string>(() => defaultValue ?? '');
+  const resolvedValue = isValueControlled ? (value === null ? '' : value) : uncontrolledValue;
   const rootDisabled = Boolean(disabled);
-  const staticTriggerDisabled = hasStaticDisabledTrigger(children);
   const [triggerDisabled, setTriggerDisabled] = useState(false);
-  const effectiveDisabled = rootDisabled || staticTriggerDisabled || triggerDisabled;
+  const [triggerDoc, setTriggerDoc] = useState<Document | null>(null);
+  const effectiveDisabled = rootDisabled || triggerDisabled;
   const isOpenControlled = open !== undefined;
   const [uncontrolledOpen, setUncontrolledOpen] = useState(() =>
     effectiveDisabled ? false : Boolean(defaultOpen),
   );
   const effectiveOpen = effectiveDisabled ? false : isOpenControlled ? open : uncontrolledOpen;
   const prevOpenRef = useRef(effectiveOpen);
+  const changingSelectTargetRef = useRef<HTMLSelectElement | null>(null);
 
   useLayoutEffect(() => {
     const wasOpen = prevOpenRef.current;
@@ -107,6 +93,24 @@ export function Select({
       onOpenChange?.(false);
     }
   }, [effectiveDisabled, effectiveOpen, isOpenControlled, onOpenChange]);
+
+  useLayoutEffect(() => {
+    if (!effectiveDisabled || !triggerDoc) return;
+    const onCaptureChange = (event: Event) => {
+      changingSelectTargetRef.current =
+        event.target instanceof HTMLSelectElement ? event.target : null;
+    };
+    const clearCaptureTarget = () => {
+      changingSelectTargetRef.current = null;
+    };
+    triggerDoc.addEventListener('change', onCaptureChange, true);
+    triggerDoc.addEventListener('change', clearCaptureTarget, false);
+    return () => {
+      triggerDoc.removeEventListener('change', onCaptureChange, true);
+      triggerDoc.removeEventListener('change', clearCaptureTarget, false);
+      changingSelectTargetRef.current = null;
+    };
+  }, [effectiveDisabled, triggerDoc]);
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
@@ -119,21 +123,26 @@ export function Select({
 
   const handleValueChange = useCallback(
     (nextValue: string) => {
-      if (effectiveDisabled) return;
+      if (effectiveDisabled) {
+        // Guard uncontrolled selection state AND revert any direct change event dispatched on a disabled companion select.
+        if (changingSelectTargetRef.current) {
+          changingSelectTargetRef.current.value = resolvedValue;
+          changingSelectTargetRef.current = null;
+        }
+        return;
+      }
+      if (!isValueControlled) setUncontrolledValue(nextValue);
       onValueChange?.(nextValue);
     },
-    [effectiveDisabled, onValueChange],
+    [effectiveDisabled, isValueControlled, onValueChange, resolvedValue],
   );
 
-  const syncCtx = useMemo(
-    () => ({ staticTriggerDisabled, setTriggerDisabled }),
-    [staticTriggerDisabled],
-  );
+  const syncCtx = useMemo(() => ({ setTriggerDisabled, setTriggerDoc }), []);
 
   return (
     <SelectDisabledSyncContext.Provider value={syncCtx}>
       <SelectPrimitive.Root
-        value={rootValue}
+        value={resolvedValue}
         disabled={effectiveDisabled}
         open={effectiveOpen}
         onOpenChange={handleOpenChange}
@@ -168,14 +177,14 @@ export const SelectTrigger = forwardRef<
   { className, children, disabled, asChild: _asChild, ...props },
   ref,
 ): ReactElement {
-  const { staticTriggerDisabled, setTriggerDisabled } = useContext(SelectDisabledSyncContext);
+  const { setTriggerDisabled, setTriggerDoc } = useContext(SelectDisabledSyncContext);
   const triggerElRef = useRef<HTMLButtonElement | null>(null);
   const lastDisabledRef = useRef<boolean | null>(null);
   const ownDisabledProp = Boolean(disabled);
 
   useLayoutEffect(() => {
     const computeDisabled = (): boolean => {
-      if (!staticTriggerDisabled && ownDisabledProp) return true;
+      if (ownDisabledProp) return true;
       const button = triggerElRef.current;
       return button ? isDisabledByAncestorFieldset(button) : false;
     };
@@ -188,40 +197,76 @@ export const SelectTrigger = forwardRef<
     syncState(computeDisabled());
 
     const button = triggerElRef.current;
-    const fieldsets: Element[] = [];
-    for (let p = button?.parentElement ?? null; p; p = p.parentElement) {
-      if (p.localName === 'fieldset') fieldsets.push(p);
+    const doc = button?.ownerDocument ?? null;
+    setTriggerDoc((prev) => (prev === doc ? prev : doc));
+    if (!button || !doc || typeof MutationObserver === 'undefined') {
+      return undefined;
     }
 
-    let observer: MutationObserver | undefined;
-    if (fieldsets.length > 0 && typeof MutationObserver !== 'undefined') {
-      observer = new MutationObserver(() => {
-        if (!triggerElRef.current?.isConnected && !ownDisabledProp) return;
-        const next = computeDisabled();
-        if (next === lastDisabledRef.current) return;
-        flushSync(() => {
-          syncState(next);
-        });
+    let trackedFieldsets: Element[] = [];
+    const fieldsetObserver = new MutationObserver(() => {
+      if (!triggerElRef.current?.isConnected && !ownDisabledProp) return;
+      const next = computeDisabled();
+      if (next === lastDisabledRef.current) return;
+      flushSync(() => {
+        syncState(next);
       });
-      for (const fs of fieldsets) {
-        observer.observe(fs, {
+    });
+
+    const rebindFieldsets = () => {
+      fieldsetObserver.disconnect();
+      trackedFieldsets = [];
+      for (let p = button.parentElement; p; p = p.parentElement) {
+        if (p.localName === 'fieldset') trackedFieldsets.push(p);
+      }
+      for (const fs of trackedFieldsets) {
+        fieldsetObserver.observe(fs, {
           attributes: true,
           attributeFilter: ['disabled'],
           childList: true,
           subtree: true,
         });
       }
-    }
+    };
+
+    rebindFieldsets();
+
+    const moveRoot = doc.documentElement ?? doc;
+    const moveObserver = new MutationObserver((mutations) => {
+      const moved = mutations.some((m) => {
+        for (let i = 0; i < m.addedNodes.length; i++) {
+          const added = m.addedNodes[i];
+          if (
+            added &&
+            (added === button || (added.nodeType === 1 && (added as Element).contains(button)))
+          ) {
+            return true;
+          }
+        }
+        return trackedFieldsets.some((fs) => m.target === fs || fs.contains(m.target));
+      });
+      if (!moved) return;
+      rebindFieldsets();
+      const next = computeDisabled();
+      if (next === lastDisabledRef.current) return;
+      flushSync(() => {
+        syncState(next);
+      });
+    });
+    moveObserver.observe(moveRoot, { childList: true, subtree: true });
+
     return () => {
-      observer?.disconnect();
+      moveObserver.disconnect();
+      fieldsetObserver.disconnect();
     };
   });
 
   useLayoutEffect(() => {
     return () => {
       setTriggerDisabled(false);
+      setTriggerDoc(null);
     };
-  }, [setTriggerDisabled]);
+  }, [setTriggerDisabled, setTriggerDoc]);
 
   const mergedRef = useCallback(
     (node: HTMLButtonElement | null) => {

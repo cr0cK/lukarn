@@ -39,17 +39,28 @@ interface FieldControlValue {
   activeErrorId: string | null;
 }
 
+interface DescriptionSlotRegistration {
+  requestedId: string | null;
+  active: boolean;
+}
+
 interface ErrorSlotRegistration {
   requestedId: string | null;
+  active: boolean;
   hasInline: boolean;
 }
 
 interface FieldActionsValue {
   setControlIdOverride: (id: string | undefined) => void;
-  registerDescription: (slotId: string, requestedId: string | null | undefined) => void;
+  registerDescription: (
+    slotId: string,
+    requestedId: string | null | undefined,
+    active: boolean,
+  ) => void;
   registerError: (
     slotId: string,
     requestedId: string | null | undefined,
+    active: boolean,
     hasInline: boolean,
   ) => void;
 }
@@ -90,22 +101,27 @@ export interface FieldProps extends HTMLAttributes<HTMLDivElement> {
   error?: string | null;
 }
 
+interface SlotRegistrationEntry {
+  requestedId: string | null;
+  active: boolean;
+}
+
 function resolveRegisteredIds(
-  registry: Map<string, string | null>,
+  registry: Map<string, SlotRegistrationEntry>,
   defaultBaseId: string,
   reservedIds?: ReadonlySet<string>,
 ): { resolvedIds: Map<string, string>; joined: string | null } {
   const used = new Set<string>(reservedIds);
   const resolvedIds = new Map<string, string>();
-  for (const [slotId, explicitId] of registry) {
-    if (explicitId) {
-      used.add(explicitId);
-      resolvedIds.set(slotId, explicitId);
+  for (const [slotId, entry] of registry) {
+    if (entry.requestedId) {
+      used.add(entry.requestedId);
+      resolvedIds.set(slotId, entry.requestedId);
     }
   }
   let suffix = 2;
-  for (const [slotId, explicitId] of registry) {
-    if (explicitId) continue;
+  for (const [slotId, entry] of registry) {
+    if (entry.requestedId) continue;
     let candidate = defaultBaseId;
     while (used.has(candidate)) {
       candidate = `${defaultBaseId}-${suffix++}`;
@@ -114,7 +130,8 @@ function resolveRegisteredIds(
     resolvedIds.set(slotId, candidate);
   }
   const ordered: string[] = [];
-  for (const slotId of registry.keys()) {
+  for (const [slotId, entry] of registry) {
+    if (!entry.active) continue;
     const resolved = resolvedIds.get(slotId);
     if (resolved && !ordered.includes(resolved)) ordered.push(resolved);
   }
@@ -125,9 +142,9 @@ function resolveRegisteredIds(
 export function Field({ id, error, className, children, ...props }: FieldProps): ReactElement {
   const generatedId = useId();
   const [controlIdOverride, setControlIdOverride] = useState<string | undefined>(undefined);
-  const [descriptionRegistry, setDescriptionRegistry] = useState<Map<string, string | null>>(
-    () => new Map(),
-  );
+  const [descriptionRegistry, setDescriptionRegistry] = useState<
+    Map<string, DescriptionSlotRegistration>
+  >(() => new Map());
   const [errorRegistry, setErrorRegistry] = useState<Map<string, ErrorSlotRegistration>>(
     () => new Map(),
   );
@@ -137,7 +154,7 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
   const errorId = `${generatedId}-error`;
   const hasInlineError = useMemo(() => {
     for (const entry of errorRegistry.values()) {
-      if (entry.hasInline) return true;
+      if (entry.active && entry.hasInline) return true;
     }
     return false;
   }, [errorRegistry]);
@@ -157,13 +174,10 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
     () => new Set(resolvedDescriptionIds.values()),
     [resolvedDescriptionIds],
   );
-  const { resolvedIds: resolvedErrorIds, joined: registeredErrorIds } = useMemo(() => {
-    const activeEntries = new Map<string, string | null>();
-    for (const [slotId, entry] of errorRegistry) {
-      activeEntries.set(slotId, entry.requestedId);
-    }
-    return resolveRegisteredIds(activeEntries, errorId, resolvedDescriptionSet);
-  }, [errorRegistry, errorId, resolvedDescriptionSet]);
+  const { resolvedIds: resolvedErrorIds, joined: registeredErrorIds } = useMemo(
+    () => resolveRegisteredIds(errorRegistry, errorId, resolvedDescriptionSet),
+    [errorRegistry, errorId, resolvedDescriptionSet],
+  );
   const activeErrorId = hasError ? registeredErrorIds : null;
 
   const meta = useMemo<FieldMetaValue>(
@@ -188,22 +202,24 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
   const actions = useMemo<FieldActionsValue>(
     () => ({
       setControlIdOverride,
-      registerDescription: (slotId, requestedId) => {
+      registerDescription: (slotId, requestedId, active) => {
         setDescriptionRegistry((prev) => {
-          const had = prev.has(slotId);
+          const existing = prev.get(slotId);
           if (requestedId === undefined) {
-            if (!had) return prev;
+            if (!existing) return prev;
             const next = new Map(prev);
             next.delete(slotId);
             return next;
           }
-          if (had && prev.get(slotId) === requestedId) return prev;
+          if (existing && existing.requestedId === requestedId && existing.active === active) {
+            return prev;
+          }
           const next = new Map(prev);
-          next.set(slotId, requestedId);
+          next.set(slotId, { requestedId, active });
           return next;
         });
       },
-      registerError: (slotId, requestedId, hasInline) => {
+      registerError: (slotId, requestedId, active, hasInline) => {
         setErrorRegistry((prev) => {
           const existing = prev.get(slotId);
           if (requestedId === undefined) {
@@ -215,12 +231,13 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
           if (
             existing &&
             existing.requestedId === requestedId &&
+            existing.active === active &&
             existing.hasInline === hasInline
           ) {
             return prev;
           }
           const next = new Map(prev);
-          next.set(slotId, { requestedId, hasInline });
+          next.set(slotId, { requestedId, active, hasInline });
           return next;
         });
       },
@@ -800,11 +817,8 @@ const GLOBAL_ARIA_ATTRS = new Set([
 function getEffectiveAriaRole(el: Element): string | null {
   const raw = el.getAttribute('role');
   if (!raw) return null;
-  for (const token of raw
-    .trim()
-    .toLowerCase()
-    .split(/[ \t\n\f\r]+/)) {
-    if (CONCRETE_ARIA_ROLES.has(token)) return token;
+  for (const token of raw.toLowerCase().split(/[ \t\n\f\r]+/)) {
+    if (token && CONCRETE_ARIA_ROLES.has(token)) return token;
   }
   return null;
 }
@@ -1036,21 +1050,30 @@ function isNodeAffected(
   attributeName: string | null,
   mutationType?: MutationRecordType,
   oldValue?: string | null,
+  addedNodes?: NodeList,
 ): boolean {
   const fieldRoot = entry.el.closest('[data-slot="field"]') ?? entry.el;
   if (fieldRoot.contains(target)) {
     return true;
   }
   if (target.contains(fieldRoot)) {
-    if (
-      kind === 'mutation' &&
-      mutationType === 'childList' &&
-      !css.hasCrossOrigin &&
-      !css.hasHasSelector &&
-      !css.hasSiblingSelector &&
-      !css.hasPositionalSelector
-    ) {
-      return false;
+    if (kind === 'mutation' && mutationType === 'childList') {
+      if (addedNodes) {
+        for (let i = 0; i < addedNodes.length; i++) {
+          const added = addedNodes[i];
+          if (added && added.contains(fieldRoot)) {
+            return true;
+          }
+        }
+      }
+      if (
+        !css.hasCrossOrigin &&
+        !css.hasHasSelector &&
+        !css.hasSiblingSelector &&
+        !css.hasPositionalSelector
+      ) {
+        return false;
+      }
     }
     return true;
   }
@@ -1237,12 +1260,15 @@ function getDocumentCoordinator(doc: Document): DocumentPresenceCoordinator {
     attributeName: string | null,
     mutationType?: MutationRecordType,
     oldValue?: string | null,
+    addedNodes?: NodeList,
   ): PresenceCoordinatorEntry[] => {
     const css = coordinator.getCssInfo();
     const affected: PresenceCoordinatorEntry[] = [];
     for (const entry of entries) {
       if (!entry.active || !entry.el.isConnected) continue;
-      if (isNodeAffected(entry, target, css, kind, attributeName, mutationType, oldValue)) {
+      if (
+        isNodeAffected(entry, target, css, kind, attributeName, mutationType, oldValue, addedNodes)
+      ) {
         affected.push(entry);
       }
     }
@@ -1291,6 +1317,7 @@ function getDocumentCoordinator(doc: Document): DocumentPresenceCoordinator {
         mutation.attributeName,
         mutation.type,
         mutation.oldValue,
+        mutation.addedNodes,
       )) {
         if (entry !== excludeEntry) affectedSet.add(entry);
       }
@@ -1407,6 +1434,7 @@ interface FeedbackContainerPresenceOptions {
 interface FeedbackContainerPresence {
   containerPresent: boolean;
   inlinePresent: boolean;
+  reserveSlotId: boolean;
   containerRef: (node: HTMLElement | null) => void;
   inlineRef: (node: HTMLSpanElement | null) => void;
 }
@@ -1428,6 +1456,7 @@ function useFeedbackContainerPresence({
   const [presence, setPresence] = useState({
     inlinePresent: initialInline,
     containerPresent: initialContainer,
+    reserveSlotId: initialContainer || hasFallback,
   });
   const measureImplRef = useRef<(hasHiddenRule?: boolean) => void>(() => {});
   const coordinatorEntryRef = useRef<PresenceCoordinatorEntry | null>(null);
@@ -1464,6 +1493,7 @@ function useFeedbackContainerPresence({
       if (!containerEl) return;
       let nextInline = false;
       let nextContainer = false;
+      let nextReserveSlotId = false;
 
       const runProbe = () => {
         const hideState = ownHideRef.current;
@@ -1482,6 +1512,29 @@ function useFeedbackContainerPresence({
           }
         }
 
+        const inlineEl = inlineElRef.current;
+        const probeInlineElement = (
+          parentInvisible: boolean,
+          styleCache: StyleCache,
+          hiddenRuleLoaded: boolean,
+        ): boolean => {
+          if (!inlineEl) return false;
+          const inlineHadHidden = inlineEl.hasAttribute('hidden');
+          const inlinePrevAriaHidden = inlineEl.getAttribute('aria-hidden');
+          const inlinePrevClassName = inlineEl.className;
+          if (inlineHadHidden) inlineEl.removeAttribute('hidden');
+          if (inlinePrevAriaHidden !== null) inlineEl.removeAttribute('aria-hidden');
+          inlineEl.className = 'contents';
+          try {
+            return hasVisibleDomContent(inlineEl, parentInvisible, styleCache, hiddenRuleLoaded);
+          } finally {
+            if (inlineHadHidden) inlineEl.setAttribute('hidden', '');
+            if (inlinePrevAriaHidden !== null)
+              inlineEl.setAttribute('aria-hidden', inlinePrevAriaHidden);
+            inlineEl.className = inlinePrevClassName;
+          }
+        };
+
         try {
           const styleCache: StyleCache = new Map();
           const hiddenRuleLoaded =
@@ -1498,15 +1551,11 @@ function useFeedbackContainerPresence({
             const containerSelfInvisible = isSelfInvisible(containerEl, styleCache);
             if (hasStaticInline) {
               if (hasInlineElement) {
-                const inlineEl = inlineElRef.current;
-                nextInline = inlineEl
-                  ? hasVisibleDomContent(
-                      inlineEl,
-                      containerSelfInvisible,
-                      styleCache,
-                      hiddenRuleLoaded,
-                    )
-                  : false;
+                nextInline = probeInlineElement(
+                  containerSelfInvisible,
+                  styleCache,
+                  hiddenRuleLoaded,
+                );
               } else {
                 nextInline = hasVisibleDomContent(containerEl, false, styleCache, hiddenRuleLoaded);
               }
@@ -1517,6 +1566,35 @@ function useFeedbackContainerPresence({
               nextContainer =
                 !containerSelfInvisible ||
                 hasVisibleDomContent(containerEl, false, styleCache, hiddenRuleLoaded);
+            }
+            if (nextContainer) {
+              nextReserveSlotId = true;
+            } else if (hasStaticInline && containerSelfInvisible) {
+              if (!hasInlineElement) {
+                nextReserveSlotId = true;
+              } else {
+                const prevInlineVis = containerEl.style.visibility;
+                containerEl.style.visibility = 'visible';
+                try {
+                  nextReserveSlotId = probeInlineElement(false, new Map(), hiddenRuleLoaded);
+                } finally {
+                  containerEl.style.visibility = prevInlineVis;
+                }
+              }
+            }
+          } else {
+            if (!hasInlineElement && (hasStaticInline || hasFallback)) {
+              nextReserveSlotId = true;
+            } else if (hasFallback) {
+              nextReserveSlotId = true;
+            } else if (hasStaticInline && hasInlineElement) {
+              const prevInlineVis = containerEl.style.visibility;
+              containerEl.style.visibility = 'visible';
+              try {
+                nextReserveSlotId = probeInlineElement(false, new Map(), hiddenRuleLoaded);
+              } finally {
+                containerEl.style.visibility = prevInlineVis;
+              }
             }
           }
         } finally {
@@ -1539,9 +1617,15 @@ function useFeedbackContainerPresence({
       }
 
       setPresence((prev) =>
-        prev.inlinePresent === nextInline && prev.containerPresent === nextContainer
+        prev.inlinePresent === nextInline &&
+        prev.containerPresent === nextContainer &&
+        prev.reserveSlotId === nextReserveSlotId
           ? prev
-          : { inlinePresent: nextInline, containerPresent: nextContainer },
+          : {
+              inlinePresent: nextInline,
+              containerPresent: nextContainer,
+              reserveSlotId: nextReserveSlotId,
+            },
       );
     };
     const containerEl = containerElRef.current;
@@ -1592,6 +1676,7 @@ function useFeedbackContainerPresence({
   return {
     containerPresent: active && presence.containerPresent,
     inlinePresent: active && hasStaticInline && presence.inlinePresent,
+    reserveSlotId: active && presence.reserveSlotId,
     containerRef,
     inlineRef,
   };
@@ -1682,13 +1767,14 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
     probeRole: props.role,
   });
   const hasContent = !containerHidden && presence.containerPresent;
+  const reserveId = !containerHidden && presence.reserveSlotId;
 
   useLayoutEffect(() => {
-    actions.registerDescription(slotId, hasContent ? (id ?? null) : undefined);
-  }, [slotId, hasContent, id, actions]);
+    actions.registerDescription(slotId, reserveId ? (id ?? null) : undefined, hasContent);
+  }, [slotId, reserveId, hasContent, id, actions]);
 
   useLayoutEffect(() => {
-    return () => actions.registerDescription(slotId, undefined);
+    return () => actions.registerDescription(slotId, undefined, false);
   }, [slotId, actions]);
 
   if (!hasStaticContent) return null;
@@ -2096,13 +2182,19 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
   });
   const hasInlineChildren = !containerHidden && presence.inlinePresent;
   const hasContent = !containerHidden && presence.containerPresent;
+  const reserveId = !containerHidden && presence.reserveSlotId;
 
   useLayoutEffect(() => {
-    actions.registerError(slotId, hasContent ? (id ?? null) : undefined, hasInlineChildren);
-  }, [slotId, hasInlineChildren, hasContent, id, actions]);
+    actions.registerError(
+      slotId,
+      reserveId ? (id ?? null) : undefined,
+      hasContent,
+      hasInlineChildren,
+    );
+  }, [slotId, reserveId, hasInlineChildren, hasContent, id, actions]);
 
   useLayoutEffect(() => {
-    return () => actions.registerError(slotId, undefined, false);
+    return () => actions.registerError(slotId, undefined, false, false);
   }, [slotId, actions]);
 
   if (!hasAnyStatic) return null;

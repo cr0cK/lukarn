@@ -3255,7 +3255,9 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           '[role="alert"].role-hidden-err{display:none}' +
           '[data-slot="field"]:first-child .first-child-feedback{display:none}' +
           '.pré\\a0 vu ~ [data-slot="field"] .nbsp-cls-feedback{display:none}' +
-          '.état ~ [data-slot="field"] .nonascii-feedback{display:none}';
+          '.état ~ [data-slot="field"] .nonascii-feedback{display:none}' +
+          'p[id$="-error-2"]{display:none}' +
+          '.contents .contents-tip{visibility:hidden}';
         document.head.appendChild(relStyle);
         const origRelGetComputedStyle = globalThis.getComputedStyle;
         let measuredStyleCalls = 0;
@@ -3429,6 +3431,24 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   if (prop === 'display') {
                     return drv?.classList.contains('pré\u00a0vu') ? 'none' : 'block';
                   }
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            if (elt.localName === 'p' && elt.id.endsWith('-error-2')) {
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') return 'none';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            if (elt.classList.contains('contents-tip') && elt.closest('.contents')) {
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'visibility') return 'hidden';
                   const v = Reflect.get(target, prop);
                   return typeof v === 'function' ? v.bind(target) : v;
                 },
@@ -3658,6 +3678,32 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                 h(FieldControl, null, h(Input)),
                 h(FieldDescription, { className: 'nbsp-cls-feedback' }, 'NBSP sibling hint'),
               ),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Suffixed second error field'),
+                h(FieldControl, null, h(Input)),
+                h(FieldError, null, 'First active err'),
+                h(FieldError, null, 'Second suffix-hidden err'),
+              ),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Contents selector tip field'),
+                h(FieldControl, null, h(Input)),
+                h(FieldDescription, null, h('span', { className: 'contents-tip' }, 'Tip')),
+              ),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'NBSP presentation role field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldDescription,
+                  { id: 'nbsp-role-desc' },
+                  h('img', { alt: 'Diagram', role: '\u00a0presentation' }),
+                ),
+              ),
             ),
           );
           const disabledFieldInput = disabledAndResetView.getByLabelText('Disabled driver field');
@@ -3684,6 +3730,11 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
             'Positional first-child field',
           );
           const nbspSibInput = disabledAndResetView.getByLabelText('NBSP class sibling field');
+          const suffixErrInput = disabledAndResetView.getByLabelText('Suffixed second error field');
+          const contentsTipInput = disabledAndResetView.getByLabelText(
+            'Contents selector tip field',
+          );
+          const nbspRoleInput = disabledAndResetView.getByLabelText('NBSP presentation role field');
           assert.equal(explicitHiddenInput.getAttribute('aria-invalid'), null);
           assert.equal(explicitHiddenInput.getAttribute('aria-describedby'), null);
           assert.equal(cssHiddenInput.getAttribute('aria-invalid'), null);
@@ -3693,6 +3744,14 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           assert.equal(idRoleHiddenInput.getAttribute('aria-describedby'), null);
           assert.equal(firstChildInput.getAttribute('aria-describedby'), null);
           assert.equal(nbspSibInput.getAttribute('aria-describedby'), null);
+          assert.equal(suffixErrInput.getAttribute('aria-invalid'), 'true');
+          assert.ok(suffixErrInput.getAttribute('aria-describedby'));
+          assert.equal(
+            suffixErrInput.getAttribute('aria-describedby')!.includes('-error-2'),
+            false,
+          );
+          assert.equal(contentsTipInput.getAttribute('aria-describedby'), null);
+          assert.equal(nbspRoleInput.getAttribute('aria-describedby'), 'nbsp-role-desc');
           assert.equal(disabledFieldInput.getAttribute('aria-invalid'), 'true');
           await act(async () => {
             (document.getElementById('driver-disabled-input') as HTMLInputElement).disabled = true;
@@ -3772,6 +3831,40 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           });
           assert.ok(nbspSibInput.getAttribute('aria-describedby'));
           disabledAndResetView.unmount();
+
+          // Reparenting a mounted Field portal container from a hidden parent to a visible parent re-evaluates presence.
+          const reparentOuter = document.createElement('div');
+          const reparentHiddenParent = document.createElement('div');
+          reparentHiddenParent.hidden = true;
+          const reparentVisibleParent = document.createElement('div');
+          const reparentPortalHost = document.createElement('div');
+          reparentHiddenParent.appendChild(reparentPortalHost);
+          reparentOuter.appendChild(reparentHiddenParent);
+          reparentOuter.appendChild(reparentVisibleParent);
+          document.body.appendChild(reparentOuter);
+          try {
+            const reparentView = render(
+              createPortal(
+                h(
+                  Field,
+                  null,
+                  h(FieldLabel, null, 'Reparented portal field'),
+                  h(FieldControl, null, h(Input)),
+                  h(FieldDescription, { id: 'reparent-desc' }, 'Portal hint'),
+                ),
+                reparentPortalHost,
+              ),
+            );
+            const reparentInput = reparentView.getByLabelText('Reparented portal field');
+            assert.equal(reparentInput.getAttribute('aria-describedby'), null);
+            await act(async () => {
+              reparentVisibleParent.appendChild(reparentPortalHost);
+            });
+            assert.equal(reparentInput.getAttribute('aria-describedby'), 'reparent-desc');
+            reparentView.unmount();
+          } finally {
+            reparentOuter.remove();
+          }
 
           // Unrelated `<input>` BEFORE 50 rich fields with matching `.reset-feedback` RHS + spaced `~`: 0 calls.
           const perfFields = Array.from({ length: 50 }, (_, idx) =>
@@ -4030,45 +4123,16 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     // Disabling SelectTrigger keeps the hidden native select disabled synchronously in the very
     // first commit (`useLayoutEffect` on parent) even inside `FieldControl` and on re-enable
     // transitions (`disabled: true -> false`), so form validity/submission never lag by a commit.
-    let mountEmptyValidity: boolean | undefined;
-    let mountEmptyHasAlbum: boolean | undefined;
-    let mountWrappedValidity: boolean | undefined;
-    let mountPopulatedHasAlbum: boolean | undefined;
-    let toggleDisabledHasAlbum: boolean | undefined;
     let setDynDisabled!: (v: boolean) => void;
     const SyncSelectMountHarness = () => {
       const [dynDisabled, setDyn] = useState(false);
       setDynDisabled = setDyn;
-      const emptyFormRef = { current: null as HTMLFormElement | null };
-      const wrappedFormRef = { current: null as HTMLFormElement | null };
-      const populatedFormRef = { current: null as HTMLFormElement | null };
-      const dynamicFormRef = { current: null as HTMLFormElement | null };
-      useLayoutEffect(() => {
-        if (emptyFormRef.current) {
-          mountEmptyValidity = emptyFormRef.current.checkValidity();
-          mountEmptyHasAlbum = new window.FormData(emptyFormRef.current).has('album');
-        }
-        if (wrappedFormRef.current) {
-          mountWrappedValidity = wrappedFormRef.current.checkValidity();
-        }
-        if (populatedFormRef.current) {
-          mountPopulatedHasAlbum = new window.FormData(populatedFormRef.current).has('album');
-        }
-        if (dynamicFormRef.current) {
-          toggleDisabledHasAlbum = new window.FormData(dynamicFormRef.current).has('album');
-        }
-      });
       return h(
         'div',
         null,
         h(
           'form',
-          {
-            id: 'select-disabled-form',
-            ref: (node: HTMLFormElement | null) => {
-              emptyFormRef.current = node;
-            },
-          },
+          { id: 'select-disabled-form' },
           h(
             Select,
             { name: 'album', required: true, value: null },
@@ -4082,11 +4146,7 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
         ),
         h(
           'form',
-          {
-            ref: (node: HTMLFormElement | null) => {
-              wrappedFormRef.current = node;
-            },
-          },
+          { id: 'select-wrapped-form' },
           h(
             Field,
             null,
@@ -4105,11 +4165,7 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
         ),
         h(
           'form',
-          {
-            ref: (node: HTMLFormElement | null) => {
-              populatedFormRef.current = node;
-            },
-          },
+          { id: 'select-populated-form' },
           h(
             Select,
             { name: 'album', value: 'a1' },
@@ -4123,11 +4179,7 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
         ),
         h(
           'form',
-          {
-            ref: (node: HTMLFormElement | null) => {
-              dynamicFormRef.current = node;
-            },
-          },
+          { id: 'select-dynamic-form' },
           h(
             Select,
             { name: 'album', value: 'a1' },
@@ -4142,23 +4194,23 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
       );
     };
     const disabledFormView = render(h(SyncSelectMountHarness));
-    assert.equal(mountEmptyValidity, true);
-    assert.equal(mountEmptyHasAlbum, false);
-    assert.equal(mountWrappedValidity, true);
-    assert.equal(mountPopulatedHasAlbum, false);
-    const dynamicForm = disabledFormView
-      .getByLabelText('Dynamic disabled album picker')
-      .closest('form')!;
+    const disabledForm = document.getElementById('select-disabled-form') as HTMLFormElement;
+    const wrappedForm = document.getElementById('select-wrapped-form') as HTMLFormElement;
+    const populatedForm = document.getElementById('select-populated-form') as HTMLFormElement;
+    const dynamicForm = document.getElementById('select-dynamic-form') as HTMLFormElement;
+    assert.equal(disabledForm.checkValidity(), true);
+    assert.equal(new window.FormData(disabledForm).has('album'), false);
+    assert.equal(wrappedForm.checkValidity(), true);
+    assert.equal(new window.FormData(populatedForm).has('album'), false);
     assert.equal(new window.FormData(dynamicForm).has('album'), true);
     await act(async () => {
       setDynDisabled(true);
     });
-    assert.equal(toggleDisabledHasAlbum, false);
+    assert.equal(new window.FormData(dynamicForm).has('album'), false);
     await act(async () => {
       setDynDisabled(false);
     });
-    assert.equal(toggleDisabledHasAlbum, true);
-    const disabledForm = document.getElementById('select-disabled-form') as HTMLFormElement;
+    assert.equal(new window.FormData(dynamicForm).has('album'), true);
     const nativeHiddenSelect = disabledForm.querySelector('select');
     assert.equal(nativeHiddenSelect?.disabled, true);
     disabledFormView.unmount();
@@ -4456,6 +4508,140 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     assert.deepEqual(refEvents, ['mount']);
     refCleanupView.unmount();
     assert.deepEqual(refEvents, ['mount', 'cleanup']);
+
+    // Disabled uncontrolled Select rejects direct native select change events before and after re-enabling.
+    let setNativeChangeDisabled!: (d: boolean) => void;
+    const nativeChangeLog: string[] = [];
+    const NativeChangeDisabledHarness = () => {
+      const [dis, setDis] = useState(true);
+      setNativeChangeDisabled = setDis;
+      return h(
+        'form',
+        { id: 'select-native-change-form' },
+        h(
+          Select,
+          {
+            name: 'picker',
+            defaultValue: 'one',
+            disabled: dis,
+            onValueChange: (v) => nativeChangeLog.push(v),
+          },
+          h(
+            SelectTrigger,
+            { 'aria-label': 'Native change guarded picker' },
+            h(SelectValue, { placeholder: 'Pick' }),
+          ),
+          h(
+            SelectContent,
+            null,
+            h(SelectItem, { value: 'one' }, 'One'),
+            h(SelectItem, { value: 'two' }, 'Two'),
+          ),
+        ),
+      );
+    };
+    const nativeChangeView = render(h(NativeChangeDisabledHarness));
+    const nativeChangeForm = document.getElementById(
+      'select-native-change-form',
+    ) as HTMLFormElement;
+    const nativePickerSelect = nativeChangeForm.querySelector(
+      'select[name="picker"]',
+    ) as HTMLSelectElement;
+    await act(async () => {
+      nativePickerSelect.value = 'two';
+      nativePickerSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    assert.deepEqual(nativeChangeLog, []);
+    await act(async () => {
+      setNativeChangeDisabled(false);
+    });
+    assert.equal(new window.FormData(nativeChangeForm).get('picker'), 'one');
+    assert.equal(
+      nativeChangeView.getByRole('combobox', { name: 'Native change guarded picker' }).textContent,
+      'One',
+    );
+    nativeChangeView.unmount();
+
+    // Moving a trigger between two enabled fieldsets rebinds fieldset observers, and inner Suspense promises stay isolated.
+    const crossFsView = render(
+      h(
+        'form',
+        { id: 'select-cross-fs-form' },
+        h(
+          Select,
+          { name: 'picker', defaultValue: 'a' },
+          h(
+            'fieldset',
+            { id: 'cross-fs-a' },
+            h(
+              'div',
+              { id: 'cross-fs-wrap' },
+              h(
+                SelectTrigger,
+                { 'aria-label': 'Cross fieldset picker' },
+                h(SelectValue, { placeholder: 'Pick' }),
+              ),
+            ),
+          ),
+          h('fieldset', { id: 'cross-fs-b' }),
+          h(SelectContent, null, h(SelectItem, { value: 'a' }, 'Alpha')),
+        ),
+      ),
+    );
+    const crossFsForm = document.getElementById('select-cross-fs-form') as HTMLFormElement;
+    const crossFsB = document.getElementById('cross-fs-b') as HTMLFieldSetElement;
+    const crossFsWrap = document.getElementById('cross-fs-wrap') as HTMLDivElement;
+    crossFsB.appendChild(crossFsWrap);
+    await Promise.resolve();
+    crossFsB.disabled = true;
+    await Promise.resolve();
+    assert.equal(
+      (crossFsForm.querySelector('[data-slot="select-trigger"]') as HTMLButtonElement).matches(
+        ':disabled',
+      ),
+      true,
+    );
+    assert.equal(new window.FormData(crossFsForm).has('picker'), false);
+    crossFsView.unmount();
+
+    const NullSibling = (_props: { children?: ReactNode }) => null;
+    const pendingSelectPromise = new Promise<void>(() => {});
+    let suspenseIsolateView!: ReturnType<typeof render>;
+    await act(async () => {
+      suspenseIsolateView = render(
+        h(
+          Suspense,
+          { fallback: h('div', null, 'Outer fallback') },
+          h(
+            Select,
+            { defaultValue: 'a' },
+            h(
+              SelectTrigger,
+              { 'aria-label': 'Suspense isolated trigger' },
+              h(SelectValue, { placeholder: 'Pick' }),
+            ),
+            h(NullSibling, null, h(SelectTrigger, { disabled: true }, 'Ignored')),
+            h(
+              Suspense,
+              { fallback: h('div', null, 'Inner fallback') },
+              pendingSelectPromise as unknown as ReactNode,
+            ),
+            h(SelectContent, null, h(SelectItem, { value: 'a' }, 'Alpha')),
+          ),
+        ),
+      );
+    });
+    assert.equal(suspenseIsolateView.queryByText('Outer fallback'), null);
+    assert.ok(suspenseIsolateView.getByText('Inner fallback'));
+    assert.equal(
+      (
+        suspenseIsolateView.getByRole('combobox', {
+          name: 'Suspense isolated trigger',
+        }) as HTMLButtonElement
+      ).disabled,
+      false,
+    );
+    suspenseIsolateView.unmount();
   });
 });
 
