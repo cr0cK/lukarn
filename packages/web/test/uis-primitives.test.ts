@@ -2795,6 +2795,15 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                 'svg',
                 { id: 'ext-hidden-svg', role: 'img' },
                 h('g', { 'aria-hidden': 'true' }, h('title', null, 'Hidden')),
+                h(
+                  'g',
+                  {
+                    id: 'warning-svg-group',
+                    role: 'graphics-object',
+                    style: { display: 'none' },
+                  },
+                  h('title', null, 'Invalid date'),
+                ),
               ),
               h(
                 Field,
@@ -2851,6 +2860,43 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   h('svg', { role: 'img' }, h('title', null, 'Direct warning')),
                 ),
               ),
+              h(
+                Field,
+                { id: 'ref-svg-group-field', error: 'Group ref fallback' },
+                h(FieldLabel, null, 'Ref svg group field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'ref-svg-group-err' },
+                  h('span', { role: 'img', 'aria-labelledby': 'warning-svg-group' }),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'cv-hidden-field', error: 'Content visibility fallback' },
+                h(FieldLabel, null, 'Content visibility field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'cv-hidden-err' },
+                  h(
+                    'span',
+                    { style: { contentVisibility: 'hidden' } as CSSProperties },
+                    'Collapsed error',
+                  ),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'graphics-role-field', error: 'Graphics role fallback' },
+                h(FieldLabel, null, 'Graphics role field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'graphics-role-err' },
+                  h('span', { role: 'graphics-symbol none', title: 'Graphics warning' }),
+                ),
+              ),
             ),
           ),
         );
@@ -2884,6 +2930,23 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         );
         assert.equal(getFallbackSiblingText('direct-svg-err'), null);
         assert.equal(document.getElementById('direct-svg-err')?.textContent, 'Direct warning');
+        assert.equal(
+          wrappedRetryView.getByLabelText('Ref svg group field').getAttribute('aria-describedby'),
+          'ref-svg-group-err',
+        );
+        assert.equal(getFallbackSiblingText('ref-svg-group-err'), null);
+        assert.equal(
+          wrappedRetryView
+            .getByLabelText('Content visibility field')
+            .getAttribute('aria-describedby'),
+          'cv-hidden-err',
+        );
+        assert.equal(getFallbackSiblingText('cv-hidden-err'), 'Content visibility fallback');
+        assert.equal(
+          wrappedRetryView.getByLabelText('Graphics role field').getAttribute('aria-describedby'),
+          'graphics-role-err',
+        );
+        assert.equal(getFallbackSiblingText('graphics-role-err'), null);
 
         // Delayed stylesheet loads remeasure computed display without leaving listeners attached after unmount.
         const sheetLink = document.createElement('link');

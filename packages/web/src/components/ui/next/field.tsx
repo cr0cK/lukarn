@@ -396,10 +396,22 @@ function hasLoadedHiddenClassRule(doc: Document): boolean {
 
 function isSubtreeCollapsed(el: Element): boolean {
   if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return true;
-  const inlineDisplay = 'style' in el ? (el as HTMLElement).style?.display : undefined;
-  if (inlineDisplay === 'none') return true;
+  type StyleWithContentVisibility = CSSStyleDeclaration & { contentVisibility?: string };
+  const inlineStyle = 'style' in el ? (el as HTMLElement).style : undefined;
+  const inlineDisplay = inlineStyle?.display;
+  const inlineContentVisibility =
+    inlineStyle?.getPropertyValue?.('content-visibility') ||
+    (inlineStyle as StyleWithContentVisibility | undefined)?.contentVisibility;
+  if (inlineDisplay === 'none' || inlineContentVisibility === 'hidden') return true;
   if (el.isConnected && typeof getComputedStyle === 'function') {
-    if (getComputedStyle(el).display === 'none') return true;
+    const computed = getComputedStyle(el) as StyleWithContentVisibility;
+    if (
+      computed.display === 'none' ||
+      computed.getPropertyValue?.('content-visibility') === 'hidden' ||
+      computed.contentVisibility === 'hidden'
+    ) {
+      return true;
+    }
   }
   if (
     !inlineDisplay &&
@@ -532,6 +544,9 @@ const CONCRETE_ARIA_ROLES = new Set([
   'figure',
   'form',
   'generic',
+  'graphics-document',
+  'graphics-object',
+  'graphics-symbol',
   'grid',
   'gridcell',
   'group',
@@ -602,9 +617,11 @@ function getEffectiveAriaRole(el: Element): string | null {
   return null;
 }
 
-function hasSvgDirectTitle(svg: Element): boolean {
-  if (svg.localName !== 'svg') return false;
-  for (let child = svg.firstElementChild; child; child = child.nextElementSibling) {
+function hasSvgDirectTitle(el: Element, allowNestedSvgElement = false): boolean {
+  if (el.localName !== 'svg' && (!allowNestedSvgElement || el.closest('svg') === null)) {
+    return false;
+  }
+  for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
     if (child.localName !== 'title') continue;
     if (child.hasAttribute('hidden') || child.getAttribute('aria-hidden') === 'true') {
       continue;
@@ -620,6 +637,7 @@ function hasLabelledByTargetContent(
   includeHiddenSubtree: boolean,
   selfSlotContainer?: Element,
   selfSlotIds?: ReadonlySet<string>,
+  isReferencedRoot = true,
 ): boolean {
   if (visited.has(target)) return false;
   if (!includeHiddenSubtree && isElementHiddenForAccName(target, selfSlotContainer, selfSlotIds)) {
@@ -628,7 +646,7 @@ function hasLabelledByTargetContent(
   visited.add(target);
   if (target.getAttribute('aria-label')?.trim()) return true;
   if (target.localName === 'img' && target.getAttribute('alt')?.trim()) return true;
-  if (hasSvgDirectTitle(target)) {
+  if (hasSvgDirectTitle(target, isReferencedRoot)) {
     return true;
   }
   const inlineWrapper = getSlotInlineWrapper(target);
@@ -653,6 +671,7 @@ function hasLabelledByTargetContent(
           includeHiddenSubtree,
           selfSlotContainer,
           selfSlotIds,
+          false,
         )
       ) {
         return true;
