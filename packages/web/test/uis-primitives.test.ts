@@ -2782,6 +2782,192 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           document.getElementById('title-ext-err')?.textContent,
           'External title fallback',
         );
+
+        // Effective role resolution (`role="presentation none"`), whitespace-only `alt=" "`,
+        // nested/hidden SVG `<title>` descendants, and external SVG refs preserve fallback,
+        // while a direct child SVG `<title>` suppresses it.
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              'div',
+              null,
+              h(
+                'svg',
+                { id: 'ext-hidden-svg', role: 'img' },
+                h('g', { 'aria-hidden': 'true' }, h('title', null, 'Hidden')),
+              ),
+              h(
+                Field,
+                { id: 'role-list-field', error: 'Role list fallback' },
+                h(FieldLabel, null, 'Role list field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'role-list-err' },
+                  h('span', { role: 'presentation none', title: 'Tooltip' }),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'ws-alt-field', error: 'Whitespace alt fallback' },
+                h(FieldLabel, null, 'Whitespace alt field'),
+                h(FieldControl, null, h(Input)),
+                h(FieldError, { id: 'ws-alt-err' }, h('img', { alt: '   ', title: 'Tooltip' })),
+              ),
+              h(
+                Field,
+                { id: 'hidden-svg-field', error: 'Hidden svg fallback' },
+                h(FieldLabel, null, 'Hidden svg field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'hidden-svg-err' },
+                  h(
+                    'svg',
+                    { role: 'img' },
+                    h('g', { 'aria-hidden': 'true' }, h('title', null, 'Hidden')),
+                  ),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'ext-hidden-svg-field', error: 'Ext hidden svg fallback' },
+                h(FieldLabel, null, 'Ext hidden svg field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'ext-hidden-svg-err' },
+                  h('span', { role: 'img', 'aria-labelledby': 'ext-hidden-svg' }),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'direct-svg-field', error: 'Direct svg fallback' },
+                h(FieldLabel, null, 'Direct svg field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'direct-svg-err' },
+                  h('svg', { role: 'img' }, h('title', null, 'Direct warning')),
+                ),
+              ),
+            ),
+          ),
+        );
+        const getFallbackSiblingText = (id: string): string | null =>
+          document.getElementById(id)?.querySelector('[data-field-inline]')?.nextSibling
+            ?.textContent ?? null;
+
+        assert.equal(
+          wrappedRetryView.getByLabelText('Role list field').getAttribute('aria-describedby'),
+          'role-list-err',
+        );
+        assert.equal(getFallbackSiblingText('role-list-err'), 'Role list fallback');
+        assert.equal(
+          wrappedRetryView.getByLabelText('Whitespace alt field').getAttribute('aria-describedby'),
+          'ws-alt-err',
+        );
+        assert.equal(getFallbackSiblingText('ws-alt-err'), 'Whitespace alt fallback');
+        assert.equal(
+          wrappedRetryView.getByLabelText('Hidden svg field').getAttribute('aria-describedby'),
+          'hidden-svg-err',
+        );
+        assert.equal(getFallbackSiblingText('hidden-svg-err'), 'Hidden svg fallback');
+        assert.equal(
+          wrappedRetryView.getByLabelText('Ext hidden svg field').getAttribute('aria-describedby'),
+          'ext-hidden-svg-err',
+        );
+        assert.equal(getFallbackSiblingText('ext-hidden-svg-err'), 'Ext hidden svg fallback');
+        assert.equal(
+          wrappedRetryView.getByLabelText('Direct svg field').getAttribute('aria-describedby'),
+          'direct-svg-err',
+        );
+        assert.equal(getFallbackSiblingText('direct-svg-err'), null);
+        assert.equal(document.getElementById('direct-svg-err')?.textContent, 'Direct warning');
+
+        // Delayed stylesheet loads remeasure computed display without leaving listeners attached after unmount.
+        const sheetLink = document.createElement('link');
+        sheetLink.setAttribute('rel', 'stylesheet');
+        document.head.appendChild(sheetLink);
+        let sheetApplied = false;
+        const savedGetComputedStyle = globalThis.getComputedStyle;
+        Object.defineProperty(globalThis, 'getComputedStyle', {
+          configurable: true,
+          value: (elt: Element, pseudoElt?: string | null) => {
+            const base = savedGetComputedStyle(elt, pseudoElt);
+            if (sheetApplied && elt.classList.contains('lazy-hide')) {
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') return 'none';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            return base;
+          },
+        });
+        const origAddListener = document.addEventListener.bind(document);
+        const origRemoveListener = document.removeEventListener.bind(document);
+        const activeLoadListeners = new Set<EventListenerOrEventListenerObject>();
+        document.addEventListener = ((
+          type: string,
+          listener: EventListenerOrEventListenerObject,
+          options?: boolean | AddEventListenerOptions,
+        ) => {
+          const capture = typeof options === 'boolean' ? options : Boolean(options?.capture);
+          if (type === 'load' && capture) activeLoadListeners.add(listener);
+          origAddListener(type, listener, options);
+        }) as typeof document.addEventListener;
+        document.removeEventListener = ((
+          type: string,
+          listener: EventListenerOrEventListenerObject,
+          options?: boolean | EventListenerOptions,
+        ) => {
+          const capture = typeof options === 'boolean' ? options : Boolean(options?.capture);
+          if (type === 'load' && capture) activeLoadListeners.delete(listener);
+          origRemoveListener(type, listener, options);
+        }) as typeof document.removeEventListener;
+        try {
+          wrappedRetryView.rerender(
+            wrapTree(
+              h(
+                Field,
+                { id: 'lazy-sheet-field', error: 'Delayed sheet fallback' },
+                h(FieldLabel, null, 'Lazy sheet'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'lazy-sheet-err' },
+                  h('span', { className: 'lazy-hide' }, 'Inline rule error'),
+                ),
+              ),
+            ),
+          );
+          assert.equal(getFallbackSiblingText('lazy-sheet-err'), null);
+          assert.equal(document.getElementById('lazy-sheet-err')?.textContent, 'Inline rule error');
+          assert.ok(activeLoadListeners.size > 0);
+          sheetApplied = true;
+          act(() => {
+            sheetLink.dispatchEvent(new window.Event('load'));
+          });
+          assert.equal(
+            wrappedRetryView.getByLabelText('Lazy sheet').getAttribute('aria-describedby'),
+            'lazy-sheet-err',
+          );
+          assert.equal(getFallbackSiblingText('lazy-sheet-err'), 'Delayed sheet fallback');
+          wrappedRetryView.unmount();
+          assert.equal(activeLoadListeners.size, 0);
+        } finally {
+          document.addEventListener = origAddListener;
+          document.removeEventListener = origRemoveListener;
+          wrappedRetryView.unmount();
+          sheetLink.remove();
+          Object.defineProperty(globalThis, 'getComputedStyle', {
+            configurable: true,
+            value: savedGetComputedStyle,
+          });
+        }
       } finally {
         Object.defineProperty(Object, 'hasOwn', { value: savedHasOwn, configurable: true });
       }

@@ -506,6 +506,114 @@ function isElementHiddenForAccName(
   return false;
 }
 
+const CONCRETE_ARIA_ROLES = new Set([
+  'alert',
+  'alertdialog',
+  'application',
+  'article',
+  'banner',
+  'blockquote',
+  'button',
+  'caption',
+  'cell',
+  'checkbox',
+  'code',
+  'columnheader',
+  'combobox',
+  'complementary',
+  'contentinfo',
+  'definition',
+  'deletion',
+  'dialog',
+  'directory',
+  'document',
+  'emphasis',
+  'feed',
+  'figure',
+  'form',
+  'generic',
+  'grid',
+  'gridcell',
+  'group',
+  'heading',
+  'img',
+  'insertion',
+  'link',
+  'list',
+  'listbox',
+  'listitem',
+  'log',
+  'main',
+  'mark',
+  'marquee',
+  'math',
+  'menu',
+  'menubar',
+  'menuitem',
+  'menuitemcheckbox',
+  'menuitemradio',
+  'meter',
+  'navigation',
+  'none',
+  'note',
+  'option',
+  'paragraph',
+  'presentation',
+  'progressbar',
+  'radio',
+  'radiogroup',
+  'region',
+  'row',
+  'rowgroup',
+  'rowheader',
+  'scrollbar',
+  'search',
+  'searchbox',
+  'separator',
+  'slider',
+  'spinbutton',
+  'status',
+  'strong',
+  'subscript',
+  'suggestion',
+  'superscript',
+  'switch',
+  'tab',
+  'table',
+  'tablist',
+  'tabpanel',
+  'term',
+  'textbox',
+  'time',
+  'timer',
+  'toolbar',
+  'tooltip',
+  'tree',
+  'treegrid',
+  'treeitem',
+]);
+
+function getEffectiveAriaRole(el: Element): string | null {
+  const raw = el.getAttribute('role');
+  if (!raw) return null;
+  for (const token of raw.trim().toLowerCase().split(/\s+/)) {
+    if (CONCRETE_ARIA_ROLES.has(token)) return token;
+  }
+  return null;
+}
+
+function hasSvgDirectTitle(svg: Element): boolean {
+  if (svg.localName !== 'svg') return false;
+  for (let child = svg.firstElementChild; child; child = child.nextElementSibling) {
+    if (child.localName !== 'title') continue;
+    if (child.hasAttribute('hidden') || child.getAttribute('aria-hidden') === 'true') {
+      continue;
+    }
+    if (child.textContent?.trim()) return true;
+  }
+  return false;
+}
+
 function hasLabelledByTargetContent(
   target: Element,
   visited: Set<Element>,
@@ -520,7 +628,7 @@ function hasLabelledByTargetContent(
   visited.add(target);
   if (target.getAttribute('aria-label')?.trim()) return true;
   if (target.localName === 'img' && target.getAttribute('alt')?.trim()) return true;
-  if (target.localName === 'svg' && target.querySelector('title')?.textContent?.trim()) {
+  if (hasSvgDirectTitle(target)) {
     return true;
   }
   const inlineWrapper = getSlotInlineWrapper(target);
@@ -535,9 +643,12 @@ function hasLabelledByTargetContent(
     if (child.nodeType === 3) {
       if ((child.textContent?.trim().length ?? 0) > 0) return true;
     } else if (child.nodeType === 1) {
+      const childEl = child as Element;
+      // Only direct SVG `<title>` children name an SVG element via `hasSvgDirectTitle`.
+      if (childEl.localName === 'title' && childEl.closest('svg') !== null) continue;
       if (
         hasLabelledByTargetContent(
-          child as Element,
+          childEl,
           visited,
           includeHiddenSubtree,
           selfSlotContainer,
@@ -634,9 +745,12 @@ function addObserveTarget(
 }
 
 function hasDirectTitleLabel(el: Element): boolean {
-  const role = el.getAttribute('role');
+  const role = getEffectiveAriaRole(el);
   if (role === 'presentation' || role === 'none') return false;
-  if (el.localName === 'img' && el.getAttribute('alt') === '') return false;
+  if (el.localName === 'img' && role !== 'img') {
+    const alt = el.getAttribute('alt');
+    if (alt !== null && alt.trim() === '') return false;
+  }
   return Boolean(el.getAttribute('title')?.trim());
 }
 
@@ -656,13 +770,14 @@ function hasVisibleDomContent(
       if (!currentInvisible && (child.textContent?.trim().length ?? 0) > 0) return true;
     } else if (child.nodeType === 1) {
       const el = child as Element;
+      if (el.localName === 'title' && el.closest('svg') !== null) continue;
       if (isSubtreeCollapsed(el)) continue;
       const childInvisible = isSelfInvisible(el);
       if (
         !childInvisible &&
         (hasResolvedAccessibleLabel(el, visited, selfSlotContainer, selfSlotIds) ||
           hasDirectTitleLabel(el) ||
-          (el.localName === 'svg' && Boolean(el.querySelector('title')?.textContent?.trim())) ||
+          hasSvgDirectTitle(el) ||
           (el.localName === 'img' && Boolean(el.getAttribute('alt')?.trim())))
       ) {
         return true;
@@ -777,6 +892,7 @@ function useRenderedElementPresence(
         childList: true,
         characterData: true,
         subtree: true,
+        attributes: true,
       });
       return registrations;
     };
@@ -832,12 +948,27 @@ function useRenderedElementPresence(
     const initial = collectLabelledByTargets(el);
     attach(buildRegistrations(initial.targets), initial.hasMissingTarget);
     measure();
-    const win = el.ownerDocument?.defaultView;
+    const doc = el.ownerDocument;
+    const win = doc?.defaultView;
+    const handleStylesheetSettled = (event: Event) => {
+      const target = event.target as Element | null;
+      if (!target || target.nodeType !== 1) return;
+      if (
+        target.localName === 'style' ||
+        (target.localName === 'link' && /\bstylesheet\b/i.test(target.getAttribute('rel') ?? ''))
+      ) {
+        measure();
+      }
+    };
+    doc?.addEventListener('load', handleStylesheetSettled, true);
+    doc?.addEventListener('error', handleStylesheetSettled, true);
     win?.addEventListener('resize', measure);
     return () => {
       unmounted = true;
       observer.disconnect();
       missingObserver.disconnect();
+      doc?.removeEventListener('load', handleStylesheetSettled, true);
+      doc?.removeEventListener('error', handleStylesheetSettled, true);
       win?.removeEventListener('resize', measure);
     };
   });

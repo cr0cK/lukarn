@@ -250,6 +250,11 @@ describe('stylesheet lowering', () => {
     const braceInSupportsCondition =
       '@supports not ((--x:{color-mix(in srgb,red,blue)})){.a{color:red}}';
     assert.deepEqual(findUnloweredDeclarations(braceInSupportsCondition), []);
+
+    const escapedSupportsGuard =
+      '@supports (color:c\\6flor-mix(in srgb, red, blue)){.a{color:color-mix(in srgb,var(--red),blue)}}';
+    assert.deepEqual(findUnloweredDeclarations(escapedSupportsGuard), []);
+    assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(escapedSupportsGuard)), []);
   });
 });
 

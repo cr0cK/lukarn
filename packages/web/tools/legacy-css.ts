@@ -574,6 +574,26 @@ function unwrapParens(value: string): string {
   return s;
 }
 
+function readCssIdent(css: string, start: number): { ident: string; next: number } | null {
+  let ident = '';
+  let j = start;
+  while (j < css.length) {
+    const cur = css[j]!;
+    if (cur === '\\') {
+      const step = readCssIdentChar(css, j);
+      if (!step) break;
+      ident += step.ch;
+      j = step.next;
+    } else if (/[a-zA-Z0-9_-]/.test(cur) || cur.charCodeAt(0) >= 0x80) {
+      ident += cur.toLowerCase();
+      j++;
+    } else {
+      break;
+    }
+  }
+  return j > start ? { ident, next: j } : null;
+}
+
 function findFunctionCallIndices(
   css: string,
   names: readonly string[],
@@ -593,32 +613,17 @@ function findFunctionCallIndices(
       continue;
     }
     if (ch === '\\' || /[a-zA-Z0-9_-]/.test(ch) || ch.charCodeAt(0) >= 0x80) {
-      let ident = '';
-      let j = i;
-      while (j < css.length) {
-        const cur = css[j]!;
-        if (cur === '\\') {
-          const step = readCssIdentChar(css, j);
-          if (!step) break;
-          ident += step.ch;
-          j = step.next;
-        } else if (/[a-zA-Z0-9_-]/.test(cur) || cur.charCodeAt(0) >= 0x80) {
-          ident += cur.toLowerCase();
-          j++;
-        } else {
-          break;
-        }
-      }
-      if (j > i) {
-        let k = j;
+      const parsed = readCssIdent(css, i);
+      if (parsed) {
+        let k = parsed.next;
         if (allowWhitespaceBeforeParen) {
           while (k < css.length && /\s/.test(css[k]!)) k++;
         }
         const prev = i > 0 ? css[i - 1] : '';
-        if (prev !== '#' && prev !== '@' && css[k] === '(' && names.includes(ident)) {
+        if (prev !== '#' && prev !== '@' && css[k] === '(' && names.includes(parsed.ident)) {
           indices.push(i);
         }
-        i = j;
+        i = parsed.next;
         continue;
       }
     }
@@ -676,7 +681,13 @@ function splitTopLevelSupportKeyword(condition: string, keyword: 'and' | 'or'): 
 
 function isColorMixSupportCondition(condition: string): boolean {
   const inner = unwrapParens(condition);
-  if (/^not(?:\s|\()/i.test(inner)) return false;
+  const leading = readCssIdent(inner, 0);
+  if (
+    leading?.ident === 'not' &&
+    (leading.next === inner.length || /[\s(]/.test(inner[leading.next]!))
+  ) {
+    return false;
+  }
 
   const orTerms = splitTopLevelSupportKeyword(inner, 'or');
   if (orTerms) return orTerms.every((term) => isColorMixSupportCondition(term));
@@ -687,10 +698,16 @@ function isColorMixSupportCondition(condition: string): boolean {
   // `var()` and `env()` defer CSS grammar validation until computed-value time,
   // so legacy engines can accept the query even when `color-mix()` is unsupported.
   if (containsDeferredSubstitutionFunction(inner)) return false;
-  const prefix = /^color\s*:\s*color-mix\s*\(/i.exec(inner);
-  if (!prefix) return false;
+  if (!leading || leading.ident !== 'color') return false;
+  let pos = leading.next;
+  while (pos < inner.length && /\s/.test(inner[pos]!)) pos++;
+  if (inner[pos] !== ':') return false;
+  pos++;
+  while (pos < inner.length && /\s/.test(inner[pos]!)) pos++;
+  const fn = readCssIdent(inner, pos);
+  if (!fn || fn.ident !== 'color-mix' || inner[fn.next] !== '(') return false;
   let depth = 0;
-  for (let i = prefix[0].length - 1; i < inner.length; i++) {
+  for (let i = fn.next; i < inner.length; i++) {
     const ch = inner[i]!;
     if (ch === '\\') {
       i++;
