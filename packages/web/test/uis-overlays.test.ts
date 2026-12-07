@@ -3850,7 +3850,12 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     toast.dismiss();
     cleanup();
 
-    // Dialog B portaled inside Dialog A stays visible and exposed (parent A host is not hidden).
+    // Dialog B portaled inside Dialog A stays visible and exposed even with Tooltip B in z-20 container.
+    const nestedTipHost20 = document.createElement('div');
+    nestedTipHost20.style.position = 'relative';
+    nestedTipHost20.style.zIndex = '20';
+    document.body.appendChild(nestedTipHost20);
+
     function PortalInsideParentHarness(): ReactElement {
       const [insideHost, setInsideHost] = useState<HTMLDivElement | null>(null);
       return h(
@@ -3874,7 +3879,12 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
                 DialogContent,
                 { portalContainer: insideHost },
                 h(DialogTitle, null, 'Child In Parent Portal'),
-                h(Button, null, 'Reachable Child Button'),
+                h(
+                  Tooltip,
+                  { open: true },
+                  h(TooltipTrigger, { asChild: true }, h(Button, null, 'Reachable Child Button')),
+                  h(TooltipContent, { portalContainer: nestedTipHost20 }, 'Child Tooltip In 20'),
+                ),
               ),
             )
           : null,
@@ -3892,10 +3902,12 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     assert.notEqual(parentHostEl.style.visibility, 'hidden');
     assert.notEqual(childHostEl.style.visibility, 'hidden');
     assert.ok(
-      Number(childHostEl.style.zIndex || '50') > Number(parentHostEl.style.zIndex || '50'),
-      'Nested portal Dialog B inside Dialog A must outrank Dialog A visually without hiding itself',
+      Number(childHostEl.style.zIndex || '50') > 50 &&
+        Number(parentHostEl.style.zIndex || '50') < 20,
+      'Parent Dialog A stays visible below z-20 Tooltip B while child Dialog B outranks A inside A',
     );
     cleanup();
+    nestedTipHost20.remove();
 
     // Separate positioned z-index 60 and 40 containers under a shared app root still hide A behind B.
     const sharedRoot = document.createElement('div');
@@ -4029,14 +4041,129 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     )
       .find((el) => el.textContent?.includes('High custom tooltip A'))
       ?.closest<HTMLElement>('[data-uis-portal-host]');
+    const activeDialogBHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Active Dialog B'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    const coveredDialogAHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Covered Dialog A'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
     assert.equal(
       highTipAHost?.style.visibility,
       'hidden',
       'Covered Dialog A z-100 custom tooltip must be hidden so it cannot paint over B or Tooltip B',
     );
+    assert.ok(
+      activeDialogBHost &&
+        coveredDialogAHost &&
+        Number(activeDialogBHost.style.zIndex || '50') < 20 &&
+        Number(coveredDialogAHost.style.zIndex || '50') <
+          Number(activeDialogBHost.style.zIndex || '50'),
+      'Dialog B must sit below its z-20 foreground tooltip while still outranking background Dialog A',
+    );
     cleanup();
     tipHost100.remove();
     tipHost20.remove();
+
+    // Transform stacking context (z-index: auto) on B occludes body-portaled A,
+    // while outer context A=40 vs outer B=60 (even with inner B=1) keeps A visible below B.
+    const transformWrapper = document.createElement('div');
+    transformWrapper.style.transform = 'translateZ(0)';
+    document.body.appendChild(transformWrapper);
+
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Body Before Transform'),
+            h(Button, null, 'A'),
+          ),
+        ),
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: transformWrapper },
+            h(DialogTitle, null, 'Transformed B'),
+            h(Button, null, 'B'),
+          ),
+        ),
+      ),
+    );
+    const bodyBeforeTransformHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Body Before Transform'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.equal(
+      bodyBeforeTransformHost?.style.visibility,
+      'hidden',
+      'Body-portaled Dialog A must hide when foreground Dialog B is trapped inside transform stacking context',
+    );
+    cleanup();
+    transformWrapper.remove();
+
+    const outerBg40 = document.createElement('div');
+    outerBg40.style.position = 'relative';
+    outerBg40.style.zIndex = '40';
+    const outerFg60 = document.createElement('div');
+    outerFg60.style.position = 'relative';
+    outerFg60.style.zIndex = '60';
+    const innerFg1 = document.createElement('div');
+    innerFg1.style.position = 'relative';
+    innerFg1.style.zIndex = '1';
+    outerFg60.appendChild(innerFg1);
+    document.body.append(outerBg40, outerFg60);
+
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: outerBg40 },
+            h(DialogTitle, null, 'Outer 40 Modal'),
+            h(Button, null, 'A40'),
+          ),
+        ),
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: innerFg1 },
+            h(DialogTitle, null, 'Outer 60 Inner 1 Modal'),
+            h(Button, null, 'B60'),
+          ),
+        ),
+      ),
+    );
+    const outer40Host = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Outer 40 Modal'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.notEqual(
+      outer40Host?.style.visibility,
+      'hidden',
+      'Outer context A=40 beneath outer B=60 (inner 1) must stay visible without false occlusion',
+    );
+    cleanup();
+    outerBg40.remove();
+    outerFg60.remove();
   });
 });
 
