@@ -6,11 +6,14 @@ import {
   forwardRef,
   type ReactElement,
   useContext,
+  useEffect,
+  useLayoutEffect,
 } from 'react';
 import { cn } from '@/lib/cn';
 import {
   dispatchEscapeToTopOverlay,
   stopOverlayKeyPropagation,
+  syncTooltipStackZIndex,
   useMergedRef,
   useOverlayContentRef,
   useStablePortalHost,
@@ -79,6 +82,19 @@ export const TooltipContent = forwardRef<
     portalContainer,
     Boolean(contentEl),
   );
+
+  useLayoutEffect(() => {
+    if (!contentEl) return;
+    syncTooltipStackZIndex();
+    return () => {
+      syncTooltipStackZIndex();
+    };
+  }, [contentEl]);
+
+  useEffect(() => {
+    if (!contentEl) return;
+    syncTooltipStackZIndex();
+  }, [contentEl]);
 
   return (
     <>

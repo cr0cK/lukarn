@@ -209,7 +209,10 @@ const {
   TabsList,
   TabsTrigger,
   Toaster,
+  Tooltip,
+  TooltipContent,
   TooltipProvider,
+  TooltipTrigger,
   toast,
 } = await import('../src/components/ui/next');
 
@@ -3363,6 +3366,8 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     );
     fgView.rerender(h(MultiDialogStackHarness, { openA: true, openB: true, portalA: hostA1 }));
     const lateHostA2 = document.createElement('div');
+    lateHostA2.style.position = 'relative';
+    lateHostA2.style.zIndex = '60';
     document.body.appendChild(lateHostA2);
     fgView.rerender(h(MultiDialogStackHarness, { openA: true, openB: true, portalA: lateHostA2 }));
     assert.ok(screen.getByRole('button', { name: 'Beta Action' }));
@@ -3374,8 +3379,9 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     const stackedAlpha = stackedDialogs.find((el) => el.textContent?.includes('Dialog Alpha'))!;
     const stackedBeta = stackedDialogs.find((el) => el.textContent?.includes('Dialog Beta'))!;
     assert.ok(
-      Number(stackedBeta.style.zIndex || '50') > Number(stackedAlpha.style.zIndex || '50'),
-      'Foreground Dialog B must outrank background Dialog A even when A moves to a late-appended host',
+      Number(stackedBeta.style.zIndex || '50') > 60 &&
+        Number(stackedBeta.style.zIndex || '50') > Number(stackedAlpha.style.zIndex || '50'),
+      'Foreground Dialog B must outrank background Dialog A even inside a z-index: 60 late host',
     );
     cleanup();
     hostA1.remove();
@@ -3411,8 +3417,23 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
         ),
       );
     }
+    const z50Style = document.createElement('style');
+    z50Style.textContent = '.z-50 { z-index: 50; }';
+    document.head.appendChild(z50Style);
     const popCleanupView = render(h(PopoverModalCleanupHarness, { popOpen: true, dlgOpen: true }));
+    const popWrapperBefore = document
+      .querySelector('[data-slot="popover-content"]')
+      ?.closest<HTMLElement>('[data-radix-popper-content-wrapper]');
+    assert.ok(popWrapperBefore);
     popCleanupView.rerender(h(PopoverModalCleanupHarness, { popOpen: true, dlgOpen: false }));
+    const popWrapperAfter = document
+      .querySelector('[data-slot="popover-content"]')
+      ?.closest<HTMLElement>('[data-radix-popper-content-wrapper]');
+    assert.equal(
+      popWrapperAfter?.style.zIndex,
+      '50',
+      'Surviving Popover wrapper must retain its z-index: 50 after nested dialog closes',
+    );
     appHiddenOutside.removeAttribute('aria-hidden');
     await act(async () => {
       await Promise.resolve();
@@ -3428,6 +3449,7 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     );
     cleanup();
     appHiddenOutside.remove();
+    z50Style.remove();
 
     // Removing the last live region re-masks its background section, and multi-token role widgets stay masked.
     const namedRegion = document.createElement('section');
@@ -3551,6 +3573,109 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     cleanup();
     statusFirstFallback.remove();
     regionFirstFallback.remove();
+
+    // Tooltip inside foreground Dialog B paints above Dialog B when stacked over Dialog A,
+    // and caller-supplied inline z-index on DialogContent survives stacking.
+    function StackedTooltipHarness({ showSecond }: { showSecond: boolean }): ReactElement {
+      return h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { style: { zIndex: 80 } },
+            h(DialogTitle, null, 'Styled Base Modal'),
+            h(Button, null, 'Base'),
+          ),
+        ),
+        showSecond
+          ? h(
+              Dialog,
+              { open: true },
+              h(
+                DialogContent,
+                null,
+                h(DialogTitle, null, 'Foreground Modal'),
+                h(
+                  Tooltip,
+                  { open: true },
+                  h(TooltipTrigger, { asChild: true }, h(Button, null, 'TipTrigger')),
+                  h(TooltipContent, null, 'Foreground tip'),
+                ),
+              ),
+            )
+          : null,
+      );
+    }
+    const tipStackView = render(h(StackedTooltipHarness, { showSecond: true }));
+    const tipPortalHost = document
+      .querySelector('[data-slot="tooltip-content"]')
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    const fgModalHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Foreground Modal'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.ok(tipPortalHost && fgModalHost);
+    assert.ok(
+      Number(tipPortalHost.style.zIndex || '0') > Number(fgModalHost.style.zIndex || '50'),
+      'Tooltip inside foreground Dialog B must paint above Dialog B scrim/content',
+    );
+    tipStackView.rerender(h(StackedTooltipHarness, { showSecond: false }));
+    const restoredStyledModal = document.querySelector<HTMLElement>(
+      '[data-slot="dialog-content"]',
+    )!;
+    assert.equal(
+      restoredStyledModal.style.zIndex,
+      '80',
+      'Caller-supplied inline zIndex on DialogContent must be preserved after stacked dialog closes',
+    );
+    cleanup();
+
+    // Delayed DialogContent mounting after observer flush must not restore stale cleared aria-hidden.
+    const delayedSection = document.createElement('section');
+    delayedSection.setAttribute('aria-hidden', 'true');
+    delayedSection.textContent = 'Delayed clear section';
+    document.body.appendChild(delayedSection);
+
+    function DelayedDialogHarness({
+      open,
+      mountContent,
+    }: {
+      open: boolean;
+      mountContent: boolean;
+    }): ReactElement {
+      return h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open },
+          mountContent
+            ? h(DialogContent, null, h(DialogTitle, null, 'Delayed Content'), h(Button, null, 'Ok'))
+            : null,
+        ),
+      );
+    }
+    const delayedView = render(h(DelayedDialogHarness, { open: true, mountContent: false }));
+    delayedSection.removeAttribute('aria-hidden');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    delayedView.rerender(h(DelayedDialogHarness, { open: true, mountContent: true }));
+    delayedView.rerender(h(DelayedDialogHarness, { open: false, mountContent: false }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(
+      delayedSection.getAttribute('aria-hidden'),
+      null,
+      'Clearing aria-hidden before delayed DialogContent mounts must persist after Dialog closes',
+    );
+    cleanup();
+    delayedSection.remove();
   });
 });
 
