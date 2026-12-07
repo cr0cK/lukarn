@@ -234,13 +234,21 @@ describe('the ramps in styles.css', () => {
         );
       }
 
-      const popoverContrast = wcagContrast(
-        get('--color-popover-foreground'),
-        get('--color-popover'),
-      );
+      const popoverBg = get('--color-popover');
+      const popoverFg = get('--color-popover-foreground');
+      const popoverContrast = wcagContrast(popoverFg, popoverBg);
       assert.ok(
         popoverContrast >= 4.5,
         `${block} --color-popover-foreground over --color-popover < 4.5 (${popoverContrast.toFixed(2)})`,
+      );
+      const [tintR, tintG, tintB] = compositeOver(get('--color-tint'), popoverBg);
+      const popoverFocusedBg =
+        '#' +
+        [tintR, tintG, tintB].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+      const popoverFocusedContrast = wcagContrast(popoverFg, popoverFocusedBg);
+      assert.ok(
+        popoverFocusedContrast >= 4.5,
+        `${block} --color-popover-foreground over focused --color-tint on --color-popover < 4.5 (${popoverFocusedContrast.toFixed(2)})`,
       );
 
       for (const [textToken, softToken] of [

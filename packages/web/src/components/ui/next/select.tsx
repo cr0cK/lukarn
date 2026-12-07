@@ -185,7 +185,7 @@ export const SelectItem = forwardRef<ComponentRef<typeof SelectPrimitive.Item>, 
       >
         <span className="absolute right-2 flex size-3.5 items-center justify-center">
           <SelectPrimitive.ItemIndicator>
-            <Check className="size-4 text-ring" aria-hidden="true" />
+            <Check className="size-4 text-popover-foreground" aria-hidden="true" />
           </SelectPrimitive.ItemIndicator>
         </span>
         <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>

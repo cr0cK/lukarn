@@ -86,7 +86,7 @@ if (!dom.window.Element.prototype.releasePointerCapture) {
 }
 
 const { act, cleanup, fireEvent, render } = await import('@testing-library/react');
-const { createPortal } = await import('react-dom');
+const { createPortal, flushSync } = await import('react-dom');
 const { cn } = await import('../src/lib/cn');
 const { LocaleProvider } = await import('../src/lib/i18n');
 const {
@@ -3365,27 +3365,33 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                     h('span', { className: 'checked-driven-err' }, 'Revealed when checked'),
                   ),
                 ),
-                h(
-                  Field,
-                  null,
-                  h(FieldLabel, null, 'Validity driven field'),
-                  h(
-                    FieldControl,
+                h(() => {
+                  const [, setTick] = useState(0);
+                  return h(
+                    Field,
                     null,
-                    h(Input, {
-                      id: 'validity-driver',
-                      onInput: (e) => {
-                        const target = e.currentTarget;
-                        target.setCustomValidity(target.value === 'bad' ? 'Bad value' : '');
-                      },
-                    }),
-                  ),
-                  h(
-                    FieldError,
-                    { id: 'validity-driven-err' },
-                    h('span', { className: 'validity-driven-err' }, 'CSS invalid error'),
-                  ),
-                ),
+                    h(FieldLabel, null, 'Validity driven field'),
+                    h(
+                      FieldControl,
+                      null,
+                      h(Input, {
+                        id: 'validity-driver',
+                        onInput: (e) => {
+                          const target = e.currentTarget;
+                          // Synchronous commit mid-input must not cancel FieldError's post-dispatch
+                          // timer before `setCustomValidity()` executes on a bubbling event.
+                          flushSync(() => setTick((t) => t + 1));
+                          target.setCustomValidity(target.value === 'bad' ? 'Bad value' : '');
+                        },
+                      }),
+                    ),
+                    h(
+                      FieldError,
+                      { id: 'validity-driven-err' },
+                      h('span', { className: 'validity-driven-err' }, 'CSS invalid error'),
+                    ),
+                  );
+                }),
               ),
             ),
           );
@@ -3446,20 +3452,14 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           assert.equal(validityInput.getAttribute('aria-describedby'), null);
           await act(async () => {
             validityInput.value = 'bad';
-            validityInput.dispatchEvent(new window.Event('input', { bubbles: false }));
-            // Native Chromium runs per-listener microtask checkpoints after document capture before
-            // downstream React handlers run `setCustomValidity`.
-            await Promise.resolve();
-            validityInput.setCustomValidity('Bad value');
+            validityInput.dispatchEvent(new window.Event('input', { bubbles: true }));
             await new Promise((resolve) => setTimeout(resolve, 0));
           });
           assert.equal(validityInput.getAttribute('aria-invalid'), 'true');
           assert.equal(validityInput.getAttribute('aria-describedby'), 'validity-driven-err');
           await act(async () => {
             validityInput.value = 'ok';
-            validityInput.dispatchEvent(new window.Event('input', { bubbles: false }));
-            await Promise.resolve();
-            validityInput.setCustomValidity('');
+            validityInput.dispatchEvent(new window.Event('input', { bubbles: true }));
             await new Promise((resolve) => setTimeout(resolve, 0));
           });
           assert.equal(validityInput.getAttribute('aria-invalid'), null);

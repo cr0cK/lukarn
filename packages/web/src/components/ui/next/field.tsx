@@ -11,6 +11,7 @@ import {
   type ReactNode,
   use,
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -907,6 +908,7 @@ function useRenderedElementPresence(
   selfSlotIdRef.current = selfSlotId;
   const measurementStateRef = useRef({ active, hasElement });
   measurementStateRef.current = { active, hasElement };
+  const postEventTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const lastPropsRef = useRef<object | undefined>(propsIdentity);
   const recentSelfIdsRef = useRef<Set<string>>(new Set());
   if (propsIdentity !== undefined && lastPropsRef.current !== propsIdentity) {
@@ -931,6 +933,17 @@ function useRenderedElementPresence(
     );
     setDomPresent((prev) => (prev === next ? prev : next));
   };
+  const measureRef = useRef(measure);
+  measureRef.current = measure;
+
+  useEffect(() => {
+    return () => {
+      if (postEventTimerRef.current !== undefined) {
+        clearTimeout(postEventTimerRef.current);
+        postEventTimerRef.current = undefined;
+      }
+    };
+  }, []);
 
   useLayoutEffect(() => {
     const recent = recentSelfIdsRef.current;
@@ -955,13 +968,16 @@ function useRenderedElementPresence(
     };
     if (typeof queueMicrotask === 'function') queueMicrotask(clearStale);
     else void Promise.resolve().then(clearStale);
-    if (!active || !hasElement) {
+    const currentNode = nodeRef.current;
+    if (!active || !hasElement || !currentNode) {
+      if (postEventTimerRef.current !== undefined) {
+        clearTimeout(postEventTimerRef.current);
+        postEventTimerRef.current = undefined;
+      }
       return () => {
         unmounted = true;
       };
     }
-    const currentNode = nodeRef.current;
-    if (!currentNode) return;
     const el: HTMLSpanElement = currentNode;
     let observedRegistrations = new Map<Node, MutationObserverInit>();
     let observedMissing = false;
@@ -1062,12 +1078,14 @@ function useRenderedElementPresence(
         measure();
       }
     };
-    let postEventTimer: ReturnType<typeof setTimeout> | undefined;
     const scheduleMeasure = () => {
-      if (postEventTimer !== undefined) clearTimeout(postEventTimer);
-      postEventTimer = setTimeout(() => {
-        postEventTimer = undefined;
-        if (!unmounted) measure();
+      if (postEventTimerRef.current !== undefined) clearTimeout(postEventTimerRef.current);
+      postEventTimerRef.current = setTimeout(() => {
+        postEventTimerRef.current = undefined;
+        const state = measurementStateRef.current;
+        if (state.active && state.hasElement && nodeRef.current?.isConnected) {
+          measureRef.current();
+        }
       }, 0);
     };
     const handleStateEvent = () => {
@@ -1084,10 +1102,6 @@ function useRenderedElementPresence(
     win?.addEventListener('resize', measure);
     return () => {
       unmounted = true;
-      if (postEventTimer !== undefined) {
-        clearTimeout(postEventTimer);
-        postEventTimer = undefined;
-      }
       observer.disconnect();
       missingObserver.disconnect();
       for (const type of stateEvents) {
