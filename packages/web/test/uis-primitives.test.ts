@@ -1656,15 +1656,35 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         if (!nextOnlyReady) throw nextOnlyPromise;
         return null;
       };
-      let nextOnlyDone = false;
-      const nextOnlyCursor = {
+      let singleRetryCalls = 0;
+      let singleRetryDone = false;
+      const singleRetrySelfIter = {
+        [Symbol.iterator]() {
+          singleRetryCalls += 1;
+          if (singleRetryCalls > 1)
+            throw new Error('Self-iterator acquired twice on Suspense retry');
+          return this;
+        },
         next(): IteratorResult<string> {
-          if (nextOnlyDone) return { done: true, value: undefined };
-          nextOnlyDone = true;
-          return { done: false, value: 'Next-only error' };
+          if (singleRetryDone) return { done: true, value: undefined };
+          singleRetryDone = true;
+          return { done: false, value: 'Self-iter Suspense error' };
         },
       };
-      const wrappedNextOnly = { [Symbol.iterator]: () => ({ next: nextOnlyCursor.next }) };
+      let bagItems: string[] = ['Bag error'];
+      const repeatableBag = {
+        [Symbol.iterator]() {
+          let index = 0;
+          return {
+            next(): IteratorResult<string> {
+              if (index < bagItems.length) {
+                return { done: false, value: bagItems[index++]! };
+              }
+              return { done: true, value: undefined };
+            },
+          };
+        },
+      };
       const NextOnlyHarness = () => {
         const [{ susp, node }, setState] = useState<{ susp: boolean; node: ReactNode }>(() => ({
           susp: false,
@@ -1685,7 +1705,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       );
       await act(async () => {
         startTransition(() => {
-          setNextOnlyState({ susp: true, node: wrappedNextOnly });
+          setNextOnlyState({ susp: true, node: singleRetrySelfIter });
         });
       });
       nextOnlyReady = true;
@@ -1693,7 +1713,53 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         resolveNextOnly();
         await nextOnlyPromise;
       });
-      assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Next-only error');
+      assert.equal(singleRetryCalls, 1);
+      assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Self-iter Suspense error');
+
+      let resolveBagRetry!: () => void;
+      let bagRetryReady = false;
+      const bagRetryPromise = new Promise<void>((resolve) => {
+        resolveBagRetry = resolve;
+      });
+      const BagSuspender = (): null => {
+        if (!bagRetryReady) throw bagRetryPromise;
+        return null;
+      };
+      let setBagState!: (next: { susp: boolean; node: ReactNode }) => void;
+      const BagHarness = () => {
+        const [{ susp, node }, setState] = useState<{ susp: boolean; node: ReactNode }>(() => ({
+          susp: false,
+          node: 'Committed bag',
+        }));
+        setBagState = setState;
+        return h(
+          Field,
+          { id: 'repeatable-bag' },
+          h(FieldLabel, null, 'Repeatable bag'),
+          h(FieldControl, null, h(Input)),
+          h(FieldError, null, node),
+          susp ? h(BagSuspender) : null,
+        );
+      };
+      wrappedRetryView.rerender(
+        wrapTree(h(Suspense, { fallback: h('div', null, 'Busy bag') }, h(BagHarness))),
+      );
+      await act(async () => {
+        startTransition(() => {
+          setBagState({ susp: true, node: repeatableBag });
+        });
+      });
+      bagItems = [];
+      bagRetryReady = true;
+      await act(async () => {
+        resolveBagRetry();
+        await bagRetryPromise;
+      });
+      assert.equal(wrappedRetryView.queryByRole('alert')?.outerHTML ?? null, null);
+      assert.equal(
+        wrappedRetryView.getByLabelText('Repeatable bag').getAttribute('aria-invalid') ?? null,
+        null,
+      );
 
       // Sibling empty FieldError / FieldDescription slots must not wipe visible sibling registrations,
       // and block children (such as `<div>`) must switch outer tag from `<p>` to `<div>`.
@@ -1884,8 +1950,12 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           wrapTree(
             h(
               'div',
-              null,
-              h('span', { id: 'hidden-ref-label', hidden: true }, 'Valid hidden name'),
+              { id: 'ext-label-root' },
+              h(
+                'span',
+                { id: 'hidden-ref-label', hidden: true },
+                h('span', { hidden: true }, 'Valid hidden name'),
+              ),
               h('span', { id: 'aria-target-only', role: 'img', 'aria-label': 'Valid ARIA name' }),
               h('span', { id: 'live-ext-target' }, ''),
               h(
@@ -1918,7 +1988,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                 h(
                   FieldError,
                   null,
-                  h('span', { role: 'img', 'aria-labelledby': 'live-ext-target' }),
+                  h('span', { role: 'img', 'aria-labelledby': 'live-ext-target late-ext-target' }),
                 ),
               ),
             ),
@@ -1938,6 +2008,20 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         );
         await act(async () => {
           document.getElementById('live-ext-target')!.textContent = 'Live external name';
+        });
+        assert.equal(document.getElementById('live-ext-field-error')?.textContent, '');
+        await act(async () => {
+          document.getElementById('live-ext-target')!.remove();
+        });
+        assert.equal(
+          document.getElementById('live-ext-field-error')?.textContent,
+          'Initial fallback',
+        );
+        await act(async () => {
+          const lateTarget = document.createElement('span');
+          lateTarget.id = 'late-ext-target';
+          lateTarget.textContent = 'Late inserted name';
+          document.getElementById('ext-label-root')!.appendChild(lateTarget);
         });
         assert.equal(document.getElementById('live-ext-field-error')?.textContent, '');
       } finally {

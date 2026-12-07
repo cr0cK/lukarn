@@ -149,7 +149,7 @@ describe('stylesheet lowering', () => {
     assert.deepEqual(
       findUnloweredDeclarations(
         lowerForLegacyEngines(
-          '.x{--tone:no-color-mix(in srgb,var(--red),blue);--o:no-oklch(0.5 0.1 20)}',
+          '.x{--tone:no-color-mix(in srgb,var(--red),blue);--o:no-oklch(0.5 0.1 20);--h:#color-mix(example);--a:@color-mix(example)}',
         ),
       ),
       [],

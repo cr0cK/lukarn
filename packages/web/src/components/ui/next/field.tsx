@@ -373,28 +373,28 @@ function isSelfInvisible(el: Element): boolean {
   return false;
 }
 
+function isElementHiddenForAccName(el: Element): boolean {
+  return isSubtreeCollapsed(el) || isSelfInvisible(el);
+}
+
 function hasLabelledByTargetContent(
   target: Element,
   visited: Set<Element>,
-  isRoot = true,
+  includeHiddenSubtree: boolean,
 ): boolean {
   if (visited.has(target)) return false;
-  if (!isRoot && isSubtreeCollapsed(target)) return false;
+  if (!includeHiddenSubtree && isElementHiddenForAccName(target)) return false;
   visited.add(target);
-  // ARIA accname reads directly-referenced hidden targets but still skips hidden descendants.
-  const invisible = !isRoot && isSelfInvisible(target);
-  if (!invisible) {
-    if (target.getAttribute('aria-label')?.trim()) return true;
-    if (target.localName === 'img' && target.getAttribute('alt')?.trim()) return true;
-    if (target.localName === 'svg' && target.querySelector('title')?.textContent?.trim()) {
-      return true;
-    }
+  if (target.getAttribute('aria-label')?.trim()) return true;
+  if (target.localName === 'img' && target.getAttribute('alt')?.trim()) return true;
+  if (target.localName === 'svg' && target.querySelector('title')?.textContent?.trim()) {
+    return true;
   }
   for (let child = target.firstChild; child; child = child.nextSibling) {
     if (child.nodeType === 3) {
-      if (!invisible && (child.textContent?.trim().length ?? 0) > 0) return true;
+      if ((child.textContent?.trim().length ?? 0) > 0) return true;
     } else if (child.nodeType === 1) {
-      if (hasLabelledByTargetContent(child as Element, visited, false)) return true;
+      if (hasLabelledByTargetContent(child as Element, visited, includeHiddenSubtree)) return true;
     }
   }
   return false;
@@ -408,15 +408,21 @@ function hasResolvedAccessibleLabel(el: Element, visited: Set<Element>): boolean
     if (!token) continue;
     const target = el.ownerDocument.getElementById(token);
     if (!target) continue;
-    if (hasLabelledByTargetContent(target, visited, true)) return true;
+    // Per WAI-ARIA AccName 4.3.1, if the directly referenced target is hidden,
+    // its hidden descendants also contribute; if visible, hidden descendants stay excluded.
+    if (hasLabelledByTargetContent(target, visited, isElementHiddenForAccName(target))) return true;
   }
   return false;
 }
 
-function collectLabelledByTargets(root: Element): Set<Element> {
+function collectLabelledByTargets(root: Element): {
+  targets: Set<Element>;
+  hasMissingTarget: boolean;
+} {
   const targets = new Set<Element>();
+  let hasMissingTarget = false;
   const doc = root.ownerDocument;
-  if (!doc) return targets;
+  if (!doc) return { targets, hasMissingTarget };
   const visit = (el: Element) => {
     const labelledBy = el.getAttribute('aria-labelledby')?.trim();
     if (labelledBy) {
@@ -424,6 +430,7 @@ function collectLabelledByTargets(root: Element): Set<Element> {
         if (!token) continue;
         const target = doc.getElementById(token);
         if (target) targets.add(target);
+        else hasMissingTarget = true;
       }
     }
     for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
@@ -431,7 +438,22 @@ function collectLabelledByTargets(root: Element): Set<Element> {
     }
   };
   visit(root);
-  return targets;
+  return { targets, hasMissingTarget };
+}
+
+function addObserveTarget(
+  map: Map<Node, MutationObserverInit>,
+  node: Node | null | undefined,
+  opts: MutationObserverInit,
+): void {
+  if (!node) return;
+  const prev = map.get(node);
+  map.set(node, {
+    childList: Boolean(prev?.childList || opts.childList),
+    characterData: Boolean(prev?.characterData || opts.characterData),
+    subtree: Boolean(prev?.subtree || opts.subtree),
+    attributes: Boolean(prev?.attributes || opts.attributes),
+  });
 }
 
 function hasVisibleDomContent(
@@ -474,66 +496,91 @@ function useRenderedElementPresence(
   const [domPresent, setDomPresent] = useState(false);
 
   const measure = () => {
-    const el = nodeRef.current;
-    if (!el) return;
+    const currentNode = nodeRef.current;
+    if (!currentNode) return;
+    const el: HTMLSpanElement = currentNode;
     const next = hasVisibleDomContent(el);
     setDomPresent((prev) => (prev === next ? prev : next));
   };
 
   useLayoutEffect(() => {
     if (!active || !hasElement) return;
-    const el = nodeRef.current;
-    if (!el) return;
+    const currentNode = nodeRef.current;
+    if (!currentNode) return;
+    const el: HTMLSpanElement = currentNode;
     let observedTargets = new Set<Element>();
-    const sameTargets = (next: Set<Element>): boolean => {
-      if (next.size !== observedTargets.size) return false;
-      for (const target of next) {
+    let observedMissing = false;
+    const sameObservationState = (next: {
+      targets: Set<Element>;
+      hasMissingTarget: boolean;
+    }): boolean => {
+      if (next.hasMissingTarget !== observedMissing) return false;
+      if (next.targets.size !== observedTargets.size) return false;
+      for (const target of next.targets) {
         if (!observedTargets.has(target)) return false;
       }
       return true;
     };
-    const attach = (observer: MutationObserver, targets: Set<Element>) => {
+    const handleMutation = () => {
+      const next = collectLabelledByTargets(el);
+      if (!sameObservationState(next)) attach(next);
+      measure();
+    };
+    const observer = new MutationObserver(handleMutation);
+    const missingObserver = new MutationObserver(handleMutation);
+    function attach(next: { targets: Set<Element>; hasMissingTarget: boolean }): void {
       observer.disconnect();
-      observer.observe(el, {
+      const registrations = new Map<Node, MutationObserverInit>();
+      addObserveTarget(registrations, el, {
         childList: true,
         characterData: true,
         subtree: true,
         attributes: true,
       });
       for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
-        observer.observe(ancestor, { attributes: true });
+        addObserveTarget(registrations, ancestor, { attributes: true });
       }
-      for (const target of targets) {
-        observer.observe(target, {
+      for (const target of next.targets) {
+        addObserveTarget(registrations, target, {
           childList: true,
           characterData: true,
           subtree: true,
           attributes: true,
         });
-        for (let anc = target.parentElement; anc; anc = anc.parentElement) {
-          observer.observe(anc, { attributes: true });
+        addObserveTarget(registrations, target.parentElement, {
+          childList: true,
+          attributes: true,
+        });
+        for (let anc = target.parentElement?.parentElement; anc; anc = anc.parentElement) {
+          addObserveTarget(registrations, anc, { attributes: true });
         }
       }
-      if (el.ownerDocument?.head) {
-        observer.observe(el.ownerDocument.head, {
+      addObserveTarget(registrations, el.ownerDocument?.head, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+      for (const [node, opts] of registrations) {
+        observer.observe(node, opts);
+      }
+      missingObserver.disconnect();
+      if (next.hasMissingTarget && el.ownerDocument?.body) {
+        missingObserver.observe(el.ownerDocument.body, {
           childList: true,
-          characterData: true,
           subtree: true,
+          attributeFilter: ['id'],
         });
       }
-      observedTargets = targets;
-    };
-    const observer = new MutationObserver(() => {
-      const nextTargets = collectLabelledByTargets(el);
-      if (!sameTargets(nextTargets)) attach(observer, nextTargets);
-      measure();
-    });
-    attach(observer, collectLabelledByTargets(el));
+      observedTargets = next.targets;
+      observedMissing = next.hasMissingTarget;
+    }
+    attach(collectLabelledByTargets(el));
     measure();
     const win = el.ownerDocument?.defaultView;
     win?.addEventListener('resize', measure);
     return () => {
       observer.disconnect();
+      missingObserver.disconnect();
       win?.removeEventListener('resize', measure);
     };
   });
@@ -731,6 +778,16 @@ function useNormalizedChildren(allProps: { children?: ReactNode }): NormalizedNo
   return resolved;
 }
 
+const ITERATOR_PROTOTYPE: object | null = (() => {
+  try {
+    const arrIter = [].values();
+    const iterProto = Object.getPrototypeOf(arrIter);
+    return iterProto ? Object.getPrototypeOf(iterProto) : null;
+  } catch {
+    return null;
+  }
+})();
+
 function isIterableNode(value: unknown): value is Iterable<ReactNode> {
   return (
     typeof value === 'object' &&
@@ -799,11 +856,34 @@ function normalizeRenderableNode(
     return { hasContent: true, node: cloneElement(value, undefined, normalized.node) };
   }
   if (typeof value !== 'string' && isIterableNode(value)) {
+    // Cache only single-pass iterables (`iterator === value` or ES `%IteratorPrototype%` cursors,
+    // excluding `Set`/`Map`), consulting `prevDrained` before `value[Symbol.iterator]()` so
+    // single-acquisition self-iterators and generators never re-acquire or blank out on Suspense
+    // retries while repeatable collections reflect mutations when re-evaluated.
+    const canCacheForRetry = !(value instanceof Set || value instanceof Map);
+    if (canCacheForRetry && !replayedInPass?.has(value)) {
+      const cachedItems = prevDrained?.get(value);
+      if (cachedItems) {
+        replayedInPass?.add(value);
+        seenIterables?.add(value);
+        return normalizeRenderableNode(
+          cachedItems,
+          prevDrained,
+          nextDrained,
+          replayedInPass,
+          seenIterables,
+        );
+      }
+    }
     const iterator = value[Symbol.iterator]();
-    // Acquire `[Symbol.iterator]()` once and never invoke `cursor[Symbol.iterator]()`.
-    // Only skip replay caching for `Set`/`Map` collections that remain repeatable across commits.
-    const trackForRetry = !(value instanceof Set || value instanceof Map);
-    if (trackForRetry) seenIterables?.add(value);
+    const isBuiltInEsIterator =
+      ITERATOR_PROTOTYPE !== null &&
+      (typeof iterator === 'object' || typeof iterator === 'function') &&
+      iterator !== null &&
+      Object.prototype.isPrototypeOf.call(ITERATOR_PROTOTYPE, iterator);
+    const isSinglePass =
+      canCacheForRetry && ((iterator as unknown) === value || isBuiltInEsIterator);
+    if (isSinglePass) seenIterables?.add(value);
     const items: ReactNode[] = [];
     for (;;) {
       const step = iterator.next();
@@ -811,7 +891,7 @@ function normalizeRenderableNode(
       items.push(step.value);
     }
     if (items.length > 0) {
-      if (trackForRetry) {
+      if (isSinglePass) {
         nextDrained?.set(value, items);
         replayedInPass?.add(value);
       }
@@ -822,19 +902,6 @@ function normalizeRenderableNode(
         replayedInPass,
         seenIterables,
       );
-    }
-    if (trackForRetry && !replayedInPass?.has(value)) {
-      const previousItems = prevDrained?.get(value);
-      if (previousItems) {
-        replayedInPass?.add(value);
-        return normalizeRenderableNode(
-          previousItems,
-          prevDrained,
-          nextDrained,
-          replayedInPass,
-          seenIterables,
-        );
-      }
     }
     return { hasContent: false, node: null };
   }

@@ -614,7 +614,8 @@ function findFunctionCallIndices(
         if (allowWhitespaceBeforeParen) {
           while (k < css.length && /\s/.test(css[k]!)) k++;
         }
-        if (css[k] === '(' && names.includes(ident)) {
+        const prev = i > 0 ? css[i - 1] : '';
+        if (prev !== '#' && prev !== '@' && css[k] === '(' && names.includes(ident)) {
           indices.push(i);
         }
         i = j;
