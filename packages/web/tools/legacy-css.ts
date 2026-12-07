@@ -269,7 +269,10 @@ function readCssIdentChar(css: string, i: number): { ch: string; next: number } 
  * `finDeChaine` handle the string.
  */
 function endOfUnquotedUrl(css: string, start: number): number | null {
-  if (start > 0 && /[a-zA-Z0-9_-]/.test(css[start - 1]!)) return null;
+  if (start > 0) {
+    const prev = css[start - 1]!;
+    if (/[a-zA-Z0-9_-]/.test(prev) || prev.charCodeAt(0) >= 0x80) return null;
+  }
   let i = start;
   for (const target of ['u', 'r', 'l']) {
     const step = readCssIdentChar(css, i);
@@ -733,13 +736,57 @@ function blankCssStringsAndComments(css: string): string {
  * `color-mix(` remaining outside those guarded blocks has no fallback and drops
  * the property on Chromium 79 (D260809f).
  */
+function stripImportSupportsCondition(statement: string): string {
+  const supportsCalls = findFunctionCallIndices(statement, ['supports'], true);
+  if (supportsCalls.length === 0) return statement;
+  let out = '';
+  let cursor = 0;
+  for (const callStart of supportsCalls) {
+    if (callStart < cursor) continue;
+    const openParen = statement.indexOf('(', callStart);
+    if (openParen < 0) continue;
+    let depth = 0;
+    let closeParen = statement.length;
+    for (let i = openParen; i < statement.length; i++) {
+      const ch = statement[i]!;
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        i = finDeChaine(statement, i);
+        continue;
+      }
+      if (ch === '/' && statement[i + 1] === '*') {
+        const close = statement.indexOf('*/', i + 2);
+        i = close < 0 ? statement.length : close + 1;
+        continue;
+      }
+      if (ch === '(') depth++;
+      else if (ch === ')' && --depth === 0) {
+        closeParen = i;
+        break;
+      }
+    }
+    out += statement.slice(cursor, openParen + 1) + ')';
+    cursor = closeParen + 1;
+  }
+  return out + statement.slice(cursor);
+}
+
 function stripGuardedColorMixBlocks(css: string): string {
-  if (!css.includes('@supports') && !css.includes('@container')) return css;
+  if (!css.includes('@supports') && !css.includes('@container') && !css.includes('@import')) {
+    return css;
+  }
 
   return scanAtRules(
     css,
-    ['@supports', '@container'],
+    ['@supports', '@container', '@import'],
     (ruleStart, terminator, delimIndex, closeBrace, matchedRule) => {
+      if (matchedRule === '@import') {
+        if (terminator !== ';') return null;
+        return stripImportSupportsCondition(css.slice(ruleStart, delimIndex + 1));
+      }
       if (terminator !== '{') return null;
       if (matchedRule === '@supports') {
         const condition = css.slice(ruleStart + '@supports'.length, delimIndex);

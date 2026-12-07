@@ -90,8 +90,9 @@ export interface FieldProps extends HTMLAttributes<HTMLDivElement> {
 function resolveRegisteredIds(
   registry: Map<string, string | null>,
   defaultBaseId: string,
+  reservedIds?: ReadonlySet<string>,
 ): { resolvedIds: Map<string, string>; joined: string | null } {
-  const used = new Set<string>();
+  const used = new Set<string>(reservedIds);
   const resolvedIds = new Map<string, string>();
   for (const [slotId, explicitId] of registry) {
     if (explicitId) {
@@ -138,17 +139,28 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
     return false;
   }, [errorRegistry]);
   const hasError = (typeof error === 'string' && error.trim().length > 0) || hasInlineError;
+  const explicitErrorIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const entry of errorRegistry.values()) {
+      if (entry.requestedId) ids.add(entry.requestedId);
+    }
+    return ids;
+  }, [errorRegistry]);
   const { resolvedIds: resolvedDescriptionIds, joined: activeDescriptionId } = useMemo(
-    () => resolveRegisteredIds(descriptionRegistry, descriptionId),
-    [descriptionRegistry, descriptionId],
+    () => resolveRegisteredIds(descriptionRegistry, descriptionId, explicitErrorIds),
+    [descriptionRegistry, descriptionId, explicitErrorIds],
+  );
+  const resolvedDescriptionSet = useMemo(
+    () => new Set(resolvedDescriptionIds.values()),
+    [resolvedDescriptionIds],
   );
   const { resolvedIds: resolvedErrorIds, joined: registeredErrorIds } = useMemo(() => {
     const activeEntries = new Map<string, string | null>();
     for (const [slotId, entry] of errorRegistry) {
       activeEntries.set(slotId, entry.requestedId);
     }
-    return resolveRegisteredIds(activeEntries, errorId);
-  }, [errorRegistry, errorId]);
+    return resolveRegisteredIds(activeEntries, errorId, resolvedDescriptionSet);
+  }, [errorRegistry, errorId, resolvedDescriptionSet]);
   const activeErrorId = hasError ? registeredErrorIds : null;
 
   const meta = useMemo<FieldMetaValue>(
@@ -373,12 +385,10 @@ function hasVisibleDomContent(root: Node, parentInvisible = false): boolean {
       const childInvisible = isSelfInvisible(el);
       if (
         !childInvisible &&
-        ((el.localName === 'svg' &&
-          Boolean(
-            el.getAttribute('aria-label')?.trim() ||
-            el.getAttribute('aria-labelledby')?.trim() ||
-            el.querySelector('title')?.textContent?.trim(),
-          )) ||
+        (Boolean(
+          el.getAttribute('aria-label')?.trim() || el.getAttribute('aria-labelledby')?.trim(),
+        ) ||
+          (el.localName === 'svg' && Boolean(el.querySelector('title')?.textContent?.trim())) ||
           (el.localName === 'img' && Boolean(el.getAttribute('alt')?.trim())))
       ) {
         return true;
@@ -494,6 +504,7 @@ function containsBlockElementNode(value: ReactNode): boolean {
   }
   if (Array.isArray(value)) return value.some(containsBlockElementNode);
   if (isValidElement<{ children?: ReactNode }>(value)) {
+    if (value.type !== Fragment && typeof value.type !== 'string') return true;
     if (typeof value.type === 'string' && BLOCK_ELEMENT_TAGS.has(value.type)) return true;
     return containsBlockElementNode(value.props.children);
   }
@@ -597,11 +608,21 @@ function useNormalizedChildren(allProps: { children?: ReactNode }): NormalizedNo
     iterablesForCommit = pendingEntry.iterables;
   } else {
     const seenIterables = new Set<object>();
-    resolved = normalizeRenderableNode(
-      allProps.children,
-      drainedIterablesRef.current,
-      seenIterables,
-    );
+    const nextDrained = new Map<object, ReactNode[]>();
+    const replayedInPass = new WeakSet<object>();
+    try {
+      resolved = normalizeRenderableNode(
+        allProps.children,
+        drainedIterablesRef.current,
+        nextDrained,
+        replayedInPass,
+        seenIterables,
+      );
+    } finally {
+      for (const [iterable, items] of nextDrained) {
+        drainedIterablesRef.current.set(iterable, items);
+      }
+    }
     iterablesForCommit = seenIterables;
     pendingCacheRef.current.set(allProps, { entry: resolved, iterables: seenIterables });
   }
@@ -637,11 +658,19 @@ function isThenableNode(value: unknown): value is PromiseLike<ReactNode> {
 
 function normalizeRenderableNode(
   value: ReactNode | PromiseLike<ReactNode> | undefined,
-  drainedIterables?: WeakMap<object, ReactNode[]>,
+  prevDrained?: WeakMap<object, ReactNode[]>,
+  nextDrained?: Map<object, ReactNode[]>,
+  replayedInPass?: WeakSet<object>,
   seenIterables?: Set<object>,
 ): NormalizedNode {
   if (isThenableNode(value)) {
-    return normalizeRenderableNode(use(value), drainedIterables, seenIterables);
+    return normalizeRenderableNode(
+      use(value),
+      prevDrained,
+      nextDrained,
+      replayedInPass,
+      seenIterables,
+    );
   }
   if (value === null || value === undefined || typeof value === 'boolean' || value === '') {
     return { hasContent: false, node: null };
@@ -653,7 +682,7 @@ function normalizeRenderableNode(
   }
   if (Array.isArray(value)) {
     const items = value.map((item) =>
-      normalizeRenderableNode(item, drainedIterables, seenIterables),
+      normalizeRenderableNode(item, prevDrained, nextDrained, replayedInPass, seenIterables),
     );
     const hasContent = items.some((entry) => entry.hasContent);
     if (!hasContent) return { hasContent: false, node: null };
@@ -670,7 +699,9 @@ function normalizeRenderableNode(
     }
     const normalized = normalizeRenderableNode(
       value.props.children,
-      drainedIterables,
+      prevDrained,
+      nextDrained,
+      replayedInPass,
       seenIterables,
     );
     if (value.type === Fragment && !normalized.hasContent) return { hasContent: false, node: null };
@@ -683,7 +714,8 @@ function normalizeRenderableNode(
       const secondIterator = value[Symbol.iterator]();
       isSinglePassIterator =
         (secondIterator as unknown) === iterator ||
-        (Object.hasOwn(iterator, 'next') && secondIterator.next === iterator.next);
+        (Object.prototype.hasOwnProperty.call(iterator, 'next') &&
+          secondIterator.next === iterator.next);
     }
     if (isSinglePassIterator) seenIterables?.add(value);
     const items: ReactNode[] = [];
@@ -693,12 +725,30 @@ function normalizeRenderableNode(
       items.push(step.value);
     }
     if (items.length > 0) {
-      if (isSinglePassIterator) drainedIterables?.set(value, items);
-      return normalizeRenderableNode(items, drainedIterables, seenIterables);
+      if (isSinglePassIterator) {
+        nextDrained?.set(value, items);
+        replayedInPass?.add(value);
+      }
+      return normalizeRenderableNode(
+        items,
+        prevDrained,
+        nextDrained,
+        replayedInPass,
+        seenIterables,
+      );
     }
-    const previousItems = isSinglePassIterator ? drainedIterables?.get(value) : undefined;
-    if (previousItems) {
-      return normalizeRenderableNode(previousItems, drainedIterables, seenIterables);
+    if (isSinglePassIterator && !replayedInPass?.has(value)) {
+      const previousItems = prevDrained?.get(value);
+      if (previousItems) {
+        replayedInPass?.add(value);
+        return normalizeRenderableNode(
+          previousItems,
+          prevDrained,
+          nextDrained,
+          replayedInPass,
+          seenIterables,
+        );
+      }
     }
     return { hasContent: false, node: null };
   }

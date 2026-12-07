@@ -1706,6 +1706,89 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         'multi-default-error multi-default-description multi-default-description-2',
       );
       assert.equal(document.getElementById('multi-default-error')?.textContent, 'Second err');
+
+      // Custom iterables work without ES2022 `Object.hasOwn` (Chromium 79), duplicate generator
+      // references in a single render are not replayed twice, explicit cross-slot IDs avoid
+      // collisions, visible `aria-label` wrappers stay active, and custom block children keep `div`.
+      const savedHasOwn = Object.hasOwn;
+      Object.defineProperty(Object, 'hasOwn', { value: undefined, configurable: true });
+      try {
+        const customGenObj = {
+          *[Symbol.iterator]() {
+            yield 'Chromium 79 iterable hint';
+          },
+        };
+        const dupGen = textGenerator('Single hint');
+        const BlockErrorChild = () => h('div', null, 'Custom block err');
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              Field,
+              { id: 'name-collide' },
+              h(FieldLabel, null, 'Collide'),
+              h(FieldControl, null, h(Input)),
+              h(FieldDescription, { id: 'name-collide-error' }, customGenObj),
+              h(FieldDescription, null, [dupGen, dupGen]),
+              h(
+                FieldError,
+                null,
+                h(BlockErrorChild),
+                h(
+                  'span',
+                  { role: 'img', 'aria-label': 'Invalid date' },
+                  h('svg', { 'aria-hidden': 'true' }),
+                ),
+              ),
+            ),
+          ),
+        );
+        const collideInput = wrappedRetryView.getByLabelText('Collide');
+        assert.equal(
+          document.getElementById('name-collide-error')?.textContent,
+          'Chromium 79 iterable hint',
+        );
+        assert.equal(
+          document.getElementById('name-collide-description')?.textContent,
+          'Single hint',
+        );
+        const collideAlert = wrappedRetryView.getByRole('alert');
+        assert.equal(collideAlert.tagName, 'DIV');
+        assert.equal(collideAlert.id, 'name-collide-error-2');
+        const describedByTokens = (collideInput.getAttribute('aria-describedby') ?? '').split(' ');
+        assert.equal(describedByTokens[0], 'name-collide-error-2');
+        assert.deepEqual([...describedByTokens].sort(), [
+          'name-collide-description',
+          'name-collide-error',
+          'name-collide-error-2',
+        ]);
+
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              Field,
+              { id: 'img-role-only' },
+              h(FieldLabel, null, 'Img role only'),
+              h(FieldControl, null, h(Input)),
+              h(
+                FieldError,
+                null,
+                h(
+                  'span',
+                  { role: 'img', 'aria-label': 'Invalid date' },
+                  h('svg', { 'aria-hidden': 'true' }),
+                ),
+              ),
+            ),
+          ),
+        );
+        assert.equal(
+          wrappedRetryView.getByLabelText('Img role only').getAttribute('aria-invalid'),
+          'true',
+        );
+        assert.ok(wrappedRetryView.getByRole('alert'));
+      } finally {
+        Object.defineProperty(Object, 'hasOwn', { value: savedHasOwn, configurable: true });
+      }
     }
   });
 

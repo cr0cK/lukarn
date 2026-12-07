@@ -134,6 +134,10 @@ describe('stylesheet lowering', () => {
       '@container style(--brand:color-mix(in srgb,var(--tone),blue)){.a{color:red}}';
     assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(containerQuery)), []);
 
+    const importSupports =
+      '@import url(https://example.test/palette.css) supports(color:color-mix(in srgb,red,blue));';
+    assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(importSupports)), []);
+
     let deepNested = '.example{color:red}';
     for (let depth = 0; depth < 20; depth++) {
       deepNested = `@supports (display:grid){@container (width > 1px){${deepNested}}}`;
@@ -158,6 +162,7 @@ describe('stylesheet lowering', () => {
       '@supports ((font-family:\\)) and (color:color-mix(in srgb,red,blue)) and (font-family:\\(\\()) or (display:grid){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@supports not ((color:color-mix(in lab,red,red)) and (display:grid)){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@container style(--brand:red){.a{color:color-mix(in srgb,var(--red),blue)}}',
+      '.demo{--swatch:éurl(color-mix(in srgb,var(--brand),blue))}',
       '@supports (--custom:color-mix(in lab,red,red)){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@supports (color:color-mix(in srgb,var(--tone),blue)){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@supports (color:color-mix(in srgb,v\\61r(--tone),blue)){.a{color:color-mix(in srgb,var(--red),blue)}}',
