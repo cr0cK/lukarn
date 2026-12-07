@@ -4387,6 +4387,179 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       varHost.remove();
     }
 
+    // Covered Dialog A (z-60) containing foreground Tooltip B still allows active Dialog B (body) to rise > 60
+    // and promotes Tooltip B above Dialog B.
+    const hostA60ForTip = document.createElement('div');
+    hostA60ForTip.style.position = 'relative';
+    hostA60ForTip.style.zIndex = '60';
+    document.body.appendChild(hostA60ForTip);
+    function CoveredAWithFgTipHarness(): ReactElement {
+      const [insideA, setInsideA] = useState<HTMLDivElement | null>(null);
+      return h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: hostA60ForTip },
+            h(DialogTitle, null, 'Covered A60 With Inner Target'),
+            h('div', { ref: setInsideA }),
+          ),
+        ),
+        insideA
+          ? h(
+              Dialog,
+              { open: true },
+              h(
+                DialogContent,
+                null,
+                h(DialogTitle, null, 'Foreground B Over A60'),
+                h(
+                  Tooltip,
+                  { open: true },
+                  h(TooltipTrigger, { asChild: true }, h(Button, null, 'FgTipInA')),
+                  h(TooltipContent, { portalContainer: insideA }, 'Fg Tip Targeting Covered A'),
+                ),
+              ),
+            )
+          : null,
+      );
+    }
+    render(h(CoveredAWithFgTipHarness));
+    const fgOverA60Host = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Foreground B Over A60'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    const fgTipInAHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Fg Tip Targeting Covered A'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.ok(
+      fgOverA60Host &&
+        fgTipInAHost &&
+        Number(fgOverA60Host.style.zIndex || '50') > 60 &&
+        fgTipInAHost.parentElement === document.body &&
+        Number(fgTipInAHost.style.zIndex || '0') > Number(fgOverA60Host.style.zIndex || '50'),
+      'Foreground Dialog B must outrank covered Dialog A z-60 even when Tooltip B targets an element inside A',
+    );
+    cleanup();
+    hostA60ForTip.remove();
+
+    // Nested outer-20 -> inner-110 Dialog B with Tooltip B targeting outer-20 must raise tipHost > 110.
+    const nestedOuter20 = document.createElement('div');
+    nestedOuter20.style.position = 'relative';
+    nestedOuter20.style.zIndex = '20';
+    const nestedInner110 = document.createElement('div');
+    nestedInner110.style.position = 'relative';
+    nestedInner110.style.zIndex = '110';
+    nestedOuter20.appendChild(nestedInner110);
+    document.body.appendChild(nestedOuter20);
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: nestedInner110 },
+            h(DialogTitle, null, 'Inner 110 Modal'),
+            h(
+              Tooltip,
+              { open: true },
+              h(TooltipTrigger, { asChild: true }, h(Button, null, 'Inner110TipBtn')),
+              h(TooltipContent, { portalContainer: nestedOuter20 }, 'Outer 20 Above Inner 110 Tip'),
+            ),
+          ),
+        ),
+      ),
+    );
+    const outer20TipHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Outer 20 Above Inner 110 Tip'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.ok(
+      outer20TipHost && Number(outer20TipHost.style.zIndex || '0') > 110,
+      'Tooltip in outer-20 wrapper must sit above inner-110 stacking context hosting Dialog B',
+    );
+    cleanup();
+    nestedOuter20.remove();
+
+    // Promoted tooltip keeps enclosing .theme-dark even when an inner node carries data-theme="light",
+    // updates data-theme dynamically, and leaves document.body when requestedTarget disconnects before close.
+    const cover50 = document.createElement('div');
+    cover50.style.position = 'relative';
+    cover50.style.zIndex = '50';
+    const darkWrapper = document.createElement('div');
+    darkWrapper.className = 'theme-dark';
+    darkWrapper.style.position = 'relative';
+    darkWrapper.style.zIndex = '20';
+    const innerDataLight = document.createElement('div');
+    innerDataLight.setAttribute('data-theme', 'dark');
+    darkWrapper.appendChild(innerDataLight);
+    document.body.append(cover50, darkWrapper);
+
+    function MixedThemeAndDisconnectHarness({ showCover }: { showCover: boolean }): ReactElement {
+      return h(
+        Providers,
+        null,
+        showCover
+          ? h(
+              Popover,
+              { open: true },
+              h(PopoverTrigger, { asChild: true }, h(Button, null, 'ThemeCoverBtn')),
+              h(PopoverContent, { portalContainer: cover50 }, 'Theme Cover'),
+            )
+          : null,
+        h(
+          Tooltip,
+          { open: true },
+          h(TooltipTrigger, { asChild: true }, h(Button, null, 'MixedThemeTipBtn')),
+          h(TooltipContent, { portalContainer: innerDataLight }, 'Mixed Theme Promoted Tip'),
+        ),
+      );
+    }
+    const mixedView = render(h(MixedThemeAndDisconnectHarness, { showCover: true }));
+    const mixedTipEl = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
+    ).find((el) => el.textContent?.includes('Mixed Theme Promoted Tip'));
+    const mixedTipHost = mixedTipEl?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.ok(
+      mixedTipEl &&
+        mixedTipHost &&
+        mixedTipEl.closest('.theme-dark') === mixedTipHost &&
+        mixedTipHost.getAttribute('data-theme') === 'dark',
+      'Promoted tooltip must inherit enclosing .theme-dark alongside data-theme',
+    );
+    innerDataLight.setAttribute('data-theme', 'light');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(
+      mixedTipHost.getAttribute('data-theme'),
+      'light',
+      'Promoted tooltip host must mirror live data-theme mutations on source container',
+    );
+    assert.ok(
+      mixedTipHost.classList.contains('theme-dark'),
+      'Inner data-theme="light" mutation must never strip enclosing .theme-dark class',
+    );
+    darkWrapper.remove();
+    mixedView.rerender(h(MixedThemeAndDisconnectHarness, { showCover: false }));
+    assert.equal(
+      document.body.contains(mixedTipEl),
+      false,
+      'Closing covering overlay after requestedTarget detached must remove promoted tooltip from document.body',
+    );
+    cleanup();
+    cover50.remove();
+
     // Plain container control stays visible; transform / individual translate / stylesheet flex z-20
     // stacking contexts hide body-portaled A; static non-flex z-20 does not create a stacking context.
     const plainWrapper = document.createElement('div');

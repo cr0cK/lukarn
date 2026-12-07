@@ -364,19 +364,19 @@ function clearPromotedThemeScope(tipHost: HTMLElement): void {
 
 function applyPromotedThemeScope(tipHost: HTMLElement, requestedTarget: HTMLElement): void {
   clearPromotedThemeScope(tipHost);
-  let themeEl: HTMLElement | null = null;
+  let themeClassEl: HTMLElement | null = null;
+  let dataThemeEl: HTMLElement | null = null;
   const ancestors: HTMLElement[] = [];
   for (
     let el: HTMLElement | null = requestedTarget;
     el && el !== document.body && el !== document.documentElement;
     el = el.parentElement
   ) {
-    if (
-      !themeEl &&
-      (PROMOTED_THEME_CLASSES.some((cls) => el!.classList.contains(cls)) ||
-        el.hasAttribute('data-theme'))
-    ) {
-      themeEl = el;
+    if (!themeClassEl && PROMOTED_THEME_CLASSES.some((cls) => el!.classList.contains(cls))) {
+      themeClassEl = el;
+    }
+    if (!dataThemeEl && el.hasAttribute('data-theme')) {
+      dataThemeEl = el;
     }
     ancestors.push(el);
   }
@@ -386,17 +386,17 @@ function applyPromotedThemeScope(tipHost: HTMLElement, requestedTarget: HTMLElem
   let prevDataTheme: string | null | undefined;
   const savedCustomProps: Array<[string, string, string]> = [];
 
-  if (themeEl) {
+  if (themeClassEl) {
     for (const cls of PROMOTED_THEME_CLASSES) {
-      if (themeEl.classList.contains(cls) && !tipHost.classList.contains(cls)) {
+      if (themeClassEl.classList.contains(cls) && !tipHost.classList.contains(cls)) {
         tipHost.classList.add(cls);
         addedClasses.push(cls);
       }
     }
-    if (themeEl.hasAttribute('data-theme')) {
-      prevDataTheme = tipHost.getAttribute('data-theme');
-      tipHost.setAttribute('data-theme', themeEl.getAttribute('data-theme')!);
-    }
+  }
+  if (dataThemeEl) {
+    prevDataTheme = tipHost.getAttribute('data-theme');
+    tipHost.setAttribute('data-theme', dataThemeEl.getAttribute('data-theme')!);
   }
 
   for (const el of ancestors) {
@@ -443,10 +443,12 @@ function applyPromotedThemeScope(tipHost: HTMLElement, requestedTarget: HTMLElem
 }
 
 function reparentHostPreservingFocus(host: HTMLElement, target: HTMLElement | null): boolean {
-  if (!target || !target.isConnected || host.parentElement === target) return false;
+  if (!target || host.parentElement === target) return false;
   const activeEl = host.ownerDocument.activeElement;
   const preserveFocus =
-    activeEl instanceof HTMLElement && host.contains(activeEl) ? activeEl : null;
+    target.isConnected && activeEl instanceof HTMLElement && host.contains(activeEl)
+      ? activeEl
+      : null;
   target.appendChild(host);
   if (preserveFocus && host.ownerDocument.activeElement !== preserveFocus) {
     preserveFocus.focus({ preventScroll: true });
@@ -509,7 +511,7 @@ function observeCustomHostAncestors(targets: Set<HTMLElement>): void {
     syncOverlayStackZIndex();
   });
   for (const el of targets) {
-    observer.observe(el, { attributes: true, attributeFilter: ['style', 'class'] });
+    observer.observe(el, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] });
   }
   stackingObservers.push(observer);
 }
@@ -530,8 +532,8 @@ function syncOverlayStackZIndex(): void {
       managedPortalHosts.delete(host);
     }
   }
-  for (const host of Array.from(tooltipPortalMap.keys())) {
-    if (!host.isConnected) {
+  for (const [host, meta] of Array.from(tooltipPortalMap.entries())) {
+    if (!host.isConnected && (!meta.requestedTarget || meta.requestedTarget.isConnected)) {
       tooltipPortalMap.delete(host);
     }
   }
@@ -629,8 +631,11 @@ function syncOverlayStackZIndex(): void {
     for (let i = 0; i < background.length; i += 1) {
       const entry = background[i]!;
       const portalHost = entry.contentEl?.closest<HTMLElement>('[data-uis-portal-host]') ?? null;
+      const containsExposedOverlay =
+        portalHost !== null && exposedHosts.some((fgHost) => portalHost.contains(fgHost));
       const containsAnyForeground =
-        portalHost !== null && allForegroundHosts.some((fgHost) => portalHost.contains(fgHost));
+        containsExposedOverlay ||
+        (portalHost !== null && allForegroundHosts.some((fgHost) => portalHost.contains(fgHost)));
       const defaultBgZ = 50 + i;
       const bgZ = String(defaultBgZ);
       applyPortalHostPresentation(portalHost, bgZ, false);
@@ -639,7 +644,7 @@ function syncOverlayStackZIndex(): void {
         portalHost !== null &&
         allForegroundHosts.some((fgHost) => wouldBackgroundPaintOverForeground(portalHost, fgHost));
       bgLayerById.set(entry.id, { zIndex: bgZ, occluded });
-      if (!occluded && !containsAnyForeground) {
+      if (!occluded && !containsExposedOverlay) {
         hasUnoccludedBg = true;
         maxUnoccludedBgCeiling = Math.max(
           maxUnoccludedBgCeiling,
@@ -696,9 +701,17 @@ function syncOverlayStackZIndex(): void {
     }
   }
 
-  const topLayerZ = String(
-    Math.max(desiredBaseExposedZ + exposedZOffset, maxFinalExposedZ + 1, 51),
-  );
+  let requiredTipLayerZ = Math.max(desiredBaseExposedZ + exposedZOffset, maxFinalExposedZ + 1, 51);
+  for (const tipHost of foregroundTooltipHosts) {
+    if (!tipHost.isConnected) continue;
+    for (const exposedHost of exposedHosts) {
+      if (tipHost === exposedHost || !exposedHost.isConnected) continue;
+      const lca = findLowestCommonAncestor(tipHost, exposedHost);
+      const exposedRelZ = getOutermostStackingContextUntil(exposedHost, lca).zOrder;
+      requiredTipLayerZ = Math.max(requiredTipLayerZ, exposedRelZ + 1);
+    }
+  }
+  const topLayerZ = String(requiredTipLayerZ);
   for (const tipHost of foregroundTooltipHosts) {
     applyPortalHostPresentation(tipHost, topLayerZ, false);
   }
@@ -733,7 +746,7 @@ export function unregisterTooltipPortalHost(portalHost: HTMLElement | null | und
   const meta = tooltipPortalMap.get(portalHost);
   tooltipPortalMap.delete(portalHost);
   clearPromotedThemeScope(portalHost);
-  if (meta?.requestedTarget && meta.requestedTarget.isConnected && portalHost.isConnected) {
+  if (meta?.requestedTarget && portalHost.isConnected) {
     reparentHostPreservingFocus(portalHost, meta.requestedTarget);
   }
   applyPortalHostPresentation(portalHost, null, false);
