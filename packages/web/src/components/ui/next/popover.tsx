@@ -8,6 +8,8 @@ import {
 } from 'react';
 import { cn } from '@/lib/cn';
 import {
+  delegateEscapeToDescendant,
+  getDefaultPortalContainer,
   OverlayCloseProvider,
   stopOverlayKeyPropagation,
   useControllableOpen,
@@ -85,7 +87,7 @@ export const PopoverContent = forwardRef<
   );
 
   return (
-    <PopoverPortal container={portalContainer ?? undefined}>
+    <PopoverPortal container={portalContainer ?? getDefaultPortalContainer()}>
       <PopoverPrimitive.Content
         ref={mergedRef}
         align={align}
@@ -93,6 +95,10 @@ export const PopoverContent = forwardRef<
         data-slot="popover-content"
         onEscapeKeyDown={(event) => {
           stopOverlayKeyPropagation(event);
+          if (delegateEscapeToDescendant(overlay?.overlayId, event)) {
+            event.preventDefault();
+            return;
+          }
           onEscapeKeyDown?.(event);
         }}
         onKeyDown={(event) => {

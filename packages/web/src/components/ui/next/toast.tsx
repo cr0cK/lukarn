@@ -179,8 +179,13 @@ export function Toaster(): ReactElement {
       active !== document.body &&
       active !== document.documentElement &&
       (!viewport || !viewport.contains(active));
-    // Preserve focus if the same batch already moved it to a page control.
-    if (activeOnPage) return;
+    const activeInSurvivingToast =
+      active instanceof HTMLElement &&
+      active !== viewport &&
+      Boolean(viewport?.contains(active)) &&
+      active.closest('[data-slot="toast"]') !== null;
+    // Preserve focus if the same batch already moved it to a page control or surviving toast.
+    if (activeOnPage || activeInSurvivingToast) return;
     if (items.length === 0) {
       const target = lastExternalFocusRef.current;
       if (target && target.isConnected) {

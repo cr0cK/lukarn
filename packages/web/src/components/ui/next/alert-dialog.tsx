@@ -10,6 +10,9 @@ import {
 import { cn } from '@/lib/cn';
 import { buttonVariants } from './button';
 import {
+  delegateEscapeToDescendant,
+  getDefaultPortalContainer,
+  hasFocusedDescendantOverlay,
   OverlayCloseProvider,
   stopOverlayKeyPropagation,
   useControllableOpen,
@@ -80,7 +83,14 @@ export const AlertDialogContent = forwardRef<
   ComponentRef<typeof AlertDialogPrimitive.Content>,
   AlertDialogContentProps
 >(function AlertDialogContent(
-  { className, portalContainer, onEscapeKeyDown, 'aria-describedby': ariaDescribedby, ...props },
+  {
+    className,
+    portalContainer,
+    onOpenAutoFocus,
+    onEscapeKeyDown,
+    'aria-describedby': ariaDescribedby,
+    ...props
+  },
   ref,
 ): ReactElement {
   const overlay = useOverlayClose();
@@ -99,14 +109,25 @@ export const AlertDialogContent = forwardRef<
   );
 
   return (
-    <AlertDialogPortal container={portalContainer ?? undefined}>
+    <AlertDialogPortal container={portalContainer ?? getDefaultPortalContainer()}>
       <AlertDialogOverlay />
       <AlertDialogPrimitive.Content
         ref={mergedRef}
         data-slot="alert-dialog-content"
         aria-describedby={ariaDescribedby}
+        onOpenAutoFocus={(event) => {
+          if (hasFocusedDescendantOverlay(overlay?.overlayId)) {
+            event.preventDefault();
+            return;
+          }
+          onOpenAutoFocus?.(event);
+        }}
         onEscapeKeyDown={(event) => {
           stopOverlayKeyPropagation(event);
+          if (delegateEscapeToDescendant(overlay?.overlayId, event)) {
+            event.preventDefault();
+            return;
+          }
           onEscapeKeyDown?.(event);
         }}
         className={cn(

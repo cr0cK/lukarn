@@ -11,6 +11,9 @@ import {
 import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
 import {
+  delegateEscapeToDescendant,
+  getDefaultPortalContainer,
+  hasFocusedDescendantOverlay,
   OverlayCloseProvider,
   stopOverlayKeyPropagation,
   useControllableOpen,
@@ -89,6 +92,8 @@ export const DialogContent = forwardRef<
     children,
     portalContainer,
     showCloseButton = true,
+    asChild = false,
+    onOpenAutoFocus,
     onEscapeKeyDown,
     'aria-describedby': ariaDescribedby,
     ...props
@@ -111,21 +116,58 @@ export const DialogContent = forwardRef<
     contentEl,
   );
 
+  const handleOpenAutoFocus = (event: Event): void => {
+    if (hasFocusedDescendantOverlay(overlay?.overlayId)) {
+      event.preventDefault();
+      return;
+    }
+    onOpenAutoFocus?.(event);
+  };
+
+  const handleEscape = (event: KeyboardEvent): void => {
+    stopOverlayKeyPropagation(event);
+    if (delegateEscapeToDescendant(overlay?.overlayId, event)) {
+      event.preventDefault();
+      return;
+    }
+    onEscapeKeyDown?.(event);
+  };
+
+  const sharedClassName = cn(
+    'fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-lg border border-border bg-card p-6 text-card-foreground shadow-dialog outline-none motion-reduce:transition-none',
+    className,
+  );
+
+  if (asChild) {
+    return (
+      <DialogPortal container={portalContainer ?? getDefaultPortalContainer()}>
+        <DialogOverlay />
+        <DialogPrimitive.Content
+          ref={mergedRef}
+          asChild
+          data-slot="dialog-content"
+          aria-describedby={ariaDescribedby}
+          onOpenAutoFocus={handleOpenAutoFocus}
+          onEscapeKeyDown={handleEscape}
+          className={sharedClassName}
+          {...props}
+        >
+          {children}
+        </DialogPrimitive.Content>
+      </DialogPortal>
+    );
+  }
+
   return (
-    <DialogPortal container={portalContainer ?? undefined}>
+    <DialogPortal container={portalContainer ?? getDefaultPortalContainer()}>
       <DialogOverlay />
       <DialogPrimitive.Content
         ref={mergedRef}
         data-slot="dialog-content"
         aria-describedby={ariaDescribedby}
-        onEscapeKeyDown={(event) => {
-          stopOverlayKeyPropagation(event);
-          onEscapeKeyDown?.(event);
-        }}
-        className={cn(
-          'fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-lg border border-border bg-card p-6 text-card-foreground shadow-dialog outline-none motion-reduce:transition-none',
-          className,
-        )}
+        onOpenAutoFocus={handleOpenAutoFocus}
+        onEscapeKeyDown={handleEscape}
+        className={sharedClassName}
         {...props}
       >
         {children}

@@ -12,7 +12,12 @@ import {
   DialogTitle,
 } from './dialog';
 import {
+  delegateEscapeToDescendant,
+  getDefaultPortalContainer,
+  hasFocusedDescendantOverlay,
+  OverlayParentProvider,
   stopOverlayKeyPropagation,
+  useOverlayParentId,
   useRegisterOverlayEscape,
   useRestoreOpenerFocus,
 } from './overlay-keys';
@@ -58,6 +63,8 @@ export function ResponsiveDialog({
   const t = useT();
   const hasDescription = description !== undefined && description !== null && description !== false;
   const restoreOpenerFocus = useRestoreOpenerFocus(open, openerRef);
+  const parentId = useOverlayParentId();
+  const [overlayId] = useState(() => Symbol('responsive-dialog'));
   const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
 
   useRegisterOverlayEscape(
@@ -68,6 +75,7 @@ export function ResponsiveDialog({
     },
     open,
     contentEl,
+    { id: overlayId, parentId },
   );
 
   return (
@@ -77,15 +85,23 @@ export function ResponsiveDialog({
         if (!nextOpen) onClose();
       }}
     >
-      <DialogPortal container={portalContainer ?? undefined}>
+      <DialogPortal container={portalContainer ?? getDefaultPortalContainer()}>
         <DialogOverlay />
         <DialogPrimitive.Content
           ref={setContentEl}
           data-slot="responsive-dialog"
           aria-describedby={undefined}
+          onOpenAutoFocus={(event) => {
+            if (hasFocusedDescendantOverlay(overlayId)) {
+              event.preventDefault();
+            }
+          }}
           onCloseAutoFocus={restoreOpenerFocus}
           onEscapeKeyDown={(event) => {
             stopOverlayKeyPropagation(event);
+            if (delegateEscapeToDescendant(overlayId, event)) {
+              event.preventDefault();
+            }
           }}
           className={cn(
             'fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-lg border-t border-border bg-card pb-[env(safe-area-inset-bottom)] text-card-foreground shadow-dialog outline-none motion-reduce:transition-none md:inset-x-auto md:top-1/2 md:bottom-auto md:left-1/2 md:max-h-[85dvh] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-lg md:border md:pb-0',
@@ -117,13 +133,15 @@ export function ResponsiveDialog({
             </DialogClose>
           </header>
 
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">{children}</div>
+          <OverlayParentProvider value={overlayId}>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">{children}</div>
 
-          {footer && (
-            <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-tint px-5 py-3.5">
-              {footer}
-            </footer>
-          )}
+            {footer && (
+              <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-tint px-5 py-3.5">
+                {footer}
+              </footer>
+            )}
+          </OverlayParentProvider>
         </DialogPrimitive.Content>
       </DialogPortal>
     </Dialog>

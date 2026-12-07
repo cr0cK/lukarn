@@ -153,7 +153,7 @@ if (!dom.window.Element.prototype.releasePointerCapture) {
   dom.window.Element.prototype.releasePointerCapture = () => {};
 }
 
-const { act, cleanup, fireEvent, render } = await import('@testing-library/react');
+const { act, cleanup, fireEvent, render, screen } = await import('@testing-library/react');
 const { LocaleProvider } = await import('../src/lib/i18n');
 const { setActiveLocale } = await import('../src/lib/i18n/locale');
 const { fr } = await import('../src/lib/i18n/messages-fr');
@@ -1518,45 +1518,75 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     assert.equal(concurrentDialogOpen, true, 'Enclosing ResponsiveDialog must stay open');
 
     // Concurrent default-portal ResponsiveDialog + explicit-portal Popover:
-    // Toast Escape matches Radix layer order (closes parent Dialog mounted on Render 2).
+    // Both native Escape (no toast) and Toast-delegated Escape close child Popover first,
+    // and nested Popover inside body-level portalHost stays visible to assistive technology.
     toast.dismiss();
     cleanup();
     let parentDlgOpen = true;
     let explicitPopOpen = true;
-    render(
-      h(
-        Providers,
+    function DefaultParentPopoverHarness({ withToaster }: { withToaster: boolean }): ReactElement {
+      const [dlgOpen, setDlgOpen] = useState(true);
+      const [popOpen, setPopOpen] = useState(true);
+      parentDlgOpen = dlgOpen;
+      explicitPopOpen = popOpen;
+      return h(
+        FragmentHost,
         null,
         h(ResponsiveDialog, {
-          open: parentDlgOpen,
+          open: dlgOpen,
           title: 'Default Parent',
           onClose: () => {
             parentDlgOpen = false;
+            setDlgOpen(false);
           },
           children: h(
             Popover,
             {
-              open: explicitPopOpen,
+              open: popOpen,
               onOpenChange: (next) => {
                 explicitPopOpen = next;
+                setPopOpen(next);
               },
             },
             h(PopoverTrigger, null, 'Pop'),
-            h(PopoverContent, { portalContainer: portalA }, 'Explicit child popover'),
+            h(
+              PopoverContent,
+              { portalContainer: portalA },
+              h('button', { type: 'button' }, 'Inside Popover'),
+            ),
           ),
         }),
-        h(Toaster),
-      ),
+        withToaster ? h(Toaster) : null,
+      );
+    }
+
+    render(h(Providers, null, h(DefaultParentPopoverHarness, { withToaster: false })));
+    assert.ok(
+      screen.getByRole('button', { name: 'Inside Popover' }),
+      'Nested Popover in body-level portalHost must stay reachable by ARIA role queries while dialog is open',
     );
+    fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
+    assert.equal(
+      explicitPopOpen,
+      false,
+      'Without Toast, Escape must close child Popover before enclosing ResponsiveDialog',
+    );
+    assert.equal(parentDlgOpen, true, 'Without Toast, enclosing ResponsiveDialog stays open');
+    assert.equal(portalA.getAttribute('aria-hidden'), 'true');
+
+    // Same hierarchy with Toast active: child Popover closes first, parent Dialog stays open.
+    cleanup();
+    render(h(Providers, null, h(DefaultParentPopoverHarness, { withToaster: true })));
     act(() => {
-      toast.success('Parent first');
+      toast.success('Parent second');
     });
     fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
     assert.equal(
-      parentDlgOpen,
+      explicitPopOpen,
       false,
-      'Default-portal parent Dialog mounted after explicit child Popover closes first under Toast',
+      'With Toast, Escape must close child Popover before enclosing ResponsiveDialog',
     );
+    assert.equal(parentDlgOpen, true, 'With Toast, enclosing ResponsiveDialog stays open');
 
     // Separate-branch foreground Dialog B must close before an open Select inside background Dialog A.
     toast.dismiss();
@@ -1615,7 +1645,7 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     assert.equal(bgDialogOpen, true, 'Background Dialog A must stay open');
 
     // Concurrent mount of default-portal Dialog A and explicit-portal Dialog B:
-    // Toast Escape closes Dialog A (Radix mounted A after B on Render 2) rather than B.
+    // Both portals mount in Commit 1 in JSX order -> Dialog B is topmost with and without Toast.
     toast.dismiss();
     cleanup();
     let mixOpenA = true;
@@ -1651,11 +1681,11 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     });
     fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
     assert.equal(
-      mixOpenA,
+      mixOpenB,
       false,
-      'Toast Escape must match Radix layer order when default and explicit portals mount together',
+      'Toast Escape must match Radix Commit-1 layer order when default and explicit portals mount together',
     );
-    assert.equal(mixOpenB, true, 'Sibling explicit-portal Dialog B must stay open');
+    assert.equal(mixOpenA, true, 'Earlier default-portal Dialog A must stay open');
   });
 
   it('respects DropdownMenuSub cancellable onEscapeKeyDown with active Toast', () => {
@@ -1764,12 +1794,67 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
           { open: true },
           h(AlertDialogContent, { asChild: true }, h('section', null, 'Alert Panel')),
         ),
+        h(
+          Dialog,
+          { open: true },
+          h(DialogContent, { asChild: true }, h('section', null, 'Dialog Panel')),
+        ),
+        h(
+          Sheet,
+          { open: true },
+          h(SheetContent, { asChild: true, side: 'right' }, h('section', null, 'Sheet Panel')),
+        ),
       ),
     );
 
     assert.match(document.body.textContent ?? '', /Popover Panel/);
     assert.match(document.body.textContent ?? '', /Sub Panel/);
     assert.match(document.body.textContent ?? '', /Alert Panel/);
+    assert.match(document.body.textContent ?? '', /Dialog Panel/);
+    assert.match(document.body.textContent ?? '', /Sheet Panel/);
+  });
+
+  it('invokes React 19 callback ref cleanup functions on PopoverContent and DialogContent unmount', () => {
+    const events: string[] = [];
+    const popRef = (node: HTMLElement | null) => {
+      events.push(node ? 'pop-mount' : 'pop-null');
+      if (node) {
+        return () => {
+          events.push('pop-cleanup');
+        };
+      }
+      return undefined;
+    };
+    const dlgRef = (node: HTMLElement | null) => {
+      events.push(node ? 'dlg-mount' : 'dlg-null');
+      if (node) {
+        return () => {
+          events.push('dlg-cleanup');
+        };
+      }
+      return undefined;
+    };
+
+    const view = render(
+      h(
+        Providers,
+        null,
+        h(
+          Popover,
+          { open: true },
+          h(PopoverTrigger, null, 'Trigger'),
+          h(PopoverContent, { ref: popRef }, 'Body'),
+        ),
+        h(
+          Dialog,
+          { open: true },
+          h(DialogContent, { ref: dlgRef }, h(DialogTitle, null, 'Title'), 'Body'),
+        ),
+      ),
+    );
+    view.unmount();
+
+    assert.deepEqual(events, ['pop-mount', 'dlg-mount', 'pop-cleanup', 'dlg-cleanup']);
   });
 });
 
@@ -1960,6 +2045,35 @@ describe('UIS-P2 Toaster and toast', () => {
     );
     act(() => {
       toast.dismiss(replaceId4);
+    });
+
+    // Multi-toast batch: dismissing toast 3 while deliberately focusing toast 2 stays on toast 2.
+    let stack3Id1 = '';
+    let stack3Id2 = '';
+    let stack3Id3 = '';
+    act(() => {
+      stack3Id1 = toast.success('One');
+      stack3Id2 = toast.success('Two');
+      stack3Id3 = toast.success('Three');
+    });
+    const stack3Buttons = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(
+        '[data-slot="toast"] button[aria-label="Close"]',
+      ),
+    );
+    assert.equal(stack3Buttons.length, 3);
+    stack3Buttons[2]!.focus();
+    act(() => {
+      toast.dismiss(stack3Id3);
+      stack3Buttons[1]!.focus();
+    });
+    assert.ok(
+      document.activeElement === stack3Buttons[1],
+      'Deliberate focus on a surviving toast in the same batch must not be overridden to another toast',
+    );
+    act(() => {
+      toast.dismiss(stack3Id1);
+      toast.dismiss(stack3Id2);
     });
 
     // Switch to French locale on a fresh LocaleProvider and verify localized labels

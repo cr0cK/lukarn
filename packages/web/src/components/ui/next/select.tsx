@@ -22,6 +22,7 @@ import {
 import { createPortal, flushSync } from 'react-dom';
 import { cn } from '@/lib/cn';
 import {
+  getDefaultPortalContainer,
   OverlayCloseProvider,
   useMergedRef,
   useOverlayClose,
@@ -740,7 +741,7 @@ export const SelectContent = forwardRef<
   );
 
   return (
-    <SelectPrimitive.Portal container={portalContainer ?? undefined}>
+    <SelectPrimitive.Portal container={portalContainer ?? getDefaultPortalContainer()}>
       <SelectPrimitive.Content
         ref={mergedRef}
         data-slot="select-content"

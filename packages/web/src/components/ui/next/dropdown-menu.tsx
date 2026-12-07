@@ -10,6 +10,8 @@ import {
 } from 'react';
 import { cn } from '@/lib/cn';
 import {
+  delegateEscapeToDescendant,
+  getDefaultPortalContainer,
   OverlayCloseProvider,
   stopOverlayKeyPropagation,
   useControllableOpen,
@@ -149,12 +151,16 @@ export const DropdownMenuSubContent = forwardRef<
   );
 
   return (
-    <DropdownMenuPortal container={portalContainer ?? undefined}>
+    <DropdownMenuPortal container={portalContainer ?? getDefaultPortalContainer()}>
       <DropdownMenuPrimitive.SubContent
         ref={mergedRef}
         data-slot="dropdown-menu-sub-content"
         onEscapeKeyDown={(event) => {
           stopOverlayKeyPropagation(event);
+          if (delegateEscapeToDescendant(overlay?.overlayId, event)) {
+            event.preventDefault();
+            return;
+          }
           onEscapeKeyDown?.(event);
         }}
         onKeyDown={(event) => {
@@ -206,13 +212,17 @@ export const DropdownMenuContent = forwardRef<
   );
 
   return (
-    <DropdownMenuPortal container={portalContainer ?? undefined}>
+    <DropdownMenuPortal container={portalContainer ?? getDefaultPortalContainer()}>
       <DropdownMenuPrimitive.Content
         ref={mergedRef}
         sideOffset={sideOffset}
         data-slot="dropdown-menu-content"
         onEscapeKeyDown={(event) => {
           stopOverlayKeyPropagation(event);
+          if (delegateEscapeToDescendant(overlay?.overlayId, event)) {
+            event.preventDefault();
+            return;
+          }
           onEscapeKeyDown?.(event);
         }}
         onKeyDown={(event) => {

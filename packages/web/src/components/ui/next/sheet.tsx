@@ -11,6 +11,9 @@ import {
 import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
 import {
+  delegateEscapeToDescendant,
+  getDefaultPortalContainer,
+  hasFocusedDescendantOverlay,
   OverlayCloseProvider,
   stopOverlayKeyPropagation,
   useControllableOpen,
@@ -104,6 +107,8 @@ export const SheetContent = forwardRef<
     children,
     portalContainer,
     showCloseButton = true,
+    asChild = false,
+    onOpenAutoFocus,
     onEscapeKeyDown,
     'aria-describedby': ariaDescribedby,
     ...props
@@ -126,22 +131,59 @@ export const SheetContent = forwardRef<
     contentEl,
   );
 
+  const handleOpenAutoFocus = (event: Event): void => {
+    if (hasFocusedDescendantOverlay(overlay?.overlayId)) {
+      event.preventDefault();
+      return;
+    }
+    onOpenAutoFocus?.(event);
+  };
+
+  const handleEscape = (event: KeyboardEvent): void => {
+    stopOverlayKeyPropagation(event);
+    if (delegateEscapeToDescendant(overlay?.overlayId, event)) {
+      event.preventDefault();
+      return;
+    }
+    onEscapeKeyDown?.(event);
+  };
+
+  const sharedClassName = cn(
+    'fixed z-50 flex max-h-[100dvh] flex-col gap-4 overflow-y-auto border-border bg-card p-6 text-card-foreground shadow-dialog transition-transform outline-none motion-reduce:transition-none',
+    SHEET_SIDE_CLASSES[side],
+    className,
+  );
+
+  if (asChild) {
+    return (
+      <SheetPortal container={portalContainer ?? getDefaultPortalContainer()}>
+        <SheetOverlay />
+        <DialogPrimitive.Content
+          ref={mergedRef}
+          asChild
+          data-slot="sheet-content"
+          aria-describedby={ariaDescribedby}
+          onOpenAutoFocus={handleOpenAutoFocus}
+          onEscapeKeyDown={handleEscape}
+          className={sharedClassName}
+          {...props}
+        >
+          {children}
+        </DialogPrimitive.Content>
+      </SheetPortal>
+    );
+  }
+
   return (
-    <SheetPortal container={portalContainer ?? undefined}>
+    <SheetPortal container={portalContainer ?? getDefaultPortalContainer()}>
       <SheetOverlay />
       <DialogPrimitive.Content
         ref={mergedRef}
         data-slot="sheet-content"
         aria-describedby={ariaDescribedby}
-        onEscapeKeyDown={(event) => {
-          stopOverlayKeyPropagation(event);
-          onEscapeKeyDown?.(event);
-        }}
-        className={cn(
-          'fixed z-50 flex max-h-[100dvh] flex-col gap-4 overflow-y-auto border-border bg-card p-6 text-card-foreground shadow-dialog transition-transform outline-none motion-reduce:transition-none',
-          SHEET_SIDE_CLASSES[side],
-          className,
-        )}
+        onOpenAutoFocus={handleOpenAutoFocus}
+        onEscapeKeyDown={handleEscape}
+        className={sharedClassName}
         {...props}
       >
         {(side === 'responsive' || side === 'bottom') && (
