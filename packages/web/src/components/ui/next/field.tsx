@@ -671,6 +671,17 @@ function getEffectiveAriaRole(el: Element): string | null {
   return null;
 }
 
+function isPresentationalRole(el: Element): boolean {
+  const role = getEffectiveAriaRole(el);
+  return role === 'presentation' || role === 'none';
+}
+
+function hasImageAltLabel(el: Element): boolean {
+  return (
+    el.localName === 'img' && !isPresentationalRole(el) && Boolean(el.getAttribute('alt')?.trim())
+  );
+}
+
 function hasSvgDirectTitle(el: Element, allowNestedSvgElement = false): boolean {
   if (el.localName !== 'svg' && (!allowNestedSvgElement || el.closest('svg') === null)) {
     return false;
@@ -699,7 +710,7 @@ function hasLabelledByTargetContent(
   }
   visited.add(target);
   if (target.getAttribute('aria-label')?.trim()) return true;
-  if (target.localName === 'img' && target.getAttribute('alt')?.trim()) return true;
+  if (hasImageAltLabel(target)) return true;
   if (hasSkippedContentVisibilityTarget(target, selfSlotContainer, selfSlotIds)) {
     return false;
   }
@@ -833,9 +844,8 @@ function addObserveTarget(
 }
 
 function hasDirectTitleLabel(el: Element): boolean {
-  const role = getEffectiveAriaRole(el);
-  if (role === 'presentation' || role === 'none') return false;
-  if (el.localName === 'img' && role !== 'img') {
+  if (isPresentationalRole(el)) return false;
+  if (el.localName === 'img' && getEffectiveAriaRole(el) !== 'img') {
     const alt = el.getAttribute('alt');
     if (alt !== null && alt.trim() === '') return false;
   }
@@ -861,7 +871,7 @@ function hasVisibleDomContent(
       !summaryInvisible &&
       (hasResolvedAccessibleLabel(summary, visited, selfSlotContainer, selfSlotIds) ||
         hasDirectTitleLabel(summary) ||
-        (summary.localName === 'img' && Boolean(summary.getAttribute('alt')?.trim())))
+        hasImageAltLabel(summary))
     ) {
       return true;
     }
@@ -881,7 +891,7 @@ function hasVisibleDomContent(
         (hasResolvedAccessibleLabel(el, visited, selfSlotContainer, selfSlotIds) ||
           hasDirectTitleLabel(el) ||
           (!areContentsSkippedByContentVisibility(el) && hasSvgDirectTitle(el)) ||
-          (el.localName === 'img' && Boolean(el.getAttribute('alt')?.trim())))
+          hasImageAltLabel(el))
       ) {
         return true;
       }

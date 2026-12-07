@@ -3493,7 +3493,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
 
           // An uncommitted Suspense transition reassigning a slot ID or clearing FieldError children
           // must not pollute committed recentSelfIdsRef, overwrite measurement state, or lose the
-          // held post-dispatch timer; direct sibling class mutations must also trigger remeasurement.
+          // held post-dispatch timer; direct sibling class mutations and presentational vs ordinary
+          // `<img alt>` checks must also stay accurate.
           const stuckPending = new Promise<void>(() => {});
           let pendingRenderCount = 0;
           const PendingValiditySuspender = ({ hide }: { hide: boolean }) => {
@@ -3529,14 +3530,20 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   h(FieldDescription, { id: 'susp-committed-desc' }, 'Committed description'),
                   h(
                     FieldError,
-                    { id: hide ? 'susp-committed-desc' : 'susp-validity-err' },
+                    { id: 'susp-validity-err' },
                     hide ? null : h('span', { className: 'susp-validity-msg' }, 'Transition error'),
                   ),
+                ),
+                h(
+                  Field,
+                  null,
+                  h(FieldLabel, null, 'Same slot spec ID field'),
+                  h(FieldControl, null, h(Input, { id: 'susp-same-slot-driver' })),
                   h(
                     FieldError,
-                    { id: 'susp-committed-ref-err' },
+                    { id: hide ? 'susp-committed-desc' : 'susp-same-slot-err' },
                     h('span', {
-                      id: 'susp-committed-ref-icon',
+                      id: 'susp-same-slot-icon',
                       role: 'img',
                       'aria-labelledby': 'missing-susp-ref',
                     }),
@@ -3555,19 +3562,46 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   h('span', { className: 'sibling-mut-msg' }, 'Sibling class error'),
                 ),
               ),
+              h(
+                Field,
+                { error: 'Presentational alt fallback' },
+                h(FieldLabel, null, 'Pres alt field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'pres-alt-err' },
+                  h('img', { role: 'presentation', alt: 'Decorative alt' }),
+                ),
+              ),
+              h(
+                Field,
+                { error: 'Ordinary alt fallback' },
+                h(FieldLabel, null, 'Ord alt field'),
+                h(FieldControl, null, h(Input)),
+                h(FieldError, { id: 'ord-alt-err' }, h('img', { alt: 'Valid image alt' })),
+              ),
             );
           };
           wrappedRetryView.rerender(wrapTree(h(SiblingAndPendingHarness)));
           const suspValidityInput = wrappedRetryView.getByLabelText(
             'Susp validity field',
           ) as HTMLInputElement;
+          const sameSlotInput = wrappedRetryView.getByLabelText(
+            'Same slot spec ID field',
+          ) as HTMLInputElement;
           const siblingMutInput = wrappedRetryView.getByLabelText(
             'Sibling mut field',
           ) as HTMLInputElement;
           assert.equal(suspValidityInput.getAttribute('aria-describedby'), 'susp-committed-desc');
+          assert.equal(sameSlotInput.getAttribute('aria-describedby'), null);
           assert.equal(siblingMutInput.getAttribute('aria-describedby'), null);
+          assert.equal(getFallbackSiblingText('pres-alt-err'), 'Presentational alt fallback');
+          assert.equal(getFallbackSiblingText('ord-alt-err'), null);
+
           const originalSetTimeout = globalThis.setTimeout;
-          const delayedTimers: Array<() => void> = [];
+          const originalClearTimeout = globalThis.clearTimeout;
+          const delayedTimers = new Map<number, () => void>();
+          let nextFakeTimerId = 1;
           await act(async () => {
             globalThis.setTimeout = ((
               cb: (...args: unknown[]) => void,
@@ -3575,32 +3609,49 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               ...args: unknown[]
             ) => {
               if (delay === 0) {
-                delayedTimers.push(() => cb(...args));
-                return -delayedTimers.length as unknown as ReturnType<typeof setTimeout>;
+                const fakeId = nextFakeTimerId++;
+                delayedTimers.set(fakeId, () => cb(...args));
+                return fakeId as unknown as ReturnType<typeof setTimeout>;
               }
               return originalSetTimeout(cb, delay, ...args);
             }) as typeof setTimeout;
+            globalThis.clearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
+              const numId = id as unknown as number;
+              if (delayedTimers.has(numId)) {
+                delayedTimers.delete(numId);
+                return;
+              }
+              originalClearTimeout(id);
+            }) as typeof clearTimeout;
             try {
               suspValidityInput.value = 'x';
               suspValidityInput.dispatchEvent(new window.Event('input', { bubbles: true }));
             } finally {
               globalThis.setTimeout = originalSetTimeout;
+              globalThis.clearTimeout = originalClearTimeout;
             }
           });
           assert.ok(pendingRenderCount >= 1, 'expected pending Suspense transition to suspend');
+          assert.equal(suspValidityInput.getAttribute('aria-invalid'), null);
+          assert.equal(suspValidityInput.getAttribute('aria-describedby'), 'susp-committed-desc');
           await act(async () => {
-            document
-              .getElementById('susp-committed-ref-icon')
-              ?.setAttribute('aria-labelledby', 'susp-committed-desc');
-          });
-          await act(async () => {
-            for (const fn of delayedTimers.splice(0)) fn();
+            for (const [id, fn] of Array.from(delayedTimers.entries())) {
+              delayedTimers.delete(id);
+              fn();
+            }
           });
           assert.equal(suspValidityInput.getAttribute('aria-invalid'), 'true');
           assert.equal(
             suspValidityInput.getAttribute('aria-describedby'),
-            'susp-validity-err susp-committed-ref-err susp-committed-desc',
+            'susp-validity-err susp-committed-desc',
           );
+          await act(async () => {
+            document
+              .getElementById('susp-same-slot-icon')
+              ?.setAttribute('aria-labelledby', 'susp-committed-desc');
+          });
+          assert.equal(sameSlotInput.getAttribute('aria-invalid'), 'true');
+          assert.equal(sameSlotInput.getAttribute('aria-describedby'), 'susp-same-slot-err');
           await act(async () => {
             siblingMutInput.classList.add('bad');
           });
