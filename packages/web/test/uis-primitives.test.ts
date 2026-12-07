@@ -1619,6 +1619,82 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       assert.equal(singleAcqView.getByRole('alert').textContent, 'Single acq error');
       singleAcqView.unmount();
 
+      // Cursor whose optional `[Symbol.iterator]` throws still renders via `next()` alone, and
+      // a next-only wrapped cursor survives a mounted Suspense transition retry.
+      let throwingDone = false;
+      const throwingSelfIter = {
+        [Symbol.iterator]: () => ({
+          [Symbol.iterator]() {
+            throw new Error('cursor[Symbol.iterator] should not be called');
+          },
+          next(): IteratorResult<string> {
+            if (throwingDone) return { done: true, value: undefined };
+            throwingDone = true;
+            return { done: false, value: 'Cursor self-iter ignored' };
+          },
+        }),
+      };
+      const throwingCursorView = render(
+        h(
+          Field,
+          { id: 'cursor-throw' },
+          h(FieldLabel, null, 'Cursor throw'),
+          h(FieldControl, null, h(Input)),
+          h(FieldError, null, throwingSelfIter),
+        ),
+      );
+      assert.equal(throwingCursorView.getByRole('alert').textContent, 'Cursor self-iter ignored');
+      throwingCursorView.unmount();
+
+      let setNextOnlyState!: (next: { susp: boolean; node: ReactNode }) => void;
+      let resolveNextOnly!: () => void;
+      let nextOnlyReady = false;
+      const nextOnlyPromise = new Promise<void>((resolve) => {
+        resolveNextOnly = resolve;
+      });
+      const NextOnlySuspender = (): null => {
+        if (!nextOnlyReady) throw nextOnlyPromise;
+        return null;
+      };
+      let nextOnlyDone = false;
+      const nextOnlyCursor = {
+        next(): IteratorResult<string> {
+          if (nextOnlyDone) return { done: true, value: undefined };
+          nextOnlyDone = true;
+          return { done: false, value: 'Next-only error' };
+        },
+      };
+      const wrappedNextOnly = { [Symbol.iterator]: () => ({ next: nextOnlyCursor.next }) };
+      const NextOnlyHarness = () => {
+        const [{ susp, node }, setState] = useState<{ susp: boolean; node: ReactNode }>(() => ({
+          susp: false,
+          node: 'Committed next-only',
+        }));
+        setNextOnlyState = setState;
+        return h(
+          Field,
+          { id: 'next-only' },
+          h(FieldLabel, null, 'Next only'),
+          h(FieldControl, null, h(Input)),
+          h(FieldError, null, node),
+          susp ? h(NextOnlySuspender) : null,
+        );
+      };
+      wrappedRetryView.rerender(
+        wrapTree(h(Suspense, { fallback: h('div', null, 'Busy next') }, h(NextOnlyHarness))),
+      );
+      await act(async () => {
+        startTransition(() => {
+          setNextOnlyState({ susp: true, node: wrappedNextOnly });
+        });
+      });
+      nextOnlyReady = true;
+      await act(async () => {
+        resolveNextOnly();
+        await nextOnlyPromise;
+      });
+      assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Next-only error');
+
       // Sibling empty FieldError / FieldDescription slots must not wipe visible sibling registrations,
       // and block children (such as `<div>`) must switch outer tag from `<p>` to `<div>`.
       wrappedRetryView.rerender(
@@ -1768,19 +1844,102 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         );
         assert.ok(wrappedRetryView.getByRole('alert'));
 
-        // Unresolved `aria-labelledby` (pointing to missing IDs) must not hide `Field.error`.
+        // Unresolved `aria-labelledby` (missing ID or target with only hidden children) must not
+        // hide `Field.error`, whereas directly referenced hidden targets, `aria-label`-only targets,
+        // and external `aria-labelledby` target mutations update feedback visibility accurately.
         wrappedRetryView.rerender(
           wrapTree(
             h(
-              Field,
-              { id: 'dangling-labelledby', error: 'Required' },
-              h(FieldLabel, null, 'Dangling labelledby'),
-              h(FieldControl, null, h(Input)),
-              h(FieldError, null, h('span', { role: 'img', 'aria-labelledby': 'missing-label' })),
+              'div',
+              null,
+              h('span', { id: 'hidden-child-target' }, h('span', { hidden: true }, 'Hidden')),
+              h(
+                Field,
+                { id: 'dangling-labelledby', error: 'Required' },
+                h(FieldLabel, null, 'Dangling labelledby'),
+                h(FieldControl, null, h(Input)),
+                h(FieldError, null, h('span', { role: 'img', 'aria-labelledby': 'missing-label' })),
+              ),
+              h(
+                Field,
+                { id: 'hidden-descendant-labelledby', error: 'Fallback shown' },
+                h(FieldLabel, null, 'Hidden child target'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  null,
+                  h('span', { role: 'img', 'aria-labelledby': 'hidden-child-target' }),
+                ),
+              ),
             ),
           ),
         );
-        assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Required');
+        const alerts = wrappedRetryView.getAllByRole('alert');
+        assert.deepEqual(
+          alerts.map((node) => node.textContent),
+          ['Required', 'Fallback shown'],
+        );
+
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              'div',
+              null,
+              h('span', { id: 'hidden-ref-label', hidden: true }, 'Valid hidden name'),
+              h('span', { id: 'aria-target-only', role: 'img', 'aria-label': 'Valid ARIA name' }),
+              h('span', { id: 'live-ext-target' }, ''),
+              h(
+                Field,
+                { id: 'hidden-target-field' },
+                h(FieldLabel, null, 'Hidden target field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  null,
+                  h('span', { role: 'img', 'aria-labelledby': 'hidden-ref-label' }),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'aria-target-field' },
+                h(FieldLabel, null, 'ARIA target field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  null,
+                  h('span', { role: 'img', 'aria-labelledby': 'aria-target-only' }),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'live-ext-field', error: 'Initial fallback' },
+                h(FieldLabel, null, 'Live ext field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  null,
+                  h('span', { role: 'img', 'aria-labelledby': 'live-ext-target' }),
+                ),
+              ),
+            ),
+          ),
+        );
+        assert.equal(
+          wrappedRetryView.getByLabelText('Hidden target field').getAttribute('aria-invalid'),
+          'true',
+        );
+        assert.equal(
+          wrappedRetryView.getByLabelText('ARIA target field').getAttribute('aria-invalid'),
+          'true',
+        );
+        assert.equal(
+          document.getElementById('live-ext-field-error')?.textContent,
+          'Initial fallback',
+        );
+        await act(async () => {
+          document.getElementById('live-ext-target')!.textContent = 'Live external name';
+        });
+        assert.equal(document.getElementById('live-ext-field-error')?.textContent, '');
       } finally {
         Object.defineProperty(Object, 'hasOwn', { value: savedHasOwn, configurable: true });
       }

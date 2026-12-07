@@ -296,6 +296,7 @@ function isPrecededByCssIdentChar(css: string, start: number): boolean {
  */
 function endOfUnquotedUrl(css: string, start: number): number | null {
   if (isPrecededByCssIdentChar(css, start)) return null;
+  if (start > 0 && (css[start - 1] === '#' || css[start - 1] === '@')) return null;
   let i = start;
   for (const target of ['u', 'r', 'l']) {
     const step = readCssIdentChar(css, i);

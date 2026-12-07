@@ -373,6 +373,33 @@ function isSelfInvisible(el: Element): boolean {
   return false;
 }
 
+function hasLabelledByTargetContent(
+  target: Element,
+  visited: Set<Element>,
+  isRoot = true,
+): boolean {
+  if (visited.has(target)) return false;
+  if (!isRoot && isSubtreeCollapsed(target)) return false;
+  visited.add(target);
+  // ARIA accname reads directly-referenced hidden targets but still skips hidden descendants.
+  const invisible = !isRoot && isSelfInvisible(target);
+  if (!invisible) {
+    if (target.getAttribute('aria-label')?.trim()) return true;
+    if (target.localName === 'img' && target.getAttribute('alt')?.trim()) return true;
+    if (target.localName === 'svg' && target.querySelector('title')?.textContent?.trim()) {
+      return true;
+    }
+  }
+  for (let child = target.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType === 3) {
+      if (!invisible && (child.textContent?.trim().length ?? 0) > 0) return true;
+    } else if (child.nodeType === 1) {
+      if (hasLabelledByTargetContent(child as Element, visited, false)) return true;
+    }
+  }
+  return false;
+}
+
 function hasResolvedAccessibleLabel(el: Element, visited: Set<Element>): boolean {
   if (el.getAttribute('aria-label')?.trim()) return true;
   const labelledBy = el.getAttribute('aria-labelledby')?.trim();
@@ -380,12 +407,31 @@ function hasResolvedAccessibleLabel(el: Element, visited: Set<Element>): boolean
   for (const token of labelledBy.split(/\s+/)) {
     if (!token) continue;
     const target = el.ownerDocument.getElementById(token);
-    if (!target || visited.has(target) || isSubtreeCollapsed(target)) continue;
-    visited.add(target);
-    if ((target.textContent?.trim().length ?? 0) > 0 && !isSelfInvisible(target)) return true;
-    if (hasVisibleDomContent(target, false, visited)) return true;
+    if (!target) continue;
+    if (hasLabelledByTargetContent(target, visited, true)) return true;
   }
   return false;
+}
+
+function collectLabelledByTargets(root: Element): Set<Element> {
+  const targets = new Set<Element>();
+  const doc = root.ownerDocument;
+  if (!doc) return targets;
+  const visit = (el: Element) => {
+    const labelledBy = el.getAttribute('aria-labelledby')?.trim();
+    if (labelledBy) {
+      for (const token of labelledBy.split(/\s+/)) {
+        if (!token) continue;
+        const target = doc.getElementById(token);
+        if (target) targets.add(target);
+      }
+    }
+    for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
+      visit(child);
+    }
+  };
+  visit(root);
+  return targets;
 }
 
 function hasVisibleDomContent(
@@ -438,24 +484,52 @@ function useRenderedElementPresence(
     if (!active || !hasElement) return;
     const el = nodeRef.current;
     if (!el) return;
-    measure();
-    const observer = new MutationObserver(measure);
-    observer.observe(el, {
-      childList: true,
-      characterData: true,
-      subtree: true,
-      attributes: true,
-    });
-    for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
-      observer.observe(ancestor, { attributes: true });
-    }
-    if (el.ownerDocument?.head) {
-      observer.observe(el.ownerDocument.head, {
+    let observedTargets = new Set<Element>();
+    const sameTargets = (next: Set<Element>): boolean => {
+      if (next.size !== observedTargets.size) return false;
+      for (const target of next) {
+        if (!observedTargets.has(target)) return false;
+      }
+      return true;
+    };
+    const attach = (observer: MutationObserver, targets: Set<Element>) => {
+      observer.disconnect();
+      observer.observe(el, {
         childList: true,
         characterData: true,
         subtree: true,
+        attributes: true,
       });
-    }
+      for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
+        observer.observe(ancestor, { attributes: true });
+      }
+      for (const target of targets) {
+        observer.observe(target, {
+          childList: true,
+          characterData: true,
+          subtree: true,
+          attributes: true,
+        });
+        for (let anc = target.parentElement; anc; anc = anc.parentElement) {
+          observer.observe(anc, { attributes: true });
+        }
+      }
+      if (el.ownerDocument?.head) {
+        observer.observe(el.ownerDocument.head, {
+          childList: true,
+          characterData: true,
+          subtree: true,
+        });
+      }
+      observedTargets = targets;
+    };
+    const observer = new MutationObserver(() => {
+      const nextTargets = collectLabelledByTargets(el);
+      if (!sameTargets(nextTargets)) attach(observer, nextTargets);
+      measure();
+    });
+    attach(observer, collectLabelledByTargets(el));
+    measure();
     const win = el.ownerDocument?.defaultView;
     win?.addEventListener('resize', measure);
     return () => {
@@ -726,17 +800,10 @@ function normalizeRenderableNode(
   }
   if (typeof value !== 'string' && isIterableNode(value)) {
     const iterator = value[Symbol.iterator]();
-    const iteratorFn = (iterator as unknown as { [Symbol.iterator]?: () => unknown })?.[
-      Symbol.iterator
-    ];
-    // Preserve 1-call `[Symbol.iterator]()` semantics (never re-acquiring cursors) while
-    // tracking self-iterators and non-Set/Map wrapped ES iterators (`Generator`, `arr.values()`).
-    const isSinglePassIterator =
-      (iterator as unknown) === value ||
-      (!(value instanceof Set || value instanceof Map) &&
-        typeof iteratorFn === 'function' &&
-        iteratorFn.call(iterator) === iterator);
-    if (isSinglePassIterator) seenIterables?.add(value);
+    // Acquire `[Symbol.iterator]()` once and never invoke `cursor[Symbol.iterator]()`.
+    // Only skip replay caching for `Set`/`Map` collections that remain repeatable across commits.
+    const trackForRetry = !(value instanceof Set || value instanceof Map);
+    if (trackForRetry) seenIterables?.add(value);
     const items: ReactNode[] = [];
     for (;;) {
       const step = iterator.next();
@@ -744,7 +811,7 @@ function normalizeRenderableNode(
       items.push(step.value);
     }
     if (items.length > 0) {
-      if (isSinglePassIterator) {
+      if (trackForRetry) {
         nextDrained?.set(value, items);
         replayedInPass?.add(value);
       }
@@ -756,7 +823,7 @@ function normalizeRenderableNode(
         seenIterables,
       );
     }
-    if (isSinglePassIterator && !replayedInPass?.has(value)) {
+    if (trackForRetry && !replayedInPass?.has(value)) {
       const previousItems = prevDrained?.get(value);
       if (previousItems) {
         replayedInPass?.add(value);
