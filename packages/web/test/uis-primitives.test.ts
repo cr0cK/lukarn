@@ -1948,6 +1948,20 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           return { done: false, value: 'Spoof-tag self error' };
         },
       };
+      let protoSetCalls = 0;
+      let protoSetEmitted = false;
+      const protoSetSelfIter = Object.assign(Object.create(Set.prototype) as object, {
+        [Symbol.iterator]() {
+          protoSetCalls += 1;
+          if (protoSetCalls > 1) throw new Error('Object.create(Set.prototype) acquired twice');
+          return this;
+        },
+        next(): IteratorResult<string> {
+          if (protoSetEmitted) return { done: true, value: undefined };
+          protoSetEmitted = true;
+          return { done: false, value: 'Proto-Set self error' };
+        },
+      });
       const vmSet = runInNewContext(
         'Object.defineProperty(new Set(["VM Set error"]), Symbol.toStringTag, { value: "CustomTag" })',
       ) as Set<string>;
@@ -1975,7 +1989,9 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
             h(
               FieldError,
               null,
-              ...(active ? [deepVmIterable, ' + ', spoofedSetSelfIter] : ['Idle']),
+              ...(active
+                ? [deepVmIterable, ' + ', spoofedSetSelfIter, ' + ', protoSetSelfIter]
+                : ['Idle']),
             ),
           ),
           h(
@@ -2004,9 +2020,10 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       });
       assert.equal(deepAcq, 1);
       assert.equal(spoofSetCalls, 1);
+      assert.equal(protoSetCalls, 1);
       assert.equal(
         document.getElementById('vm-deep-field-error')?.textContent,
-        'Deep VM error + Spoof-tag self error',
+        'Deep VM error + Spoof-tag self error + Proto-Set self error',
       );
       assert.equal(document.getElementById('vm-set-field-error')?.outerHTML ?? null, null);
 
@@ -2423,6 +2440,57 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                     h('span', { role: 'img', 'aria-labelledby': 'mutual-slot-a' }),
                   ),
                 ),
+                h(
+                  Field,
+                  { id: 'recip-desc-field' },
+                  h(FieldLabel, null, 'Recip desc field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldDescription,
+                    null,
+                    h('span', { role: 'img', 'aria-labelledby': 'recip-err-slot' }),
+                  ),
+                ),
+                h(
+                  Field,
+                  { id: 'recip-err-field', error: 'Recip fallback' },
+                  h(FieldLabel, null, 'Recip err field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    { id: 'recip-err-slot' },
+                    h('span', {
+                      hidden: true,
+                      role: 'img',
+                      'aria-labelledby': 'recip-desc-field-description',
+                    }),
+                  ),
+                ),
+                h(
+                  Field,
+                  { id: 'recip-vis-desc-field' },
+                  h(FieldLabel, null, 'Recip vis desc field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldDescription,
+                    null,
+                    h('span', { role: 'img', 'aria-labelledby': 'recip-vis-err-slot' }),
+                  ),
+                ),
+                h(
+                  Field,
+                  { id: 'recip-vis-err-field', error: 'Recip visible fallback' },
+                  h(FieldLabel, null, 'Recip vis err field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    { id: 'recip-vis-err-slot' },
+                    h('span', {
+                      role: 'img',
+                      'aria-labelledby': 'recip-vis-desc-field-description',
+                    }),
+                  ),
+                ),
               ),
             ),
           );
@@ -2446,6 +2514,20 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               .getByLabelText('Independent desc field')
               .getAttribute('aria-describedby'),
             'independent-desc',
+          );
+          assert.equal(
+            wrappedRetryView.getByLabelText('Recip desc field').getAttribute('aria-describedby'),
+            'recip-desc-field-description',
+          );
+          assert.equal(
+            wrappedRetryView
+              .getByLabelText('Recip vis desc field')
+              .getAttribute('aria-describedby') ?? null,
+            null,
+          );
+          assert.equal(
+            document.getElementById('recip-vis-err-slot')?.textContent,
+            'Recip visible fallback',
           );
           assert.equal(document.getElementById('move-ext-field-error')?.textContent, '');
           await act(async () => {
