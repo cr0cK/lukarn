@@ -605,7 +605,51 @@ function splitTopLevelCompounds(selector: string): string[] {
   return compounds;
 }
 
-function collectAncestorInteractiveTriggers(selectorText: string, info: ExternalCssInfo): void {
+function extractBalancedGroupArg(
+  compound: string,
+  openParenIdx: number,
+): { arg: string; nextIdx: number } {
+  let depth = 0;
+  for (let i = openParenIdx; i < compound.length; i++) {
+    const ch = compound[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth === 0) {
+        return { arg: compound.slice(openParenIdx + 1, i), nextIdx: i + 1 };
+      }
+    }
+  }
+  return { arg: compound.slice(openParenIdx + 1), nextIdx: compound.length };
+}
+
+function stripInteractiveFunctionalWrappers(compound: string): string | null {
+  let result = '';
+  let i = 0;
+  while (i < compound.length) {
+    if (compound[i] === ':') {
+      const rest = compound.slice(i);
+      const fnMatch = /^:(?:is|where|not|has)\(/i.exec(rest);
+      if (fnMatch) {
+        const openIdx = i + fnMatch[0].length - 1;
+        const { arg, nextIdx } = extractBalancedGroupArg(compound, openIdx);
+        if (/:(?:hover|focus-within)(?![a-zA-Z0-9_-])/i.test(arg)) {
+          i = nextIdx;
+          continue;
+        }
+      }
+    }
+    result += compound[i];
+    i++;
+  }
+  return stripDynamicConditionsForMatching(result, false);
+}
+
+function collectAncestorInteractiveTriggers(
+  selectorText: string,
+  info: ExternalCssInfo,
+  inheritedRhsSelector: string | null = null,
+): void {
   const parts: string[] = [];
   let depth = 0;
   let start = 0;
@@ -624,11 +668,12 @@ function collectAncestorInteractiveTriggers(selectorText: string, info: External
     const part = rawPart.trim();
     if (!part) continue;
     const compounds = splitTopLevelCompounds(part);
-    if (compounds.length < 2) continue;
-    const rhsMatchSelector = stripDynamicConditionsForMatching(
-      compounds[compounds.length - 1]!,
-      false,
-    );
+    if (compounds.length === 0) continue;
+    const leafCompound = compounds[compounds.length - 1]!;
+    const strippedLeaf = stripInteractiveFunctionalWrappers(leafCompound);
+    const rhsMatchSelector =
+      strippedLeaf && strippedLeaf !== '*' ? strippedLeaf : inheritedRhsSelector;
+
     for (let i = 0; i < compounds.length - 1; i++) {
       const c = compounds[i]!;
       const ancestorSelector = stripDynamicConditionsForMatching(c, false);
@@ -637,6 +682,22 @@ function collectAncestorInteractiveTriggers(selectorText: string, info: External
       }
       if (/:focus-within(?![a-zA-Z0-9_-])/i.test(c)) {
         info.ancestorTriggers.push({ kind: 'focus', ancestorSelector, rhsMatchSelector });
+      }
+    }
+
+    // Recurse into functional pseudo-classes (`:is()`, `:where()`, `:not()`, `:has()`)
+    // that wrap descendant `:hover` / `:focus-within` ancestor chains inside a compound.
+    for (let i = 0; i < compounds.length; i++) {
+      const c = compounds[i]!;
+      let cursor = 0;
+      while (cursor < c.length) {
+        const parenIdx = c.indexOf('(', cursor);
+        if (parenIdx === -1) break;
+        const { arg, nextIdx } = extractBalancedGroupArg(c, parenIdx);
+        cursor = nextIdx;
+        if (/:(?:hover|focus-within)(?![a-zA-Z0-9_-])/i.test(arg)) {
+          collectAncestorInteractiveTriggers(arg, info, rhsMatchSelector);
+        }
       }
     }
   }
@@ -1199,13 +1260,16 @@ function isNodeAffected(
       if (ancestorTrigger.kind !== kind) continue;
       if (!entryMatchesRhsLeaf(entry.el, ancestorTrigger.rhsMatchSelector)) continue;
       if (!ancestorTrigger.ancestorSelector) return true;
-      try {
-        const ancestor = entry.el.closest(ancestorTrigger.ancestorSelector);
-        if (ancestor && (ancestor === targetEl || ancestor.contains(targetEl))) {
+      for (let a = entry.el.parentElement; a; a = a.parentElement) {
+        try {
+          if (a.matches(ancestorTrigger.ancestorSelector)) {
+            if (a === targetEl || a.contains(targetEl)) {
+              return true;
+            }
+          }
+        } catch {
           return true;
         }
-      } catch {
-        return true;
       }
     }
   }

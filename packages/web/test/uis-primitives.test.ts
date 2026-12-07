@@ -4123,6 +4123,73 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       assert.equal(groupDesc.hidden, true);
       assert.equal(groupInput.getAttribute('aria-describedby'), null);
       hoverGroupView.unmount();
+
+      // Nested hover groups: hovering a button inside the outer .hover-group but outside inner .hover-group.
+      const nestedHoverView = render(
+        h(
+          'div',
+          { className: 'hover-group outer-group' },
+          h('button', { type: 'button', className: 'outer-btn' }, 'Outer trigger'),
+          h(
+            'div',
+            { className: 'hover-group inner-group' },
+            h(
+              Field,
+              null,
+              h(FieldControl, null, h(Input)),
+              h(FieldDescription, null, 'Nested group hover help'),
+            ),
+          ),
+        ),
+      );
+      const nestedDesc = document.querySelector('[data-slot="field-description"]') as HTMLElement;
+      const nestedInput = nestedHoverView.getByRole('textbox');
+      assert.equal(nestedDesc.hidden, true);
+      hoverActive = true;
+      await act(async () => {
+        fireEvent.mouseOver(document.querySelector('.outer-btn') as Element);
+      });
+      assert.equal(nestedDesc.hidden, false);
+      assert.equal(nestedDesc.style.display, '');
+      assert.ok(nestedInput.getAttribute('aria-describedby')?.includes('description'));
+      hoverActive = false;
+      await act(async () => {
+        fireEvent.mouseOut(document.querySelector('.outer-btn') as Element);
+      });
+      assert.equal(nestedDesc.hidden, true);
+      nestedHoverView.unmount();
+
+      // Hover rule wrapped inside `:is(:where(.hover-group):hover *)`.
+      hoverStyleTag.textContent = '.help:is(:where(.hover-group):hover *) { display: block; }';
+      const isHoverView = render(
+        h(
+          'div',
+          { className: 'hover-group' },
+          h('button', { type: 'button', className: 'is-group-btn' }, 'Trigger'),
+          h(
+            Field,
+            null,
+            h(FieldControl, null, h(Input)),
+            h(FieldDescription, { className: 'help' }, 'Wrapped hover help'),
+          ),
+        ),
+      );
+      const isDesc = document.querySelector('[data-slot="field-description"]') as HTMLElement;
+      const isInput = isHoverView.getByRole('textbox');
+      assert.equal(isDesc.hidden, true);
+      hoverActive = true;
+      await act(async () => {
+        fireEvent.mouseOver(document.querySelector('.is-group-btn') as Element);
+      });
+      assert.equal(isDesc.hidden, false);
+      assert.equal(isDesc.style.display, '');
+      assert.ok(isInput.getAttribute('aria-describedby')?.includes('description'));
+      hoverActive = false;
+      await act(async () => {
+        fireEvent.mouseOut(document.querySelector('.is-group-btn') as Element);
+      });
+      assert.equal(isDesc.hidden, true);
+      isHoverView.unmount();
     } finally {
       hoverStyleTag.remove();
       window.getComputedStyle = savedHoverGcs;
