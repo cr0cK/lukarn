@@ -362,7 +362,48 @@ function clearPromotedThemeScope(tipHost: HTMLElement): void {
   }
 }
 
-function applyPromotedThemeScope(tipHost: HTMLElement, requestedTarget: HTMLElement): void {
+function collectCssCustomPropNamesFromRules(rules: CSSRuleList, names: Set<string>): void {
+  for (let i = 0; i < rules.length; i += 1) {
+    const rule = rules[i];
+    if (!rule) continue;
+    if ('style' in rule && rule.style && typeof rule.style === 'object') {
+      const style = rule.style as CSSStyleDeclaration;
+      for (let j = 0; j < style.length; j += 1) {
+        const prop = style[j];
+        if (prop && prop.startsWith('--')) {
+          names.add(prop);
+        }
+      }
+    }
+    if ('cssRules' in rule) {
+      try {
+        collectCssCustomPropNamesFromRules((rule as CSSGroupingRule).cssRules, names);
+      } catch {
+        // Ignore restricted grouping rules.
+      }
+    }
+  }
+}
+
+function collectStylesheetCustomPropNames(doc: Document): Set<string> {
+  const names = new Set<string>();
+  for (let i = 0; i < doc.styleSheets.length; i += 1) {
+    const sheet = doc.styleSheets[i];
+    if (!sheet) continue;
+    try {
+      collectCssCustomPropNamesFromRules(sheet.cssRules, names);
+    } catch {
+      // Ignore cross-origin stylesheets whose cssRules are inaccessible.
+    }
+  }
+  return names;
+}
+
+function applyPromotedThemeScope(
+  tipHost: HTMLElement,
+  requestedTarget: HTMLElement,
+  defaultContainer: HTMLElement,
+): void {
   clearPromotedThemeScope(tipHost);
   let themeClassEl: HTMLElement | null = null;
   let dataThemeEl: HTMLElement | null = null;
@@ -384,7 +425,16 @@ function applyPromotedThemeScope(tipHost: HTMLElement, requestedTarget: HTMLElem
 
   const addedClasses: string[] = [];
   let prevDataTheme: string | null | undefined;
-  const savedCustomProps: Array<[string, string, string]> = [];
+  const savedCustomProps = new Map<string, [string, string]>();
+  const setTrackedProp = (prop: string, value: string, priority = ''): void => {
+    if (!savedCustomProps.has(prop)) {
+      savedCustomProps.set(prop, [
+        tipHost.style.getPropertyValue(prop),
+        tipHost.style.getPropertyPriority(prop),
+      ]);
+    }
+    tipHost.style.setProperty(prop, value, priority);
+  };
 
   if (themeClassEl) {
     for (const cls of PROMOTED_THEME_CLASSES) {
@@ -399,24 +449,42 @@ function applyPromotedThemeScope(tipHost: HTMLElement, requestedTarget: HTMLElem
     tipHost.setAttribute('data-theme', dataThemeEl.getAttribute('data-theme')!);
   }
 
+  const resolvedCustomProps = new Map<string, { value: string; priority: string }>();
+  const inlineSetProps = new Set<string>();
+  const stylesheetPropNames = collectStylesheetCustomPropNames(requestedTarget.ownerDocument);
+
   for (const el of ancestors) {
+    if (stylesheetPropNames.size > 0) {
+      const computedEl = getComputedStyle(el);
+      for (const prop of stylesheetPropNames) {
+        const val = computedEl.getPropertyValue(prop).trim();
+        if (val !== '') {
+          resolvedCustomProps.set(prop, { value: val, priority: '' });
+        }
+      }
+    }
     for (let i = 0; i < el.style.length; i += 1) {
       const prop = el.style[i];
       if (!prop || !prop.startsWith('--')) continue;
-      savedCustomProps.push([
-        prop,
-        tipHost.style.getPropertyValue(prop),
-        tipHost.style.getPropertyPriority(prop),
-      ]);
-      tipHost.style.setProperty(
-        prop,
-        el.style.getPropertyValue(prop),
-        el.style.getPropertyPriority(prop),
-      );
+      inlineSetProps.add(prop);
+      resolvedCustomProps.set(prop, {
+        value: el.style.getPropertyValue(prop),
+        priority: el.style.getPropertyPriority(prop),
+      });
     }
   }
 
-  if (addedClasses.length === 0 && prevDataTheme === undefined && savedCustomProps.length === 0) {
+  if (resolvedCustomProps.size > 0) {
+    const computedDefault = getComputedStyle(defaultContainer);
+    for (const [prop, { value, priority }] of resolvedCustomProps) {
+      const defaultVal = computedDefault.getPropertyValue(prop).trim();
+      if (inlineSetProps.has(prop) || value !== defaultVal) {
+        setTrackedProp(prop, value, priority);
+      }
+    }
+  }
+
+  if (addedClasses.length === 0 && prevDataTheme === undefined && savedCustomProps.size === 0) {
     return;
   }
 
@@ -431,8 +499,7 @@ function applyPromotedThemeScope(tipHost: HTMLElement, requestedTarget: HTMLElem
         tipHost.setAttribute('data-theme', prevDataTheme);
       }
     }
-    for (let i = savedCustomProps.length - 1; i >= 0; i -= 1) {
-      const [prop, oldVal, oldPrio] = savedCustomProps[i]!;
+    for (const [prop, [oldVal, oldPrio]] of savedCustomProps) {
       if (oldVal === '') {
         tipHost.style.removeProperty(prop);
       } else {
@@ -507,11 +574,31 @@ function observeCustomHostAncestors(targets: Set<HTMLElement>): void {
   const ObserverCtor =
     document.body.ownerDocument.defaultView?.MutationObserver ?? globalThis.MutationObserver;
   if (typeof ObserverCtor !== 'function') return;
-  const observer = new ObserverCtor(() => {
-    syncOverlayStackZIndex();
+  const parentContainers = new Set<HTMLElement>();
+  for (const el of targets) {
+    if (el.parentElement && el.parentElement !== document.documentElement) {
+      parentContainers.add(el.parentElement);
+    }
+  }
+  const observer = new ObserverCtor((mutations) => {
+    const relevant = mutations.some((mutation) => {
+      if (mutation.type === 'attributes') return true;
+      for (const removed of mutation.removedNodes) {
+        if (removed instanceof HTMLElement && targets.has(removed)) {
+          return true;
+        }
+      }
+      return false;
+    });
+    if (relevant) {
+      syncOverlayStackZIndex();
+    }
   });
   for (const el of targets) {
     observer.observe(el, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] });
+  }
+  for (const parent of parentContainers) {
+    observer.observe(parent, { childList: true });
   }
   stackingObservers.push(observer);
 }
@@ -603,7 +690,7 @@ function syncOverlayStackZIndex(): void {
         if (reparentHostPreservingFocus(tipHost, defaultContainer)) {
           changed = true;
         }
-        applyPromotedThemeScope(tipHost, requestedTarget);
+        applyPromotedThemeScope(tipHost, requestedTarget, defaultContainer);
       } else {
         if (reparentHostPreservingFocus(tipHost, requestedTarget ?? defaultContainer)) {
           changed = true;
@@ -651,6 +738,25 @@ function syncOverlayStackZIndex(): void {
           defaultBgZ,
           getHostCeiling(portalHost),
         );
+        if (portalHost) {
+          for (const fgHost of exposedHosts) {
+            if (
+              portalHost === fgHost ||
+              portalHost.contains(fgHost) ||
+              fgHost.contains(portalHost)
+            ) {
+              continue;
+            }
+            const lca = findLowestCommonAncestor(portalHost, fgHost);
+            const fgRel = getOutermostStackingContextUntil(fgHost, lca);
+            if (!fgRel.trappedAboveHost) {
+              maxUnoccludedBgCeiling = Math.max(
+                maxUnoccludedBgCeiling,
+                getOutermostStackingContextUntil(portalHost, lca).zOrder,
+              );
+            }
+          }
+        }
       } else if (occluded) {
         applyPortalHostPresentation(portalHost, bgZ, true);
       }
