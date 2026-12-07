@@ -3101,6 +3101,16 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                 },
               });
             }
+            if (elt.classList.contains('checked-driven-err')) {
+              const toggle = document.getElementById('checked-driver') as HTMLInputElement | null;
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') return toggle?.checked ? 'block' : 'none';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
             return base;
           },
         });
@@ -3205,9 +3215,21 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                     { id: 'resolved-block-err' },
                     h(
                       'span',
-                      { className: 'author-displayed', style: { display: 'none' } },
+                      { className: 'author-displayed', hidden: true, style: { display: 'none' } },
                       'Visible by CSS',
                     ),
+                  ),
+                ),
+                h('input', { id: 'checked-driver', type: 'checkbox' }),
+                h(
+                  Field,
+                  { id: 'checked-driven-field' },
+                  h(FieldLabel, null, 'Checked driven field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    { id: 'checked-driven-err' },
+                    h('span', { className: 'checked-driven-err' }, 'Revealed when checked'),
                   ),
                 ),
               ),
@@ -3246,6 +3268,22 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           assert.equal(portalHost.querySelector('#portaled-child')?.textContent, 'Portaled detail');
           assert.equal(getFallbackSiblingText('resolved-hidden-err'), 'Resolved hidden fallback');
           assert.equal(getFallbackSiblingText('resolved-block-err'), null);
+          const checkedDrivenInput = wrappedRetryView.getByLabelText('Checked driven field');
+          const driverCheckbox = document.getElementById('checked-driver') as HTMLInputElement;
+          assert.equal(checkedDrivenInput.getAttribute('aria-invalid'), null);
+          assert.equal(checkedDrivenInput.getAttribute('aria-describedby'), null);
+          act(() => {
+            driverCheckbox.checked = true;
+            fireEvent.change(driverCheckbox);
+          });
+          assert.equal(checkedDrivenInput.getAttribute('aria-invalid'), 'true');
+          assert.equal(checkedDrivenInput.getAttribute('aria-describedby'), 'checked-driven-err');
+          act(() => {
+            driverCheckbox.checked = false;
+            fireEvent.change(driverCheckbox);
+          });
+          assert.equal(checkedDrivenInput.getAttribute('aria-invalid'), null);
+          assert.equal(checkedDrivenInput.getAttribute('aria-describedby'), null);
 
           Object.defineProperty(globalThis, 'CSS', {
             configurable: true,

@@ -458,13 +458,13 @@ function hasSkippedContentVisibilityTarget(
 }
 
 function isSubtreeCollapsed(el: Element): boolean {
-  if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return true;
+  if (el.getAttribute('aria-hidden') === 'true') return true;
   const inlineDisplay = 'style' in el ? (el as HTMLElement).style?.display : undefined;
   if (el.isConnected && typeof getComputedStyle === 'function') {
     const computedDisplay = getComputedStyle(el).display;
     if (computedDisplay === 'none') return true;
-    if (!computedDisplay && inlineDisplay === 'none') return true;
-  } else if (inlineDisplay === 'none') {
+    if (!computedDisplay && (el.hasAttribute('hidden') || inlineDisplay === 'none')) return true;
+  } else if (el.hasAttribute('hidden') || inlineDisplay === 'none') {
     return true;
   }
   if (
@@ -1062,6 +1062,16 @@ function useRenderedElementPresence(
         measure();
       }
     };
+    const handleReset = () => {
+      queueMicrotask(() => {
+        if (!unmounted) measure();
+      });
+    };
+    const stateEvents = ['change', 'input', 'toggle', 'focusin', 'focusout'] as const;
+    for (const type of stateEvents) {
+      doc?.addEventListener(type, measure, true);
+    }
+    doc?.addEventListener('reset', handleReset, true);
     doc?.addEventListener('load', handleStylesheetSettled, true);
     doc?.addEventListener('error', handleStylesheetSettled, true);
     win?.addEventListener('resize', measure);
@@ -1069,6 +1079,10 @@ function useRenderedElementPresence(
       unmounted = true;
       observer.disconnect();
       missingObserver.disconnect();
+      for (const type of stateEvents) {
+        doc?.removeEventListener(type, measure, true);
+      }
+      doc?.removeEventListener('reset', handleReset, true);
       doc?.removeEventListener('load', handleStylesheetSettled, true);
       doc?.removeEventListener('error', handleStylesheetSettled, true);
       win?.removeEventListener('resize', measure);
