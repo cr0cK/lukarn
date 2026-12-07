@@ -1062,10 +1062,13 @@ function useRenderedElementPresence(
         measure();
       }
     };
+    let postEventTimer: ReturnType<typeof setTimeout> | undefined;
     const scheduleMeasure = () => {
-      queueMicrotask(() => {
+      if (postEventTimer !== undefined) clearTimeout(postEventTimer);
+      postEventTimer = setTimeout(() => {
+        postEventTimer = undefined;
         if (!unmounted) measure();
-      });
+      }, 0);
     };
     const handleStateEvent = () => {
       measure();
@@ -1081,6 +1084,10 @@ function useRenderedElementPresence(
     win?.addEventListener('resize', measure);
     return () => {
       unmounted = true;
+      if (postEventTimer !== undefined) {
+        clearTimeout(postEventTimer);
+        postEventTimer = undefined;
+      }
       observer.disconnect();
       missingObserver.disconnect();
       for (const type of stateEvents) {

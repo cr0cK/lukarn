@@ -3445,12 +3445,22 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           assert.equal(validityInput.getAttribute('aria-invalid'), null);
           assert.equal(validityInput.getAttribute('aria-describedby'), null);
           await act(async () => {
-            fireEvent.input(validityInput, { target: { value: 'bad' } });
+            validityInput.value = 'bad';
+            validityInput.dispatchEvent(new window.Event('input', { bubbles: false }));
+            // Native Chromium runs per-listener microtask checkpoints after document capture before
+            // downstream React handlers run `setCustomValidity`.
+            await Promise.resolve();
+            validityInput.setCustomValidity('Bad value');
+            await new Promise((resolve) => setTimeout(resolve, 0));
           });
           assert.equal(validityInput.getAttribute('aria-invalid'), 'true');
           assert.equal(validityInput.getAttribute('aria-describedby'), 'validity-driven-err');
           await act(async () => {
-            fireEvent.input(validityInput, { target: { value: 'ok' } });
+            validityInput.value = 'ok';
+            validityInput.dispatchEvent(new window.Event('input', { bubbles: false }));
+            await Promise.resolve();
+            validityInput.setCustomValidity('');
+            await new Promise((resolve) => setTimeout(resolve, 0));
           });
           assert.equal(validityInput.getAttribute('aria-invalid'), null);
           assert.equal(validityInput.getAttribute('aria-describedby'), null);
@@ -3577,20 +3587,41 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
     }
   });
 
-  it('keeps keyboard focus outline on invalid inputs and uses local --color-accent-soft', () => {
-    const { getByLabelText, getByRole } = render(
+  it('keeps keyboard focus outline on invalid inputs and binds focus rings to --color-ring', () => {
+    const { getByLabelText, getByPlaceholderText, getByRole } = render(
       h(
-        Field,
-        { error: 'Required' },
-        h(FieldLabel, null, 'Name'),
-        h(FieldControl, null, h(Input)),
-        h(FieldError),
+        'div',
+        null,
+        h(
+          Field,
+          { error: 'Required' },
+          h(FieldLabel, null, 'Name'),
+          h(FieldControl, null, h(Input)),
+          h(FieldError),
+        ),
+        h(Textarea, { placeholder: 'Notes' }),
+        h(
+          Select,
+          null,
+          h(
+            SelectTrigger,
+            { 'aria-label': 'Ring select' },
+            h(SelectValue, { placeholder: 'Pick' }),
+          ),
+          h(SelectContent, null, h(SelectItem, { value: 'a' }, 'A')),
+        ),
       ),
     );
     const input = getByLabelText('Name');
-    assert.equal(input.className.includes('focus:outline-none'), false);
+    const textarea = getByPlaceholderText('Notes');
+    const trigger = getByRole('combobox', { name: 'Ring select' });
+    for (const control of [input, textarea, trigger]) {
+      assert.equal(control.className.includes('focus:outline-none'), false);
+      assert.equal(control.className.includes('var(--color-accent-soft)'), false);
+      assert.ok(control.className.includes('focus:border-ring'));
+      assert.ok(control.className.includes('focus-visible:outline-ring'));
+    }
     assert.ok(input.className.includes('font-medium'));
-    assert.ok(input.className.includes('var(--color-accent-soft)'));
     assert.equal(getByRole('alert').textContent, 'Required');
   });
 
