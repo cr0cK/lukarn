@@ -91,7 +91,7 @@ export const TooltipContent = forwardRef<
     return () => {
       unregisterTooltipPortalHost(portalHost);
     };
-  }, [contentEl, portalHost, parentOverlayId]);
+  }, [contentEl, portalHost, parentOverlayId, portalContainer]);
 
   return (
     <>

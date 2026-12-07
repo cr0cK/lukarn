@@ -4484,8 +4484,94 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     cleanup();
     nestedOuter20.remove();
 
-    // Promoted tooltip keeps enclosing .theme-dark even when an inner node carries data-theme="light",
-    // updates data-theme dynamically, and leaves document.body when requestedTarget disconnects before close.
+    // Changing portalContainer on an open tooltip dynamically recomputes stacking order
+    // (moving from body -> outer-20 wrapping an open Popover in inner-110 updates z-index 51 -> 111).
+    const swapOuter20 = document.createElement('div');
+    swapOuter20.style.position = 'relative';
+    swapOuter20.style.zIndex = '20';
+    const swapInner110 = document.createElement('div');
+    swapInner110.style.position = 'relative';
+    swapInner110.style.zIndex = '110';
+    swapOuter20.appendChild(swapInner110);
+    document.body.appendChild(swapOuter20);
+    function DynamicTooltipPortalHarness({ target }: { target: HTMLElement | null }): ReactElement {
+      return h(
+        Providers,
+        null,
+        h(
+          Popover,
+          { open: true },
+          h(PopoverTrigger, { asChild: true }, h(Button, null, 'Inner110PopBtn')),
+          h(PopoverContent, { portalContainer: swapInner110 }, 'Inner 110 Popover'),
+        ),
+        h(
+          Tooltip,
+          { open: true },
+          h(TooltipTrigger, { asChild: true }, h(Button, null, 'SwapTipBtn')),
+          h(TooltipContent, { portalContainer: target }, 'Swappable Container Tip'),
+        ),
+      );
+    }
+    const swapTipView = render(h(DynamicTooltipPortalHarness, { target: null }));
+    const swappedTipHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Swappable Container Tip'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.ok(swappedTipHost && Number(swappedTipHost.style.zIndex || '0') === 51);
+    swapTipView.rerender(h(DynamicTooltipPortalHarness, { target: swapOuter20 }));
+    assert.ok(
+      swappedTipHost.parentElement === swapOuter20 &&
+        Number(swappedTipHost.style.zIndex || '0') > 110,
+      'Dynamically swapping open tooltip portalContainer into outer-20 above inner-110 must recompute z-index > 110',
+    );
+    cleanup();
+    swapOuter20.remove();
+
+    // Temporarily detaching and reattaching a page tooltip container preserves registration
+    // so an open body Dialog rises back above the reattached z-80 tooltip container.
+    const detachTip80 = document.createElement('div');
+    detachTip80.style.position = 'relative';
+    detachTip80.style.zIndex = '80';
+    document.body.appendChild(detachTip80);
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(DialogContent, null, h(DialogTitle, null, 'Body Dialog Over Reattachable Tip')),
+        ),
+        h(
+          Tooltip,
+          { open: true },
+          h(TooltipTrigger, { asChild: true }, h(Button, null, 'ReattachTipBtn')),
+          h(TooltipContent, { portalContainer: detachTip80 }, 'Reattachable 80 Tip'),
+        ),
+      ),
+    );
+    const reattachDialogHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Body Dialog Over Reattachable Tip'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.ok(reattachDialogHost && Number(reattachDialogHost.style.zIndex || '50') > 80);
+    detachTip80.remove();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    document.body.appendChild(detachTip80);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.ok(
+      Number(reattachDialogHost.style.zIndex || '50') > 80,
+      'Reattaching a temporarily detached z-80 tooltip container must restore body Dialog layer > 80',
+    );
+    cleanup();
+    detachTip80.remove();
+
     // Shared outer-60 wrapper: Dialog A in inner-80 child + Dialog B directly in outer-60
     // raises Dialog B > 80 inside outer-60 so A's scrim stays behind B.
     const sharedOuter60 = document.createElement('div');
