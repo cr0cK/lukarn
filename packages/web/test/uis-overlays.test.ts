@@ -21,12 +21,14 @@ import { MemoryRouter } from 'react-router-dom';
 function createMatchMediaController(initialPhone = false) {
   let phone = initialPhone;
   let reducedMotion = false;
+  let coarse = false;
   const listeners = new Map<string, Set<(event: MediaQueryListEvent) => void>>();
 
   const matchMedia = (query: string): MediaQueryList => {
     const matchesQuery = (): boolean => {
       if (query.includes('47.99rem')) return phone;
       if (query.includes('prefers-reduced-motion')) return reducedMotion;
+      if (query.includes('pointer: coarse')) return coarse;
       return false;
     };
 
@@ -81,7 +83,18 @@ function createMatchMediaController(initialPhone = false) {
     reducedMotion = nextReduced;
   };
 
-  return { matchMedia, setPhone, setReducedMotion };
+  const setCoarse = (nextCoarse: boolean): void => {
+    coarse = nextCoarse;
+    for (const [query, set] of listeners) {
+      if (!query.includes('pointer: coarse')) continue;
+      const event = { matches: coarse, media: query } as MediaQueryListEvent;
+      for (const listener of set) {
+        listener(event);
+      }
+    }
+  };
+
+  return { matchMedia, setPhone, setReducedMotion, setCoarse };
 }
 
 const mediaController = createMatchMediaController(false);
@@ -242,6 +255,7 @@ afterEach(() => {
   toast.dismiss();
   mediaController.setPhone(false);
   mediaController.setReducedMotion(false);
+  mediaController.setCoarse(false);
   setActiveLocale('en');
   document.body.innerHTML = '';
 });
@@ -5553,6 +5567,27 @@ describe('UIS-P3 Sheet.tsx Escape precedence and reduced-motion settlement', () 
     assert.ok(customButton, 'Custom date button must keep its own accessible name');
     fireEvent.click(view.getByText('Expires on'));
     assert.equal(currentValue, null, 'Clicking the group label must not change expiry');
+
+    // Verify coarse-pointer Custom date native datetime-local label wiring too.
+    mediaController.setCoarse(true);
+    view.rerender(
+      h(
+        Providers,
+        null,
+        h(DateTimePicker, {
+          id: 'test-expiry',
+          label: 'Expires on',
+          value: currentValue,
+          onChange: (next: string | null) => {
+            currentValue = next;
+          },
+          hint: 'Pick an expiry date.',
+        }),
+      ),
+    );
+    fireEvent.click(view.getByRole('button', { name: 'Custom date' }));
+    const nativeInput = view.getByLabelText('Custom date') as HTMLInputElement;
+    assert.equal(nativeInput.type, 'datetime-local');
   });
 
   it('transfers focus from DropdownMenu to inline autofocus textarea and ResponsiveDialog opener across onCloseAutoFocus', async () => {

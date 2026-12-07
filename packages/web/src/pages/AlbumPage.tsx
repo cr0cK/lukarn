@@ -134,6 +134,7 @@ export default function AlbumPage(): ReactElement {
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showShare, setShowShare] = useState(false);
+  const [shareFromMenu, setShareFromMenu] = useState(false);
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
   const actionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const descriptionEditorRef = useRef<HTMLTextAreaElement | null>(null);
@@ -465,6 +466,7 @@ export default function AlbumPage(): ReactElement {
                 <DropdownMenuItem
                   onSelect={() => {
                     skipMenuReturnFocusRef.current = true;
+                    setShareFromMenu(true);
                     setShowShare(true);
                   }}
                 >
@@ -671,9 +673,10 @@ export default function AlbumPage(): ReactElement {
         albumTitle={album.data?.title}
         items={shareSelectionItems}
         isOpen={showShare}
-        openerRef={actionsTriggerRef}
+        openerRef={shareFromMenu ? actionsTriggerRef : undefined}
         onClose={() => {
           setShowShare(false);
+          setShareFromMenu(false);
           if (shareSelectionItems) {
             setShareSelectionItems(null);
             cancelSelection();

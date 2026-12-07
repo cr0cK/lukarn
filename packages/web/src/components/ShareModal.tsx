@@ -71,13 +71,13 @@ export function ShareModal({
   const { data: existingShares = [] } = useAdminShares();
   const { data: adminAlbums = [] } = useAdminAlbums();
 
-  const activeShares = useMemo(
-    () =>
-      existingShares.filter(
-        (s) => !s.revokedAt && (!s.expiresAt || new Date(s.expiresAt).getTime() > Date.now()),
-      ),
-    [existingShares],
-  );
+  const activeShares = useMemo(() => {
+    if (!isOpen) return [];
+    const now = Date.now();
+    return existingShares.filter(
+      (s) => !s.revokedAt && (!s.expiresAt || new Date(s.expiresAt).getTime() > now),
+    );
+  }, [existingShares, isOpen]);
 
   const [mode, setMode] = useState<'new' | 'existing'>(initialMode);
   const [targetShareToken, setTargetShareToken] = useState<string>('');
@@ -128,6 +128,7 @@ export function ShareModal({
   const isSelection = Boolean(items && items.length > 0);
   const isMedia = Boolean(mediaId);
   const hasContextTarget = Boolean(albumId || isMedia || isSelection);
+  const effectiveMode = hasContextTarget && activeShares.length > 0 ? mode : 'new';
   const modalTitle = t(
     isSelection
       ? 'shares.shareSelection'
@@ -164,7 +165,7 @@ export function ShareModal({
     event.preventDefault();
     setError(null);
 
-    if (mode === 'existing' && hasContextTarget) {
+    if (effectiveMode === 'existing') {
       const shareToken = targetShareToken || activeShares[0]?.token;
       if (!shareToken) return;
       const body = isSelection
@@ -428,7 +429,7 @@ export function ShareModal({
                 {isPending ? (
                   <Spinner />
                 ) : (
-                  t(mode === 'existing' && hasContextTarget ? 'shares.addToShare' : 'shares.create')
+                  t(effectiveMode === 'existing' ? 'shares.addToShare' : 'shares.create')
                 )}
               </Button>
             </div>
