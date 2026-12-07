@@ -100,6 +100,7 @@ export function ShareModal({
     if (!isOpen) {
       submitEpochRef.current += 1;
       setMode(initialMode);
+      setTargetShareToken('');
       setLabel('');
       setExpiry('30d');
       setAllowComments(true);
@@ -166,7 +167,7 @@ export function ShareModal({
     setError(null);
 
     if (effectiveMode === 'existing') {
-      const shareToken = targetShareToken || activeShares[0]?.token;
+      const shareToken = resolvedTargetToken;
       if (!shareToken) return;
       const body = isSelection
         ? { items: items! }
@@ -230,7 +231,10 @@ export function ShareModal({
     onClose();
   };
   const shareUrl = created ? `${window.location.origin}/s/${created.token}` : '';
-  const resolvedTargetToken = targetShareToken || activeShares[0]?.token || '';
+  const resolvedTargetToken =
+    (activeShares.some((s) => s.token === targetShareToken)
+      ? targetShareToken
+      : activeShares[0]?.token) || '';
   const resolvedAlbumSelectId = selectedAlbumId || adminAlbums[0]?.id || '';
 
   return (

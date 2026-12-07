@@ -340,7 +340,18 @@ export function TopBar({
                     <MoreVertical className="size-5" aria-hidden="true" />
                   </IconButton>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
+                <DropdownMenuContent
+                  align="end"
+                  onCloseAutoFocus={(event) => {
+                    if (
+                      document.querySelector(
+                        '[data-slot="responsive-dialog"][data-state="open"], [data-slot="dialog-content"][data-state="open"]',
+                      )
+                    ) {
+                      event.preventDefault();
+                    }
+                  }}
+                >
                   {actions.map((item) => (
                     <DropdownMenuItem key={item.action} onSelect={item.onSelect}>
                       <IconeAction taille="size-4">{item.icon}</IconeAction>

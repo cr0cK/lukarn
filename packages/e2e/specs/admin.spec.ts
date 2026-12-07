@@ -260,6 +260,23 @@ test.describe('Shares', () => {
       });
     });
 
+    // Guarantee an active share exists even when this test runs in isolation so the
+    // existing-share tab and target combobox remain unconditionally exercised.
+    const sharesRes = await page.request.get('/api/admin/shares');
+    const existingShares = (await sharesRes.json()) as Array<{ revokedAt: string | null }>;
+    if (!existingShares.some((share) => !share.revokedAt)) {
+      await page.request.post('/api/admin/shares', {
+        data: {
+          albumId: ALBUMS.day.id,
+          mediaId: null,
+          label: 'Existing active share',
+          expiresAt: null,
+          allowComments: true,
+          requireIdentity: false,
+        },
+      });
+    }
+
     await page.goto(`/album/${ALBUMS.day.id}`);
     await expect(page.getByRole('heading', { name: ALBUMS.day.title })).toBeVisible();
 
@@ -276,12 +293,11 @@ test.describe('Shares', () => {
     await expect(shareModal).toBeVisible();
 
     const existingTab = shareModal.getByRole('tab', { name: 'Add to an existing share' });
-    if (await existingTab.isVisible()) {
-      await existingTab.click();
-      await expect(existingTab).toHaveAttribute('aria-selected', 'true');
-      await expect(shareModal.getByRole('combobox', { name: 'Existing share link' })).toBeVisible();
-      await shareModal.getByRole('tab', { name: 'Create a new link' }).click();
-    }
+    await expect(existingTab).toBeVisible();
+    await existingTab.click();
+    await expect(existingTab).toHaveAttribute('aria-selected', 'true');
+    await expect(shareModal.getByRole('combobox', { name: 'Existing share link' })).toBeVisible();
+    await shareModal.getByRole('tab', { name: 'Create a new link' }).click();
 
     await shareModal.locator('input#share-modal-label').fill('Friend on album page');
     await shareModal.getByRole('button', { name: 'Issue the link' }).click();

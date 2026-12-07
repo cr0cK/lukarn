@@ -134,9 +134,9 @@ export default function AlbumPage(): ReactElement {
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showShare, setShowShare] = useState(false);
-  const [shareFromMenu, setShareFromMenu] = useState(false);
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
   const actionsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const shareOpenerRef = useRef<HTMLElement | null>(null);
   const descriptionEditorRef = useRef<HTMLTextAreaElement | null>(null);
   const skipMenuReturnFocusRef = useRef(false);
   const focusDescriptionAfterMenuRef = useRef(false);
@@ -466,7 +466,7 @@ export default function AlbumPage(): ReactElement {
                 <DropdownMenuItem
                   onSelect={() => {
                     skipMenuReturnFocusRef.current = true;
-                    setShareFromMenu(true);
+                    shareOpenerRef.current = actionsTriggerRef.current;
                     setShowShare(true);
                   }}
                 >
@@ -497,7 +497,17 @@ export default function AlbumPage(): ReactElement {
                 {
                   label: t('shares.shareAlbum'),
                   action: t('shares.shareAlbum'),
-                  onSelect: () => setShowShare(true),
+                  onSelect: () => {
+                    const active = document.activeElement;
+                    const viewBtn = document.querySelector<HTMLElement>(
+                      `button[aria-label="${t('topbar.view')}"]`,
+                    );
+                    shareOpenerRef.current =
+                      active instanceof HTMLElement && !active.closest('[role="menu"]')
+                        ? active
+                        : (viewBtn ?? actionsTriggerRef.current);
+                    setShowShare(true);
+                  },
                   icon: (
                     <>
                       <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
@@ -626,6 +636,7 @@ export default function AlbumPage(): ReactElement {
                 albumId,
                 mediaId: id,
               }));
+              shareOpenerRef.current = actionsTriggerRef.current;
               setShareSelectionItems(itemsToShare);
               setShowShare(true);
             }}
@@ -673,14 +684,14 @@ export default function AlbumPage(): ReactElement {
         albumTitle={album.data?.title}
         items={shareSelectionItems}
         isOpen={showShare}
-        openerRef={shareFromMenu ? actionsTriggerRef : undefined}
+        openerRef={shareOpenerRef}
         onClose={() => {
           setShowShare(false);
-          setShareFromMenu(false);
           if (shareSelectionItems) {
             setShareSelectionItems(null);
             cancelSelection();
           }
+          shareOpenerRef.current = null;
         }}
       />
     </div>
