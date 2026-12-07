@@ -87,7 +87,11 @@ export const PopoverContent = forwardRef<
   ref,
 ): ReactElement | null {
   const overlay = useOverlayClose();
-  const hiddenBehindModal = useHiddenBehindActiveModal(!overlay?.isModal, overlay?.ancestorIds);
+  const hiddenBehindModal = useHiddenBehindActiveModal(
+    !overlay?.isModal,
+    overlay?.overlayId,
+    overlay?.ancestorIds,
+  );
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
 
@@ -115,14 +119,20 @@ export const PopoverContent = forwardRef<
         sideOffset={sideOffset}
         data-slot="popover-content"
         onOpenAutoFocus={(event) => {
-          if (!overlay?.isModal && isHiddenBehindActiveModal(overlay?.ancestorIds)) {
+          if (
+            !overlay?.isModal &&
+            isHiddenBehindActiveModal(overlay?.overlayId, overlay?.ancestorIds)
+          ) {
             event.preventDefault();
             return;
           }
           onOpenAutoFocus?.(event);
         }}
         onCloseAutoFocus={(event) => {
-          if (!overlay?.isModal && isHiddenBehindActiveModal(overlay?.ancestorIds)) {
+          if (
+            !overlay?.isModal &&
+            isHiddenBehindActiveModal(overlay?.overlayId, overlay?.ancestorIds)
+          ) {
             event.preventDefault();
             return;
           }

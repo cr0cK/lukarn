@@ -2365,12 +2365,11 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     );
   });
 
-  it('masks late-appended portal hosts and preserves app-owned aria-hidden updates on modal close', async () => {
+  it('masks late-appended portal hosts, allows toast announcements during modals, opens child dialogs inside nonmodal overlays, and preserves app-owned aria-hidden', async () => {
     let dialogOpen = true;
+    let openSiblingPop = false;
     let openNestedPop = false;
-    let appHidden = false;
-    const bodySharedHost = document.createElement('main');
-    document.body.appendChild(bodySharedHost);
+    let dynamicHost: HTMLElement | null = null;
 
     const renderLateHarness = () =>
       h(
@@ -2389,30 +2388,56 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
             null,
             h(DialogTitle, null, 'Primary Modal'),
             h(Button, null, 'Primary Modal Action'),
+            openNestedPop && dynamicHost
+              ? h(
+                  Popover,
+                  { open: true },
+                  h(PopoverTrigger, null, 'Nested in late host'),
+                  h(
+                    PopoverContent,
+                    { portalContainer: dynamicHost },
+                    h(Button, null, 'Allowed Late Host Action'),
+                  ),
+                )
+              : null,
           ),
         ),
-        openNestedPop
+        openSiblingPop && dynamicHost
           ? h(
               Popover,
               { open: true },
               h(PopoverTrigger, null, 'Late sibling'),
               h(
                 PopoverContent,
-                { portalContainer: bodySharedHost },
+                { portalContainer: dynamicHost },
                 h(Button, null, 'Late Sibling Popover Action'),
               ),
             )
           : null,
-        createPortal(
-          h(Button, { 'aria-hidden': appHidden ? true : undefined }, 'App Hidden Background'),
-          bodySharedHost,
-        ),
+        h(Toaster),
       );
 
     const lateView = render(renderLateHarness());
 
-    // Append a brand-new host after modal open, then mount a sibling Popover inside it.
-    const dynamicHost = document.createElement('section');
+    // Toast live-region announcer under document.body must stay discoverable while modal is open.
+    act(() => {
+      toast.error('Action failed');
+    });
+    const announcerDeadline = Date.now() + 500;
+    while (Date.now() < announcerDeadline) {
+      const currentStatus = screen.queryByRole('status');
+      if (currentStatus && /Action failed/.test(currentStatus.textContent ?? '')) {
+        break;
+      }
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+    }
+    const statusAnnouncer = screen.getByRole('status');
+    assert.match(statusAnnouncer.textContent ?? '', /Action failed/);
+
+    // Append a brand-new host after modal open, toggle aria-hidden="false", and mount Popovers.
+    dynamicHost = document.createElement('main');
     const unrelatedBtn = document.createElement('button');
     unrelatedBtn.type = 'button';
     unrelatedBtn.textContent = 'Unrelated Late Host Button';
@@ -2428,7 +2453,19 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       'Portal host appended to document.body after modal open must be masked',
     );
 
-    openNestedPop = true;
+    // Toggling aria-hidden="false" on the late body host while modal stays open must re-mask it.
+    dynamicHost.setAttribute('aria-hidden', 'false');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(
+      screen.queryByRole('button', { name: 'Unrelated Late Host Button' }) === null,
+      true,
+      'Attribute reveal on late body host while modal is open must stay masked',
+    );
+
+    // Mount a hidden sibling Popover in dynamicHost -> remains masked.
+    openSiblingPop = true;
     lateView.rerender(renderLateHarness());
     await act(async () => {
       await Promise.resolve();
@@ -2439,11 +2476,71 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       'Sibling Popover mounted into a late host behind open Dialog must remain hidden',
     );
 
-    // Reveal bodySharedHost with a Popover nested inside the modal, then let the app take
-    // ownership of aria-hidden={true} before closing the modal.
+    // Also allow a nested Popover inside the Dialog targeting dynamicHost while masking unrelatedBtn.
+    openSiblingPop = false;
+    openNestedPop = true;
+    lateView.rerender(renderLateHarness());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.ok(
+      screen.getByRole('button', { name: 'Allowed Late Host Action' }),
+      'Nested Popover opened inside late host must be discoverable',
+    );
+    assert.equal(
+      screen.queryByRole('button', { name: 'Unrelated Late Host Button' }) === null,
+      true,
+      'Background button inside revealed late host must remain masked',
+    );
+
+    // On a late host masked as a direct body child, setting aria-hidden="true" then immediately
+    // closing the modal preserves the app-owned attribute even before observer microtasks run.
+    cleanup();
+    toast.dismiss();
+    dialogOpen = true;
+    const renderSimpleModal = () =>
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          {
+            open: dialogOpen,
+            onOpenChange: (next) => {
+              dialogOpen = next;
+            },
+          },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Simple Modal'),
+            h(Button, null, 'Simple Action'),
+          ),
+        ),
+      );
+    const bodyHostView = render(renderSimpleModal());
+    const appLateHost = document.createElement('main');
+    const appLateBtn = document.createElement('button');
+    appLateBtn.type = 'button';
+    appLateBtn.textContent = 'App Late Body Control';
+    appLateHost.appendChild(appLateBtn);
+    document.body.appendChild(appLateHost);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    appLateHost.setAttribute('aria-hidden', 'true');
+    dialogOpen = false;
+    bodyHostView.rerender(renderSimpleModal());
+    assert.equal(
+      screen.queryByRole('button', { name: 'App Late Body Control' }) === null,
+      true,
+      'App-owned aria-hidden="true" on late body host must survive immediate modal close',
+    );
+
+    // Reveal a shared host with a nested Popover and verify app-owned aria-hidden={true} survives close.
     cleanup();
     dialogOpen = true;
-    appHidden = false;
+    let appHidden = false;
     const sharedHost = document.createElement('main');
     document.body.appendChild(sharedHost);
 
@@ -2497,6 +2594,80 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       true,
       'App-owned aria-hidden={true} applied while modal was open must remain true after modal close',
     );
+
+    // Opening a Dialog rendered inside nonmodal Popover or nonmodal DropdownMenu must not loop.
+    cleanup();
+    function NonmodalPopoverWithChildDialog(): ReactElement {
+      const [showChild, setShowChild] = useState(false);
+      return h(
+        Providers,
+        null,
+        h(
+          Popover,
+          { open: true, modal: false },
+          h(PopoverTrigger, null, 'Pop Trigger'),
+          h(
+            PopoverContent,
+            null,
+            h(Button, { onClick: () => setShowChild(true) }, 'Open Dialog From Popover'),
+            h(
+              Dialog,
+              { open: showChild, onOpenChange: setShowChild },
+              h(
+                DialogContent,
+                null,
+                h(DialogTitle, null, 'Dialog From Popover'),
+                h(Button, null, 'Inside Popover Child Dialog'),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    render(h(NonmodalPopoverWithChildDialog));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Dialog From Popover' }));
+    assert.ok(screen.getByRole('button', { name: 'Inside Popover Child Dialog' }));
+
+    cleanup();
+    function NonmodalMenuWithChildDialog(): ReactElement {
+      const [showChild, setShowChild] = useState(false);
+      return h(
+        Providers,
+        null,
+        h(
+          DropdownMenu,
+          { open: true, modal: false },
+          h(DropdownMenuTrigger, null, 'Menu Trigger'),
+          h(
+            DropdownMenuContent,
+            null,
+            h(
+              DropdownMenuItem,
+              {
+                onSelect: (event) => {
+                  event.preventDefault();
+                  setShowChild(true);
+                },
+              },
+              'Open Dialog From Menu',
+            ),
+            h(
+              Dialog,
+              { open: showChild, onOpenChange: setShowChild },
+              h(
+                DialogContent,
+                null,
+                h(DialogTitle, null, 'Dialog From Menu'),
+                h(Button, null, 'Inside Menu Child Dialog'),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    render(h(NonmodalMenuWithChildDialog));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open Dialog From Menu' }));
+    assert.ok(screen.getByRole('button', { name: 'Inside Menu Child Dialog' }));
   });
 });
 

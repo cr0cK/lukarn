@@ -70,12 +70,40 @@ function notifyOverlayVisibility(): void {
   }
 }
 
-function getLastActiveModalId(): symbol | undefined {
+function getLastActiveModal(): { id: symbol; ancestorIds: readonly symbol[] } | undefined {
   const lastRoot = activeModalRoots[activeModalRoots.length - 1];
   if (lastRoot) {
-    return lastRoot.id;
+    return lastRoot;
   }
-  return getLastModalOverlay()?.id;
+  const entry = getLastModalOverlay();
+  if (!entry) return undefined;
+  const ancestors: symbol[] = [entry.id];
+  const byId = new Map(activeOverlays.map((item) => [item.id, item]));
+  let cursor: ActiveOverlayEntry | undefined = entry;
+  const seen = new Set<symbol>([entry.id]);
+  while (cursor?.parentId && !seen.has(cursor.parentId)) {
+    seen.add(cursor.parentId);
+    ancestors.push(cursor.parentId);
+    cursor = byId.get(cursor.parentId);
+  }
+  return { id: entry.id, ancestorIds: ancestors };
+}
+
+function isBodyLiveRegionContainer(el: Element): boolean {
+  if (
+    el.hasAttribute('aria-live') ||
+    el.getAttribute('role') === 'status' ||
+    el.getAttribute('role') === 'alert'
+  ) {
+    return true;
+  }
+  return (
+    (el.localName === 'span' || el.localName === 'div') &&
+    el.querySelector('[aria-live], [role="status"], [role="alert"]') !== null &&
+    el.querySelector(
+      'button, a, input, select, textarea, [tabindex], [role="button"], [role="link"]',
+    ) === null
+  );
 }
 
 function releaseExternalAriaHidden(mutations: MutationRecord[]): boolean {
@@ -261,16 +289,34 @@ function syncOverlayAriaVisibility(): void {
   }
 
   if (activeModal) {
+    const ObserverCtor =
+      document.body.ownerDocument.defaultView?.MutationObserver ?? globalThis.MutationObserver;
+    const bodyAttrObserver =
+      typeof ObserverCtor === 'function'
+        ? new ObserverCtor((mutations) => {
+            if (releaseExternalAriaHidden(mutations)) {
+              syncOverlayAriaVisibility();
+            }
+          })
+        : null;
+
     for (const child of Array.from(document.body.children)) {
       if (revealedChain.has(child)) continue;
       if (child.localName === 'script' || child.localName === 'style') continue;
-      if (child.getAttribute('aria-hidden') === 'true') continue;
-      child.setAttribute('aria-hidden', 'true');
-      child.setAttribute('data-uis-hidden', 'true');
-      managedHiddenEls.add(child);
+      if (isBodyLiveRegionContainer(child)) continue;
+      if (child.getAttribute('aria-hidden') !== 'true') {
+        child.setAttribute('aria-hidden', 'true');
+        child.setAttribute('data-uis-hidden', 'true');
+        managedHiddenEls.add(child);
+      }
+      bodyAttrObserver?.observe(child, {
+        attributes: true,
+        attributeFilter: ['aria-hidden'],
+      });
     }
-    const ObserverCtor =
-      document.body.ownerDocument.defaultView?.MutationObserver ?? globalThis.MutationObserver;
+    if (bodyAttrObserver) {
+      managedHostObservers.push(bodyAttrObserver);
+    }
     if (typeof ObserverCtor === 'function') {
       const bodyObserver = new ObserverCtor((mutations) => {
         if (mutations.some((mutation) => mutation.addedNodes.length > 0)) {
@@ -639,11 +685,15 @@ export function hasFocusedDescendantOverlay(overlayId: symbol | undefined): bool
  * Returns `true` when an active modal overlay exists outside `ancestorIds` so a
  * concurrent non-modal sibling overlay does not pull focus out of the active modal.
  */
-export function isHiddenBehindActiveModal(ancestorIds: readonly symbol[] | undefined): boolean {
-  const lastModalId = getLastActiveModalId();
-  if (!lastModalId) return false;
-  if (!ancestorIds) return true;
-  return !ancestorIds.includes(lastModalId);
+export function isHiddenBehindActiveModal(
+  overlayId: symbol | undefined,
+  ancestorIds: readonly symbol[] | undefined,
+): boolean {
+  const lastModal = getLastActiveModal();
+  if (!lastModal) return false;
+  if (ancestorIds?.includes(lastModal.id)) return false;
+  if (overlayId && lastModal.ancestorIds.includes(overlayId)) return false;
+  return true;
 }
 
 /**
@@ -652,15 +702,16 @@ export function isHiddenBehindActiveModal(ancestorIds: readonly symbol[] | undef
  */
 export function useHiddenBehindActiveModal(
   whenNonModal: boolean,
+  overlayId: symbol | undefined,
   ancestorIds: readonly symbol[] | undefined,
 ): boolean {
   const [hidden, setHidden] = useState(() =>
-    whenNonModal ? isHiddenBehindActiveModal(ancestorIds) : false,
+    whenNonModal ? isHiddenBehindActiveModal(overlayId, ancestorIds) : false,
   );
 
   useLayoutEffect(() => {
     const sync = () => {
-      const next = whenNonModal ? isHiddenBehindActiveModal(ancestorIds) : false;
+      const next = whenNonModal ? isHiddenBehindActiveModal(overlayId, ancestorIds) : false;
       setHidden((prev) => (prev === next ? prev : next));
     };
     sync();
@@ -668,7 +719,7 @@ export function useHiddenBehindActiveModal(
     return () => {
       visibilitySubscribers.delete(sync);
     };
-  }, [whenNonModal, ancestorIds]);
+  }, [whenNonModal, overlayId, ancestorIds]);
 
   return whenNonModal ? hidden : false;
 }
