@@ -446,7 +446,7 @@ function hasSkippedContentVisibilityTarget(
 ): boolean {
   if (
     !isMeasurementWrapper(el, selfSlotContainer, selfSlotIds) &&
-    hasContentVisibilityHiddenStyle(el)
+    areContentsSkippedByContentVisibility(el)
   ) {
     return true;
   }
@@ -460,9 +460,12 @@ function hasSkippedContentVisibilityTarget(
 function isSubtreeCollapsed(el: Element): boolean {
   if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return true;
   const inlineDisplay = 'style' in el ? (el as HTMLElement).style?.display : undefined;
-  if (inlineDisplay === 'none') return true;
   if (el.isConnected && typeof getComputedStyle === 'function') {
-    if (getComputedStyle(el).display === 'none') return true;
+    const computedDisplay = getComputedStyle(el).display;
+    if (computedDisplay === 'none') return true;
+    if (!computedDisplay && inlineDisplay === 'none') return true;
+  } else if (inlineDisplay === 'none') {
+    return true;
   }
   if (
     !inlineDisplay &&
@@ -478,14 +481,13 @@ function isSubtreeCollapsed(el: Element): boolean {
 }
 
 function isSelfInvisible(el: Element): boolean {
-  const inlineVisibility = 'style' in el ? (el as HTMLElement).style?.visibility : undefined;
-  if (inlineVisibility === 'hidden' || inlineVisibility === 'collapse') return true;
-  if (inlineVisibility === 'visible') return false;
   if (el.isConnected && typeof getComputedStyle === 'function') {
     const computed = getComputedStyle(el).visibility;
     if (computed === 'hidden' || computed === 'collapse') return true;
+    if (computed) return false;
   }
-  return false;
+  const inlineVisibility = 'style' in el ? (el as HTMLElement).style?.visibility : undefined;
+  return inlineVisibility === 'hidden' || inlineVisibility === 'collapse';
 }
 
 function getSlotInlineWrapper(node: Element): Element | null {
@@ -1221,7 +1223,7 @@ function containsElementNode(value: ReactNode): boolean {
     if (value.type === Fragment) return containsElementNode(value.props.children);
     return true;
   }
-  return false;
+  return typeof value === 'object' && '$$typeof' in value;
 }
 
 function useNormalizedChildren(allProps: { children?: ReactNode }): NormalizedNode {

@@ -86,6 +86,7 @@ if (!dom.window.Element.prototype.releasePointerCapture) {
 }
 
 const { act, cleanup, fireEvent, render } = await import('@testing-library/react');
+const { createPortal } = await import('react-dom');
 const { cn } = await import('../src/lib/cn');
 const { LocaleProvider } = await import('../src/lib/i18n');
 const {
@@ -3059,10 +3060,13 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         );
         assert.equal(getFallbackSiblingText('graphics-role-err'), null);
 
-        // `content-visibility: visible !important` computed override and legacy engines without CSS
-        // `content-visibility` support keep inline error content active.
+        // `content-visibility: visible !important`, `display: block !important`, `visibility: hidden !important`,
+        // inline/contents `aria-labelledby` with `content-visibility: hidden`, legacy engines, and portals
+        // match resolved browser rendering and keep feedback wired accurately.
         const savedCss = (globalThis as { CSS?: unknown }).CSS;
         const savedCvGetComputedStyle = globalThis.getComputedStyle;
+        const portalHost = document.createElement('div');
+        document.body.appendChild(portalHost);
         Object.defineProperty(globalThis, 'getComputedStyle', {
           configurable: true,
           value: (elt: Element, pseudoElt?: string | null) => {
@@ -3079,6 +3083,24 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                 },
               });
             }
+            if (elt.classList.contains('author-hidden')) {
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'visibility') return 'hidden';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            if (elt.classList.contains('author-displayed')) {
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') return 'block';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
             return base;
           },
         });
@@ -3086,26 +3108,144 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           wrappedRetryView.rerender(
             wrapTree(
               h(
-                Field,
-                { id: 'cv-override-field', error: 'CV override fallback' },
-                h(FieldLabel, null, 'CV override field'),
-                h(FieldControl, null, h(Input)),
+                'div',
+                null,
                 h(
-                  FieldError,
-                  { id: 'cv-override-err' },
+                  'span',
+                  {
+                    id: 'cv-inline-ref-target',
+                    style: { contentVisibility: 'hidden' } as CSSProperties,
+                  },
+                  'Inline ref label',
+                ),
+                h(
+                  'div',
+                  {
+                    id: 'cv-contents-ref-target',
+                    style: { display: 'contents', contentVisibility: 'hidden' } as CSSProperties,
+                  },
+                  'Contents ref label',
+                ),
+                h(
+                  Field,
+                  { id: 'cv-override-field', error: 'CV override fallback' },
+                  h(FieldLabel, null, 'CV override field'),
+                  h(FieldControl, null, h(Input)),
                   h(
-                    'div',
-                    {
-                      className: 'cv-visible-override',
-                      style: { contentVisibility: 'hidden' } as CSSProperties,
-                    },
-                    'Visible override',
+                    FieldError,
+                    { id: 'cv-override-err' },
+                    h(
+                      'div',
+                      {
+                        className: 'cv-visible-override',
+                        style: { contentVisibility: 'hidden' } as CSSProperties,
+                      },
+                      'Visible override',
+                    ),
+                  ),
+                ),
+                h(
+                  Field,
+                  { id: 'only-inline-cv-field' },
+                  h(FieldLabel, null, 'Only inline CV ref field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    { id: 'only-inline-cv-err' },
+                    h('span', { role: 'img', 'aria-labelledby': 'cv-inline-ref-target' }),
+                  ),
+                ),
+                h(
+                  Field,
+                  { id: 'only-contents-cv-field' },
+                  h(FieldLabel, null, 'Only contents CV ref field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    { id: 'only-contents-cv-err' },
+                    h('span', { role: 'img', 'aria-labelledby': 'cv-contents-ref-target' }),
+                  ),
+                ),
+                h(
+                  Field,
+                  { id: 'portal-only-field', error: 'Portal fallback' },
+                  h(FieldLabel, null, 'Portal only field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    { id: 'portal-only-err' },
+                    createPortal(
+                      h('span', { id: 'portaled-child' }, 'Portaled detail'),
+                      portalHost,
+                    ),
+                  ),
+                ),
+                h(
+                  Field,
+                  { id: 'resolved-hidden-field', error: 'Resolved hidden fallback' },
+                  h(FieldLabel, null, 'Resolved hidden field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    { id: 'resolved-hidden-err' },
+                    h(
+                      'span',
+                      { className: 'author-hidden', style: { visibility: 'visible' } },
+                      'Hidden by CSS',
+                    ),
+                  ),
+                ),
+                h(
+                  Field,
+                  { id: 'resolved-block-field', error: 'Resolved block fallback' },
+                  h(FieldLabel, null, 'Resolved block field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    { id: 'resolved-block-err' },
+                    h(
+                      'span',
+                      { className: 'author-displayed', style: { display: 'none' } },
+                      'Visible by CSS',
+                    ),
                   ),
                 ),
               ),
             ),
           );
           assert.equal(getFallbackSiblingText('cv-override-err'), null);
+          assert.equal(
+            wrappedRetryView
+              .getByLabelText('Only inline CV ref field')
+              .getAttribute('aria-invalid'),
+            'true',
+          );
+          assert.equal(
+            wrappedRetryView
+              .getByLabelText('Only inline CV ref field')
+              .getAttribute('aria-describedby'),
+            'only-inline-cv-err',
+          );
+          assert.equal(
+            wrappedRetryView
+              .getByLabelText('Only contents CV ref field')
+              .getAttribute('aria-invalid'),
+            'true',
+          );
+          assert.equal(
+            wrappedRetryView
+              .getByLabelText('Only contents CV ref field')
+              .getAttribute('aria-describedby'),
+            'only-contents-cv-err',
+          );
+          assert.equal(
+            wrappedRetryView.getByLabelText('Portal only field').getAttribute('aria-describedby'),
+            'portal-only-err',
+          );
+          assert.equal(getFallbackSiblingText('portal-only-err'), 'Portal fallback');
+          assert.equal(portalHost.querySelector('#portaled-child')?.textContent, 'Portaled detail');
+          assert.equal(getFallbackSiblingText('resolved-hidden-err'), 'Resolved hidden fallback');
+          assert.equal(getFallbackSiblingText('resolved-block-err'), null);
 
           Object.defineProperty(globalThis, 'CSS', {
             configurable: true,
@@ -3132,6 +3272,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           );
           assert.equal(getFallbackSiblingText('cv-legacy-err'), null);
         } finally {
+          portalHost.remove();
           Object.defineProperty(globalThis, 'CSS', { configurable: true, value: savedCss });
           Object.defineProperty(globalThis, 'getComputedStyle', {
             configurable: true,
