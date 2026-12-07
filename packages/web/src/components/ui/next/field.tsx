@@ -374,27 +374,59 @@ function isSelfInvisible(el: Element): boolean {
 }
 
 function getSlotInlineWrapper(node: Element): Element | null {
-  const slot = node.getAttribute('data-slot');
-  if (slot !== 'field-error' && slot !== 'field-description') return null;
   for (let child = node.firstElementChild; child; child = child.nextElementSibling) {
     if (child.hasAttribute('data-field-inline')) return child;
   }
   return null;
 }
 
-function isMeasurementWrapper(node: Element): boolean {
-  return node.hasAttribute('data-field-inline') || getSlotInlineWrapper(node) !== null;
+function reachesSlotContainer(
+  node: Element,
+  selfSlotContainer: Element,
+  seen: Set<Element> = new Set(),
+): boolean {
+  if (node === selfSlotContainer) return true;
+  if (seen.has(node)) return false;
+  seen.add(node);
+  const doc = node.ownerDocument;
+  if (!doc) return false;
+  const checkTree = (el: Element): boolean => {
+    const labelledBy = el.getAttribute('aria-labelledby')?.trim();
+    if (labelledBy) {
+      for (const token of labelledBy.split(/\s+/)) {
+        if (!token) continue;
+        const nextTarget = doc.getElementById(token);
+        if (!nextTarget) continue;
+        if (reachesSlotContainer(nextTarget, selfSlotContainer, seen)) return true;
+      }
+    }
+    for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
+      if (child === selfSlotContainer || checkTree(child)) return true;
+    }
+    return false;
+  };
+  return checkTree(node);
 }
 
-function isElementHiddenForAccName(el: Element): boolean {
-  if (!isMeasurementWrapper(el) && (isSubtreeCollapsed(el) || isSelfInvisible(el))) {
+function isMeasurementWrapper(node: Element, selfSlotContainer?: Element): boolean {
+  if (node.hasAttribute('data-field-inline')) return true;
+  if (selfSlotContainer === undefined) return false;
+  if (node === selfSlotContainer) return true;
+  return getSlotInlineWrapper(node) !== null && reachesSlotContainer(node, selfSlotContainer);
+}
+
+function isElementHiddenForAccName(el: Element, selfSlotContainer?: Element): boolean {
+  if (
+    !isMeasurementWrapper(el, selfSlotContainer) &&
+    (isSubtreeCollapsed(el) || isSelfInvisible(el))
+  ) {
     return true;
   }
   const canUseComputed = el.isConnected && typeof getComputedStyle === 'function';
   let visibilityOverridden =
     canUseComputed || ('style' in el && (el as HTMLElement).style?.visibility === 'visible');
   for (let anc = el.parentElement; anc; anc = anc.parentElement) {
-    if (isMeasurementWrapper(anc)) continue;
+    if (isMeasurementWrapper(anc, selfSlotContainer)) continue;
     if (isSubtreeCollapsed(anc)) return true;
     if (!visibilityOverridden) {
       const vis = 'style' in anc ? (anc as HTMLElement).style?.visibility : undefined;
@@ -409,9 +441,10 @@ function hasLabelledByTargetContent(
   target: Element,
   visited: Set<Element>,
   includeHiddenSubtree: boolean,
+  selfSlotContainer?: Element,
 ): boolean {
   if (visited.has(target)) return false;
-  if (!includeHiddenSubtree && isElementHiddenForAccName(target)) return false;
+  if (!includeHiddenSubtree && isElementHiddenForAccName(target, selfSlotContainer)) return false;
   visited.add(target);
   if (target.getAttribute('aria-label')?.trim()) return true;
   if (target.localName === 'img' && target.getAttribute('alt')?.trim()) return true;
@@ -419,20 +452,37 @@ function hasLabelledByTargetContent(
     return true;
   }
   const inlineWrapper = getSlotInlineWrapper(target);
+  const ignoreSlotFallback =
+    inlineWrapper !== null &&
+    selfSlotContainer !== undefined &&
+    reachesSlotContainer(target, selfSlotContainer);
   for (let child = target.firstChild; child; child = child.nextSibling) {
-    // Ignore transient fallback nodes rendered outside any slot's `[data-field-inline]` wrapper
-    // so self-referencing or mutually referencing `FieldError` slots cannot oscillate.
-    if (inlineWrapper && child !== inlineWrapper) continue;
+    // Ignore transient fallback siblings only on self or cyclic slots referencing back to
+    // `selfSlotContainer` so independent fallback labels still satisfy external `aria-labelledby`.
+    if (ignoreSlotFallback && child !== inlineWrapper) continue;
     if (child.nodeType === 3) {
       if ((child.textContent?.trim().length ?? 0) > 0) return true;
     } else if (child.nodeType === 1) {
-      if (hasLabelledByTargetContent(child as Element, visited, includeHiddenSubtree)) return true;
+      if (
+        hasLabelledByTargetContent(
+          child as Element,
+          visited,
+          includeHiddenSubtree,
+          selfSlotContainer,
+        )
+      ) {
+        return true;
+      }
     }
   }
   return false;
 }
 
-function hasResolvedAccessibleLabel(el: Element, visited: Set<Element>): boolean {
+function hasResolvedAccessibleLabel(
+  el: Element,
+  visited: Set<Element>,
+  selfSlotContainer?: Element,
+): boolean {
   if (el.getAttribute('aria-label')?.trim()) return true;
   const labelledBy = el.getAttribute('aria-labelledby')?.trim();
   if (!labelledBy || !el.ownerDocument) return false;
@@ -442,7 +492,14 @@ function hasResolvedAccessibleLabel(el: Element, visited: Set<Element>): boolean
     if (!target) continue;
     // Per WAI-ARIA AccName 4.3.1, if the directly referenced target is hidden,
     // its hidden descendants also contribute; if visible, hidden descendants stay excluded.
-    if (hasLabelledByTargetContent(target, visited, isElementHiddenForAccName(target))) {
+    if (
+      hasLabelledByTargetContent(
+        target,
+        visited,
+        isElementHiddenForAccName(target, selfSlotContainer),
+        selfSlotContainer,
+      )
+    ) {
       return true;
     }
   }
@@ -494,6 +551,9 @@ function hasVisibleDomContent(
   root: Node,
   parentInvisible = false,
   visited: Set<Element> = new Set(),
+  selfSlotContainer: Element | undefined = root.nodeType === 1
+    ? ((root as Element).parentElement ?? undefined)
+    : undefined,
 ): boolean {
   const selfEl = root.nodeType === 1 ? (root as Element) : null;
   const currentInvisible = selfEl ? isSelfInvisible(selfEl) : parentInvisible;
@@ -506,13 +566,13 @@ function hasVisibleDomContent(
       const childInvisible = isSelfInvisible(el);
       if (
         !childInvisible &&
-        (hasResolvedAccessibleLabel(el, visited) ||
+        (hasResolvedAccessibleLabel(el, visited, selfSlotContainer) ||
           (el.localName === 'svg' && Boolean(el.querySelector('title')?.textContent?.trim())) ||
           (el.localName === 'img' && Boolean(el.getAttribute('alt')?.trim())))
       ) {
         return true;
       }
-      if (hasVisibleDomContent(el, childInvisible, visited)) return true;
+      if (hasVisibleDomContent(el, childInvisible, visited, selfSlotContainer)) return true;
     }
   }
   return false;
@@ -884,7 +944,7 @@ function isBuiltInIteratorObject(iterator: unknown): boolean {
   // Cross-realm (iframe / node:vm) built-in iterators inherit `%IteratorPrototype%`
   // from their own realm, exposing a data `[Symbol.iterator]` property on the prototype chain.
   let proto: object | null = Object.getPrototypeOf(iterator);
-  for (let depth = 0; depth < 3 && proto !== null; depth++) {
+  while (proto !== null && Object.getPrototypeOf(proto) !== null) {
     const desc = Object.getOwnPropertyDescriptor(proto, Symbol.iterator);
     if (
       desc &&
@@ -901,8 +961,18 @@ function isBuiltInIteratorObject(iterator: unknown): boolean {
 
 function isRepeatableCollection(value: object): boolean {
   if (value instanceof Set || value instanceof Map) return true;
-  const tag = Object.prototype.toString.call(value);
-  return tag === '[object Set]' || tag === '[object Map]';
+  try {
+    Set.prototype.has.call(value, undefined);
+    return true;
+  } catch {
+    // Not a Set internal-slot instance.
+  }
+  try {
+    Map.prototype.has.call(value, undefined);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function recordIterablePass(

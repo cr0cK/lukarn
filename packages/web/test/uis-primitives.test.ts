@@ -1919,6 +1919,97 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       assert.equal(vmAcqCalls, 1);
       assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Cross-realm VM error');
 
+      // Deep cross-realm Iterator subclass (>3 prototype hops) and `[Symbol.toStringTag]: 'Set'`
+      // self-iterator stay cached across Suspense retry, while cross-realm Set with spoofed tag
+      // re-evaluates empty when cleared mid-Suspense.
+      const deepVmCursor = runInNewContext(
+        '(function () { class A extends Iterator {} class B extends A {} class C extends B {} class D extends C { constructor() { super(); this._inner = ["Deep VM error"].values(); } next() { return this._inner.next(); } } return new D(); })()',
+      ) as Iterator<string>;
+      let deepAcq = 0;
+      const deepVmIterable = {
+        [Symbol.iterator]() {
+          deepAcq += 1;
+          if (deepAcq > 1) throw new Error('Deep VM cursor acquired twice');
+          return deepVmCursor;
+        },
+      };
+      let spoofSetCalls = 0;
+      let spoofSetEmitted = false;
+      const spoofedSetSelfIter = {
+        [Symbol.toStringTag]: 'Set',
+        [Symbol.iterator]() {
+          spoofSetCalls += 1;
+          if (spoofSetCalls > 1) throw new Error('Tag-spoofed self-iterator acquired twice');
+          return this;
+        },
+        next(): IteratorResult<string> {
+          if (spoofSetEmitted) return { done: true, value: undefined };
+          spoofSetEmitted = true;
+          return { done: false, value: 'Spoof-tag self error' };
+        },
+      };
+      const vmSet = runInNewContext(
+        'Object.defineProperty(new Set(["VM Set error"]), Symbol.toStringTag, { value: "CustomTag" })',
+      ) as Set<string>;
+      let resolveVmSetRetry!: () => void;
+      let vmSetReady = false;
+      const vmSetPromise = new Promise<void>((resolve) => {
+        resolveVmSetRetry = resolve;
+      });
+      const VmSetSuspender = (): null => {
+        if (!vmSetReady) throw vmSetPromise;
+        return null;
+      };
+      let setVmSetState!: (next: { susp: boolean; active: boolean }) => void;
+      const VmSetHarness = () => {
+        const [{ susp, active }, setState] = useState({ susp: false, active: false });
+        setVmSetState = setState;
+        return h(
+          'div',
+          null,
+          h(
+            Field,
+            { id: 'vm-deep-field' },
+            h(FieldLabel, null, 'VM deep'),
+            h(FieldControl, null, h(Input)),
+            h(
+              FieldError,
+              null,
+              ...(active ? [deepVmIterable, ' + ', spoofedSetSelfIter] : ['Idle']),
+            ),
+          ),
+          h(
+            Field,
+            { id: 'vm-set-field' },
+            h(FieldLabel, null, 'VM set'),
+            h(FieldControl, null, h(Input)),
+            h(FieldError, null, active ? vmSet : 'Idle set'),
+          ),
+          susp ? h(VmSetSuspender) : null,
+        );
+      };
+      wrappedRetryView.rerender(
+        wrapTree(h(Suspense, { fallback: h('div', null, 'Busy deep vm') }, h(VmSetHarness))),
+      );
+      await act(async () => {
+        startTransition(() => {
+          setVmSetState({ susp: true, active: true });
+        });
+      });
+      vmSet.clear();
+      vmSetReady = true;
+      await act(async () => {
+        resolveVmSetRetry();
+        await vmSetPromise;
+      });
+      assert.equal(deepAcq, 1);
+      assert.equal(spoofSetCalls, 1);
+      assert.equal(
+        document.getElementById('vm-deep-field-error')?.textContent,
+        'Deep VM error + Spoof-tag self error',
+      );
+      assert.equal(document.getElementById('vm-set-field-error')?.outerHTML ?? null, null);
+
       // Sibling empty FieldError / FieldDescription slots must not wipe visible sibling registrations,
       // and block children (such as `<div>`) must switch outer tag from `<p>` to `<div>`.
       wrappedRetryView.rerender(
@@ -2306,12 +2397,29 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   h(FieldControl, null, h(Input)),
                   h(
                     FieldError,
-                    { id: 'mutual-slot-a' },
+                    { id: 'mutual-slot-a', ['data-slot' as string]: 'custom-error' } as Record<
+                      string,
+                      unknown
+                    >,
                     h('span', { role: 'img', 'aria-labelledby': 'mutual-slot-b' }),
                   ),
                   h(
                     FieldError,
-                    { id: 'mutual-slot-b' },
+                    { id: 'mutual-slot-b', ['data-slot' as string]: 'custom-error' } as Record<
+                      string,
+                      unknown
+                    >,
+                    h('span', { role: 'img', 'aria-labelledby': 'mutual-slot-a' }),
+                  ),
+                ),
+                h(
+                  Field,
+                  { id: 'independent-desc-field' },
+                  h(FieldLabel, null, 'Independent desc field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldDescription,
+                    { id: 'independent-desc' },
                     h('span', { role: 'img', 'aria-labelledby': 'mutual-slot-a' }),
                   ),
                 ),
@@ -2333,6 +2441,12 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           );
           assert.equal(document.getElementById('mutual-slot-a')?.textContent, 'Mutual fallback');
           assert.equal(document.getElementById('mutual-slot-b')?.textContent, 'Mutual fallback');
+          assert.equal(
+            wrappedRetryView
+              .getByLabelText('Independent desc field')
+              .getAttribute('aria-describedby'),
+            'independent-desc',
+          );
           assert.equal(document.getElementById('move-ext-field-error')?.textContent, '');
           await act(async () => {
             const movedSection = document.createElement('section');
