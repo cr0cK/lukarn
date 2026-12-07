@@ -156,6 +156,7 @@ if (!dom.window.Element.prototype.releasePointerCapture) {
 const { act, cleanup, fireEvent, render } = await import('@testing-library/react');
 const { LocaleProvider } = await import('../src/lib/i18n');
 const { setActiveLocale } = await import('../src/lib/i18n/locale');
+const { fr } = await import('../src/lib/i18n/messages-fr');
 const {
   AccountMenu,
   Button,
@@ -325,10 +326,11 @@ describe('UIS-P2 ConfirmDialog / AlertDialog', () => {
     const dialog = document.querySelector('[role="alertdialog"]')!;
     assert.ok(dialog);
 
-    // Clicking Confirm prevents auto-close and enters pending lock.
+    // Focus Confirm, click it so pending locks both buttons -> focus trap must stay inside dialog.
     const confirmBtn = Array.from(dialog.querySelectorAll('button')).find((btn) =>
       btn.textContent?.includes('Delete'),
     )!;
+    confirmBtn.focus();
     fireEvent.click(confirmBtn);
     assert.ok(document.querySelector('[role="alertdialog"]'), 'Must stay open while pending');
 
@@ -338,6 +340,16 @@ describe('UIS-P2 ConfirmDialog / AlertDialog', () => {
     assert.equal(cancelPending.disabled, true);
     assert.equal(confirmBtn.disabled, true);
     assert.equal(confirmBtn.getAttribute('aria-busy'), 'true');
+
+    const pendingOutsideBtn = document.createElement('button');
+    pendingOutsideBtn.textContent = 'Outside pending';
+    document.body.appendChild(pendingOutsideBtn);
+    pendingOutsideBtn.focus();
+    assert.ok(
+      dialog.contains(document.activeElement),
+      'ConfirmDialog must keep focus trapped inside dialog when transition to pending disables buttons',
+    );
+    pendingOutsideBtn.remove();
 
     // Escape is locked while pending.
     fireEvent.keyDown(dialog, { key: 'Escape', bubbles: true });
@@ -601,6 +613,20 @@ describe('UIS-P2 SettingRow', () => {
           children: h(Input, { 'aria-label': 'Webhook' }),
         }),
         h(SettingRow, {
+          title: 'Interval',
+          value: '60',
+          defaultOpen: true,
+          phoneOnly: false,
+          children: h(Input, { 'aria-label': 'Interval' }),
+        }),
+        h(SettingRow, {
+          title: 'Token',
+          value: 'secret',
+          autoFocus: true,
+          phoneOnly: false,
+          children: h(Input, { 'aria-label': 'Token' }),
+        }),
+        h(SettingRow, {
           title: 'Email',
           value: 'a@b.c',
           phoneOnly: false,
@@ -610,10 +636,12 @@ describe('UIS-P2 SettingRow', () => {
     );
 
     const triggers = document.querySelectorAll('button[aria-expanded]');
-    assert.equal(triggers.length, 2);
+    assert.equal(triggers.length, 4);
     assert.equal(triggers[0]?.getAttribute('aria-expanded'), 'true');
     assert.match(triggers[0]?.textContent ?? '', /Not set/);
-    assert.equal(triggers[1]?.getAttribute('aria-expanded'), 'false');
+    assert.equal(triggers[1]?.getAttribute('aria-expanded'), 'true');
+    assert.equal(triggers[2]?.getAttribute('aria-expanded'), 'true');
+    assert.equal(triggers[3]?.getAttribute('aria-expanded'), 'false');
   });
 });
 
@@ -811,7 +839,7 @@ describe('UIS-P2 AccountMenu', () => {
     assert.ok(document.activeElement === changelogLink);
   });
 
-  it('renders gesture Sheet with initial menu focus, arrow navigation, and clears state across md round trip', () => {
+  it('renders gesture Sheet with initial menu focus, arrow navigation, and clears state across md round trip', async () => {
     mountAccountMenu(true);
     const trigger = document.querySelector('button[aria-label="Account"]')!;
     assert.ok(trigger);
@@ -847,6 +875,28 @@ describe('UIS-P2 AccountMenu', () => {
       document.activeElement === trigger,
       'Closing phone AccountMenu with Escape must restore focus to trigger',
     );
+
+    // Selecting Sign out when logout fails (HTTP 500) must close sheet and restore focus to trigger.
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response('{}', { status: 500 });
+    try {
+      fireEvent.click(trigger);
+      const signOutBtn = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ).find((el) => el.textContent?.includes('Sign out'))!;
+      assert.ok(signOutBtn);
+      fireEvent.click(signOutBtn);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+      assert.equal(document.querySelector('[role="dialog"][aria-label="Account"]') === null, true);
+      assert.ok(
+        document.activeElement === trigger,
+        'Selecting phone menu action must restore focus to trigger instead of dropping to body',
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
 
     // Reopen, then cross to desktop and back: must not reopen the phone sheet.
     fireEvent.click(trigger);
@@ -1148,6 +1198,45 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
     assert.equal(document.querySelector('[data-slot="responsive-dialog"]') === null, true);
 
+    // No-op portal change on A (omitted -> null) must keep B topmost.
+    toast.dismiss();
+    let noopOpenA = true;
+    let noopOpenB = true;
+    const renderNoopPortalDialogs = (containerA?: HTMLElement | null) =>
+      view.rerender(
+        h(
+          Providers,
+          null,
+          h(ResponsiveDialog, {
+            open: noopOpenA,
+            title: 'Noop Dialog A',
+            portalContainer: containerA,
+            onClose: () => {
+              noopOpenA = false;
+            },
+            children: h('div', null, 'A'),
+          }),
+          h(ResponsiveDialog, {
+            open: noopOpenB,
+            title: 'Noop Dialog B',
+            onClose: () => {
+              noopOpenB = false;
+            },
+            children: h('div', null, 'B'),
+          }),
+          h(Toaster),
+        ),
+      );
+
+    renderNoopPortalDialogs(undefined);
+    renderNoopPortalDialogs(null);
+    act(() => {
+      toast.success('Active');
+    });
+    fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
+    assert.equal(noopOpenB, false, 'Topmost Dialog B closes when A has no-op portal change');
+    assert.equal(noopOpenA, true, 'Dialog A must remain open below Dialog B');
+
     // Reorder test: Dialog A mounted before Dialog B, then A moves to portalB -> A becomes topmost.
     toast.dismiss();
     let openA = true;
@@ -1255,18 +1344,40 @@ describe('UIS-P2 Toaster and toast', () => {
     const assertiveAnnouncer = await waitForAnnouncer('assertive', /Save failed/);
     assert.match(assertiveAnnouncer.textContent ?? '', /Try again later\./);
 
-    // Switch to French locale on a fresh LocaleProvider and verify localized labels.
-    toast.dismiss();
-    cleanup();
-    setActiveLocale('fr');
-    render(h(Providers, null, h(Toaster)));
-    act(() => {
-      toast.success('Enregistré');
-    });
-    const frRegion = document.querySelector('[role="region"][aria-label]')!;
-    assert.match(frRegion.getAttribute('aria-label') ?? '', /Notifications \(touche F8\)/);
-    await waitForAnnouncer('polite', /Notification.*Enregistré/);
-    assert.ok(document.querySelector('button[aria-label="Fermer"]') !== null);
+    // Dismissing the last toast via keyboard after F8 must restore focus to previous page control.
+    const toastCloseBtn = document.querySelector<HTMLButtonElement>(
+      '[data-slot="toast"] button[aria-label="Close"]',
+    )!;
+    assert.ok(toastCloseBtn);
+    focusBtn.focus();
+    fireEvent.keyDown(document, { key: 'F8', code: 'F8', bubbles: true });
+    toastCloseBtn.focus();
+    fireEvent.click(toastCloseBtn);
+    assert.equal(document.querySelector('[data-slot="toast"]') === null, true);
+    assert.ok(
+      document.activeElement === focusBtn,
+      'Closing the last toast from viewport must restore focus to prior page control',
+    );
+
+    // Switch to French locale on a fresh LocaleProvider and verify localized labels
+    // (temporarily override providerLabel to ensure ToastPrimitive.Provider reads it).
+    const originalProviderLabel = fr['toast.providerLabel'];
+    (fr as { 'toast.providerLabel': string })['toast.providerLabel'] = 'Avis';
+    try {
+      toast.dismiss();
+      cleanup();
+      setActiveLocale('fr');
+      render(h(Providers, null, h(Toaster)));
+      act(() => {
+        toast.success('Enregistré');
+      });
+      const frRegion = document.querySelector('[role="region"][aria-label]')!;
+      assert.match(frRegion.getAttribute('aria-label') ?? '', /Notifications \(touche F8\)/);
+      await waitForAnnouncer('polite', /Avis.*Enregistré/);
+      assert.ok(document.querySelector('button[aria-label="Fermer"]') !== null);
+    } finally {
+      (fr as { 'toast.providerLabel': string })['toast.providerLabel'] = originalProviderLabel;
+    }
   });
 });
 

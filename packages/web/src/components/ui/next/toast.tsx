@@ -1,6 +1,6 @@
 import * as ToastPrimitive from '@radix-ui/react-toast';
 import { AlertCircle, CheckCircle2, X } from 'lucide-react';
-import { type ReactElement, useSyncExternalStore } from 'react';
+import { type ReactElement, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
 import { dispatchEscapeToTopOverlay, stopOverlayKeyPropagation } from './overlay-keys';
@@ -99,6 +99,55 @@ export const toast = Object.assign(pushToast, {
 export function Toaster(): ReactElement {
   const t = useT();
   const items = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const viewportRef = useRef<HTMLOListElement>(null);
+  const lastExternalFocusRef = useRef<HTMLElement | null>(null);
+  const shouldRestoreFocusRef = useRef(false);
+
+  useEffect(() => {
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      !viewportRef.current?.contains(active)
+    ) {
+      lastExternalFocusRef.current = active;
+    }
+
+    const onFocusIn = (event: FocusEvent): void => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const viewport = viewportRef.current;
+      if (viewport && (viewport === target || viewport.contains(target))) {
+        const related = event.relatedTarget;
+        if (
+          related instanceof HTMLElement &&
+          related !== document.body &&
+          related !== document.documentElement &&
+          !viewport.contains(related)
+        ) {
+          lastExternalFocusRef.current = related;
+        }
+        return;
+      }
+      if (target !== document.body && target !== document.documentElement) {
+        lastExternalFocusRef.current = target;
+      }
+    };
+
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!shouldRestoreFocusRef.current) return;
+    shouldRestoreFocusRef.current = false;
+    if (items.length > 0) return;
+    const target = lastExternalFocusRef.current;
+    if (target && target.isConnected) {
+      target.focus();
+    }
+  }, [items.length]);
 
   return (
     <ToastPrimitive.Provider
@@ -115,7 +164,18 @@ export function Toaster(): ReactElement {
           // Radix's single built-in announcer handles live-region speech once.
           type={item.tone === 'error' ? 'foreground' : 'background'}
           onOpenChange={(open) => {
-            if (!open) dismissToast(item.id);
+            if (!open) {
+              const viewport = viewportRef.current;
+              const active = document.activeElement;
+              if (
+                viewport &&
+                active instanceof HTMLElement &&
+                (viewport === active || viewport.contains(active))
+              ) {
+                shouldRestoreFocusRef.current = true;
+              }
+              dismissToast(item.id);
+            }
           }}
           onEscapeKeyDown={(event) => {
             // Delegate Escape to an active overlay only when one is open; otherwise
@@ -162,6 +222,7 @@ export function Toaster(): ReactElement {
       ))}
 
       <ToastPrimitive.Viewport
+        ref={viewportRef}
         hotkey={items.length > 0 ? ['F8'] : []}
         label={items.length > 0 ? t('toast.viewportLabel') : t('toast.providerLabel')}
         className="pointer-events-none fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-50 flex max-h-screen flex-col gap-2 outline-none md:inset-x-auto md:right-6 md:bottom-6 md:w-96"

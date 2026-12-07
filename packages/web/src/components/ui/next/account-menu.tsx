@@ -307,6 +307,7 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
                     onClick={() => {
                       closingSheetRef.current = true;
                       setSheetOpen(false);
+                      triggerRef.current?.focus();
                       entry.onSelect();
                     }}
                     className="flex min-h-12 w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-tint focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"

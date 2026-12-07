@@ -105,6 +105,9 @@ export function useRegisterOverlayEscape(
 ): void {
   const overlay = useOverlayClose();
   const isEnabled = enabled ?? overlay?.open ?? true;
+  // Normalize omitted/null/document.body portal targets to one stable identity
+  // so no-op portal prop changes (`undefined` <-> `null`) never reorder the stack.
+  const resolvedLayerKey = layerKey ?? (typeof document !== 'undefined' ? document.body : null);
   const onEscapeRef = useRef(onEscape);
   useLayoutEffect(() => {
     onEscapeRef.current = onEscape;
@@ -123,7 +126,7 @@ export function useRegisterOverlayEscape(
         activeOverlays.splice(index, 1);
       }
     };
-  }, [isEnabled, layerKey]);
+  }, [isEnabled, resolvedLayerKey]);
 }
 
 /**

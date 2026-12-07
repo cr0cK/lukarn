@@ -1,5 +1,5 @@
 import { Loader2 } from 'lucide-react';
-import { type ReactElement, type ReactNode, useRef } from 'react';
+import { type ReactElement, type ReactNode, useLayoutEffect, useRef } from 'react';
 import { useT } from '@/lib/i18n';
 import {
   AlertDialog,
@@ -66,6 +66,24 @@ export function ConfirmDialog({
   const cancelRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const restoreOpenerFocus = useRestoreOpenerFocus(open);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const content = contentRef.current;
+    if (!content) return;
+    const active = document.activeElement;
+    if (pending) {
+      const isDisabledControl =
+        active instanceof HTMLElement &&
+        'disabled' in active &&
+        Boolean((active as HTMLButtonElement).disabled);
+      if (!(active instanceof HTMLElement) || !content.contains(active) || isDisabledControl) {
+        content.focus();
+      }
+    } else if (active === content && cancelRef.current && !cancelRef.current.disabled) {
+      cancelRef.current.focus();
+    }
+  }, [open, pending]);
 
   const handleOpenChange = (nextOpen: boolean): void => {
     if (pending && !nextOpen) return;
