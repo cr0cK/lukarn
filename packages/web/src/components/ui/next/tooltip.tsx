@@ -6,16 +6,17 @@ import {
   forwardRef,
   type ReactElement,
   useContext,
-  useEffect,
   useLayoutEffect,
 } from 'react';
 import { cn } from '@/lib/cn';
 import {
   dispatchEscapeToTopOverlay,
+  registerTooltipPortalHost,
   stopOverlayKeyPropagation,
-  syncTooltipStackZIndex,
+  unregisterTooltipPortalHost,
   useMergedRef,
   useOverlayContentRef,
+  useOverlayParentId,
   useStablePortalHost,
 } from './overlay-keys';
 
@@ -76,6 +77,7 @@ export const TooltipContent = forwardRef<
   { className, sideOffset = 6, portalContainer, onEscapeKeyDown, ...props },
   ref,
 ): ReactElement {
+  const parentOverlayId = useOverlayParentId();
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
   const { host: portalHost, bridge: portalBridge } = useStablePortalHost(
@@ -84,17 +86,12 @@ export const TooltipContent = forwardRef<
   );
 
   useLayoutEffect(() => {
-    if (!contentEl) return;
-    syncTooltipStackZIndex();
+    if (!contentEl || !portalHost) return;
+    registerTooltipPortalHost(portalHost, parentOverlayId);
     return () => {
-      syncTooltipStackZIndex();
+      unregisterTooltipPortalHost(portalHost);
     };
-  }, [contentEl]);
-
-  useEffect(() => {
-    if (!contentEl) return;
-    syncTooltipStackZIndex();
-  }, [contentEl]);
+  }, [contentEl, portalHost, parentOverlayId]);
 
   return (
     <>

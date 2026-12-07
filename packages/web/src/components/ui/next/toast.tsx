@@ -3,7 +3,11 @@ import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { type ReactElement, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
-import { dispatchEscapeToTopOverlay, stopOverlayKeyPropagation } from './overlay-keys';
+import {
+  dispatchEscapeToTopOverlay,
+  stopOverlayKeyPropagation,
+  useHasActiveModal,
+} from './overlay-keys';
 
 /** Semantic notification severity supported by `toast`. */
 export type ToastTone = 'success' | 'error';
@@ -108,6 +112,7 @@ export const toast = Object.assign(pushToast, {
 export function Toaster(): ReactElement {
   const t = useT();
   const items = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const hasActiveModal = useHasActiveModal();
   const viewportRef = useRef<HTMLOListElement>(null);
   const lastExternalFocusRef = useRef<HTMLElement | null>(null);
   const focusRecoveryRef = useRef<'external' | 'viewport' | null>(null);
@@ -269,8 +274,10 @@ export function Toaster(): ReactElement {
       <ToastPrimitive.Viewport
         ref={viewportRef}
         data-slot="toast-viewport"
-        hotkey={items.length > 0 ? ['F8'] : []}
-        label={items.length > 0 ? t('toast.viewportLabel') : t('toast.providerLabel')}
+        hotkey={items.length > 0 && !hasActiveModal ? ['F8'] : []}
+        label={
+          items.length > 0 && !hasActiveModal ? t('toast.viewportLabel') : t('toast.providerLabel')
+        }
         className="pointer-events-none fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-50 flex max-h-screen flex-col gap-2 outline-none md:inset-x-auto md:right-6 md:bottom-6 md:w-96"
       />
     </ToastPrimitive.Provider>

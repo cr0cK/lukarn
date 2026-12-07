@@ -3376,17 +3376,82 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     const stackedDialogs = Array.from(
       document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
     );
-    const stackedAlpha = stackedDialogs.find((el) => el.textContent?.includes('Dialog Alpha'))!;
-    const stackedBeta = stackedDialogs.find((el) => el.textContent?.includes('Dialog Beta'))!;
+    const stackedAlphaHost = stackedDialogs
+      .find((el) => el.textContent?.includes('Dialog Alpha'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    const stackedBetaHost = stackedDialogs
+      .find((el) => el.textContent?.includes('Dialog Beta'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.ok(stackedAlphaHost && stackedBetaHost);
     assert.ok(
-      Number(stackedBeta.style.zIndex || '50') > 60 &&
-        Number(stackedBeta.style.zIndex || '50') > Number(stackedAlpha.style.zIndex || '50'),
+      Number(stackedBetaHost.style.zIndex || '50') > 60 &&
+        Number(stackedBetaHost.style.zIndex || '50') >
+          Number(stackedAlphaHost.style.zIndex || '50'),
       'Foreground Dialog B must outrank background Dialog A even inside a z-index: 60 late host',
+    );
+    lateHostA2.style.zIndex = '100';
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.ok(
+      Number(stackedBetaHost.style.zIndex || '50') > 100,
+      'Raising background Dialog A custom host dynamically to 100 must keep foreground B on top',
     );
     cleanup();
     hostA1.remove();
     hostA2.remove();
     lateHostA2.remove();
+
+    // When foreground B sits inside a lower stacking context (z-index: 40) than A (z-index: 60),
+    // background A portal host is hidden while occluded by B and revealed again on B close.
+    const trappedFgHost = document.createElement('div');
+    trappedFgHost.style.position = 'relative';
+    trappedFgHost.style.zIndex = '40';
+    const highBgHost = document.createElement('div');
+    highBgHost.style.position = 'relative';
+    highBgHost.style.zIndex = '60';
+    document.body.append(trappedFgHost, highBgHost);
+
+    function TrappedStackHarness({ showB }: { showB: boolean }): ReactElement {
+      return h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: highBgHost },
+            h(DialogTitle, null, 'Trapped A'),
+            h(Button, null, 'Alpha'),
+          ),
+        ),
+        showB
+          ? h(
+              Dialog,
+              { open: true },
+              h(
+                DialogContent,
+                { portalContainer: trappedFgHost },
+                h(DialogTitle, null, 'Trapped B'),
+                h(Button, null, 'Beta'),
+              ),
+            )
+          : null,
+      );
+    }
+    const trappedView = render(h(TrappedStackHarness, { showB: true }));
+    const trappedAlphaHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Trapped A'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.equal(trappedAlphaHost?.style.visibility, 'hidden');
+    trappedView.rerender(h(TrappedStackHarness, { showB: false }));
+    assert.equal(trappedAlphaHost?.style.visibility, '');
+    cleanup();
+    trappedFgHost.remove();
+    highBgHost.remove();
 
     // Closing modal inside nonmodal Popover cleans/monitors app-owned aria-hidden while Popover stays open.
     const appHiddenOutside = document.createElement('section');
@@ -3574,9 +3639,19 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     statusFirstFallback.remove();
     regionFirstFallback.remove();
 
-    // Tooltip inside foreground Dialog B paints above Dialog B when stacked over Dialog A,
-    // and caller-supplied inline z-index on DialogContent survives stacking.
-    function StackedTooltipHarness({ showSecond }: { showSecond: boolean }): ReactElement {
+    // Background tooltip inside Dialog A stays below foreground Dialog B,
+    // tooltip Popper wrapper retains base z-index: 50 after B closes,
+    // and caller dynamic inline zIndex (80 -> 123) on DialogContent survives stacking.
+    const stackCss = document.createElement('style');
+    stackCss.textContent = '.z-50 { z-index: 50; }';
+    document.head.appendChild(stackCss);
+    function StackedTooltipHarness({
+      showSecond,
+      baseZ,
+    }: {
+      showSecond: boolean;
+      baseZ: number;
+    }): ReactElement {
       return h(
         Providers,
         null,
@@ -3585,9 +3660,14 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
           { open: true },
           h(
             DialogContent,
-            { style: { zIndex: 80 } },
+            { style: { zIndex: baseZ } },
             h(DialogTitle, null, 'Styled Base Modal'),
-            h(Button, null, 'Base'),
+            h(
+              Tooltip,
+              { open: true },
+              h(TooltipTrigger, { asChild: true }, h(Button, null, 'BaseTipTrigger')),
+              h(TooltipContent, null, 'Background tip'),
+            ),
           ),
         ),
         showSecond
@@ -3609,37 +3689,52 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
           : null,
       );
     }
-    const tipStackView = render(h(StackedTooltipHarness, { showSecond: true }));
-    const tipPortalHost = document
-      .querySelector('[data-slot="tooltip-content"]')
+    const tipStackView = render(h(StackedTooltipHarness, { showSecond: true, baseZ: 80 }));
+    const tipHosts = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
+    );
+    const bgTipHost = tipHosts
+      .find((el) => el.textContent?.includes('Background tip'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    const fgTipHost = tipHosts
+      .find((el) => el.textContent?.includes('Foreground tip'))
       ?.closest<HTMLElement>('[data-uis-portal-host]');
     const fgModalHost = Array.from(
       document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
     )
       .find((el) => el.textContent?.includes('Foreground Modal'))
       ?.closest<HTMLElement>('[data-uis-portal-host]');
-    assert.ok(tipPortalHost && fgModalHost);
+    assert.ok(bgTipHost && fgTipHost && fgModalHost);
     assert.ok(
-      Number(tipPortalHost.style.zIndex || '0') > Number(fgModalHost.style.zIndex || '50'),
+      Number(fgTipHost.style.zIndex || '0') > Number(fgModalHost.style.zIndex || '50'),
       'Tooltip inside foreground Dialog B must paint above Dialog B scrim/content',
     );
-    tipStackView.rerender(h(StackedTooltipHarness, { showSecond: false }));
+    assert.ok(
+      Number(bgTipHost.style.zIndex || '50') < Number(fgModalHost.style.zIndex || '50'),
+      'Tooltip inside covered Dialog A must stay below foreground Dialog B',
+    );
+    tipStackView.rerender(h(StackedTooltipHarness, { showSecond: true, baseZ: 123 }));
+    tipStackView.rerender(h(StackedTooltipHarness, { showSecond: false, baseZ: 123 }));
     const restoredStyledModal = document.querySelector<HTMLElement>(
       '[data-slot="dialog-content"]',
     )!;
     assert.equal(
       restoredStyledModal.style.zIndex,
-      '80',
-      'Caller-supplied inline zIndex on DialogContent must be preserved after stacked dialog closes',
+      '123',
+      'Updated caller inline zIndex (80 -> 123) on DialogContent must be preserved after stacked dialog closes',
+    );
+    const remainingTipWrapper = document
+      .querySelector('[data-slot="tooltip-content"]')
+      ?.closest<HTMLElement>('[data-radix-popper-content-wrapper]');
+    assert.equal(
+      remainingTipWrapper?.style.zIndex,
+      '50',
+      'Surviving tooltip Popper wrapper must return to base z-index: 50 after stacked dialog closes',
     );
     cleanup();
+    stackCss.remove();
 
-    // Delayed DialogContent mounting after observer flush must not restore stale cleared aria-hidden.
-    const delayedSection = document.createElement('section');
-    delayedSection.setAttribute('aria-hidden', 'true');
-    delayedSection.textContent = 'Delayed clear section';
-    document.body.appendChild(delayedSection);
-
+    // Canceled dialog root that never renders content must release any app-owned aria-hidden snapshot.
     function DelayedDialogHarness({
       open,
       mountContent,
@@ -3659,6 +3754,34 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
         ),
       );
     }
+
+    const canceledSection = document.createElement('section');
+    canceledSection.setAttribute('aria-hidden', 'true');
+    canceledSection.textContent = 'Canceled snapshot check';
+    document.body.appendChild(canceledSection);
+
+    const canceledView = render(h(DelayedDialogHarness, { open: true, mountContent: false }));
+    canceledView.rerender(h(DelayedDialogHarness, { open: false, mountContent: false }));
+    canceledSection.removeAttribute('aria-hidden');
+    canceledView.rerender(h(DelayedDialogHarness, { open: true, mountContent: true }));
+    canceledView.rerender(h(DelayedDialogHarness, { open: false, mountContent: false }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(
+      canceledSection.getAttribute('aria-hidden'),
+      null,
+      'Canceled Dialog root must not leave stale aria-hidden snapshot for subsequent dialogs',
+    );
+    cleanup();
+    canceledSection.remove();
+
+    // Delayed DialogContent mounting after observer flush must not restore stale cleared aria-hidden.
+    const delayedSection = document.createElement('section');
+    delayedSection.setAttribute('aria-hidden', 'true');
+    delayedSection.textContent = 'Delayed clear section';
+    document.body.appendChild(delayedSection);
+
     const delayedView = render(h(DelayedDialogHarness, { open: true, mountContent: false }));
     delayedSection.removeAttribute('aria-hidden');
     await act(async () => {
@@ -3676,6 +3799,41 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     );
     cleanup();
     delayedSection.remove();
+
+    // Toaster does not advertise (F8) shortcut while an active modal traps focus, and restores it when closed.
+    function ModalToastF8Harness({ modalOpen }: { modalOpen: boolean }): ReactElement {
+      return h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: modalOpen },
+          h(DialogContent, null, h(DialogTitle, null, 'Modal Guard'), h(Button, null, 'Close')),
+        ),
+        h(Toaster),
+      );
+    }
+    const f8View = render(h(ModalToastF8Harness, { modalOpen: true }));
+    act(() => {
+      toast.success('Background notice');
+    });
+    const toastRegionDuringModal = document
+      .querySelector('[data-slot="toast-viewport"]')
+      ?.closest('[role="region"]');
+    assert.ok(toastRegionDuringModal);
+    assert.equal(
+      (toastRegionDuringModal.getAttribute('aria-label') ?? '').includes('F8'),
+      false,
+      'Toast region must not advertise F8 while modal dialog blocks shortcut',
+    );
+    f8View.rerender(h(ModalToastF8Harness, { modalOpen: false }));
+    assert.match(
+      toastRegionDuringModal.getAttribute('aria-label') ?? '',
+      /F8/,
+      'Toast region restores F8 shortcut label once modal closes',
+    );
+    toast.dismiss();
+    cleanup();
   });
 });
 

@@ -63,183 +63,256 @@ const activeModalRoots: Array<{
 const managedHiddenEls = new Set<Element>();
 const managedRevealedEls = new Set<Element>();
 const appOwnedAriaHiddenEls = new Set<Element>();
-interface StackedZIndexState {
-  original: string;
-  desired?: string;
-  observer?: MutationObserver;
-}
-
 const managedHostObservers: MutationObserver[] = [];
+const stackingObservers: MutationObserver[] = [];
+const managedPortalHosts = new Set<HTMLElement>();
+const tooltipPortalMap = new Map<HTMLElement, symbol | null>();
 const visibilitySubscribers = new Set<() => void>();
-const stackedZIndexTargets = new WeakMap<HTMLElement, StackedZIndexState>();
+const originalToastViewportZIndex = new WeakMap<HTMLElement, string>();
 let preEffectAriaObserver: MutationObserver | null = null;
 let modalFocusTrapListener: ((event: FocusEvent) => void) | null = null;
 let lastModalFocusTarget: HTMLElement | null = null;
 let restoringModalFocus = false;
 
-function setStackedZIndex(
-  target: HTMLElement | null,
-  zIndex: string | null,
-  fallbackIfUnset?: string,
-): void {
-  if (!target) return;
-  const existing = stackedZIndexTargets.get(target);
+function setToastViewportZIndex(viewport: HTMLElement, zIndex: string | null): void {
   if (zIndex === null) {
-    if (!existing) return;
-    existing.desired = undefined;
-    existing.observer?.disconnect();
-    stackedZIndexTargets.delete(target);
-    const restored = existing.original || fallbackIfUnset || '';
-    if (restored) {
-      target.style.zIndex = restored;
+    if (!originalToastViewportZIndex.has(viewport)) return;
+    const saved = originalToastViewportZIndex.get(viewport)!;
+    originalToastViewportZIndex.delete(viewport);
+    if (saved) {
+      viewport.style.zIndex = saved;
     } else {
-      target.style.removeProperty('z-index');
+      viewport.style.removeProperty('z-index');
     }
     return;
   }
-
-  const state: StackedZIndexState = existing ?? { original: target.style.zIndex };
-  state.desired = zIndex;
-  if (!state.observer && target.hasAttribute('data-radix-popper-content-wrapper')) {
-    const ObserverCtor =
-      target.ownerDocument.defaultView?.MutationObserver ?? globalThis.MutationObserver;
-    if (typeof ObserverCtor === 'function') {
-      state.observer = new ObserverCtor(() => {
-        if (state.desired && target.style.zIndex !== state.desired) {
-          target.style.zIndex = state.desired;
-        }
-      });
-      state.observer.observe(target, { attributes: true, attributeFilter: ['style'] });
-    }
+  if (!originalToastViewportZIndex.has(viewport)) {
+    originalToastViewportZIndex.set(viewport, viewport.style.zIndex);
   }
-  if (!existing) {
-    stackedZIndexTargets.set(target, state);
-  }
-  target.style.zIndex = zIndex;
+  viewport.style.zIndex = zIndex;
 }
 
-function getEffectiveZIndex(el: HTMLElement): number {
-  const saved = stackedZIndexTargets.get(el)?.original;
-  const raw =
-    saved !== undefined && saved !== '' ? saved : el.style.zIndex || getComputedStyle(el).zIndex;
+function getParsedZIndex(el: HTMLElement): number | null {
+  const raw = el.style.zIndex || getComputedStyle(el).zIndex;
   const parsed = Number.parseInt(raw, 10);
-  return Number.isNaN(parsed) ? 0 : parsed;
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function getPortalAncestorRoot(portalHost: Element | null): Element | null {
+  if (!portalHost) return null;
+  let topCustom: Element | null = null;
+  for (
+    let cur = portalHost.parentElement;
+    cur && cur !== document.body && cur !== document.documentElement;
+    cur = cur.parentElement
+  ) {
+    topCustom = cur;
+  }
+  return topCustom;
+}
+
+function getTrappingCeiling(portalHost: HTMLElement | null): number {
+  if (!portalHost || !portalHost.isConnected) return Infinity;
+  let minCap = Infinity;
+  for (
+    let el = portalHost.parentElement;
+    el && el !== document.body && el !== document.documentElement;
+    el = el.parentElement
+  ) {
+    const z = getParsedZIndex(el);
+    const pos = el.style.position || getComputedStyle(el).position;
+    if (z !== null && (pos !== 'static' || el.style.zIndex !== '')) {
+      minCap = Math.min(minCap, z);
+    }
+  }
+  return minCap;
 }
 
 function getBackgroundCeiling(entry: ActiveOverlayEntry): number {
   const content = entry.contentEl;
   if (!content || !content.isConnected) return 50;
-  let ceiling = getEffectiveZIndex(content);
-  const portalHost = content.closest('[data-uis-portal-host]');
+  let ceiling = getParsedZIndex(content) ?? 0;
+  const portalHost = content.closest<HTMLElement>('[data-uis-portal-host]');
   if (portalHost) {
     for (const overlayEl of portalHost.querySelectorAll<HTMLElement>(
       '[data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"], [data-slot="sheet-overlay"]',
     )) {
-      ceiling = Math.max(ceiling, getEffectiveZIndex(overlayEl));
+      ceiling = Math.max(ceiling, getParsedZIndex(overlayEl) ?? 0);
     }
-  }
-  for (
-    let el: Element | null = content.parentElement;
-    el && el !== document.body && el !== document.documentElement;
-    el = el.parentElement
-  ) {
-    if (el instanceof HTMLElement) {
-      ceiling = Math.max(ceiling, getEffectiveZIndex(el));
+    for (
+      let el = portalHost.parentElement;
+      el && el !== document.body && el !== document.documentElement;
+      el = el.parentElement
+    ) {
+      ceiling = Math.max(ceiling, getParsedZIndex(el) ?? 0);
     }
   }
   return ceiling;
 }
 
-function syncPortalHostStackingContext(
+function applyPortalHostPresentation(
   portalHost: HTMLElement | null,
   zIndex: string | null,
+  occluded = false,
 ): void {
   if (!portalHost) return;
-  if (zIndex === null) {
+  if (zIndex === null && !occluded) {
     portalHost.style.display = 'contents';
     portalHost.style.removeProperty('position');
     portalHost.style.removeProperty('z-index');
+    portalHost.style.removeProperty('visibility');
+    portalHost.style.removeProperty('pointer-events');
+    managedPortalHosts.delete(portalHost);
     return;
   }
+  managedPortalHosts.add(portalHost);
   portalHost.style.display = 'block';
   portalHost.style.position = 'relative';
-  portalHost.style.zIndex = zIndex;
-}
-
-function applyOverlayZIndex(entry: ActiveOverlayEntry, zIndex: string | null): void {
-  const el = entry.contentEl;
-  if (!el) return;
-  const portalHost = el.closest<HTMLElement>('[data-uis-portal-host]');
-  syncPortalHostStackingContext(portalHost, zIndex);
-  setStackedZIndex(el, zIndex);
-  const popperWrapper = el.closest<HTMLElement>('[data-radix-popper-content-wrapper]');
-  if (popperWrapper) {
-    const computedContentZ =
-      zIndex === null && el.isConnected ? getComputedStyle(el).zIndex : undefined;
-    const fallbackWrapperZ =
-      computedContentZ && computedContentZ !== 'auto' ? computedContentZ : undefined;
-    setStackedZIndex(popperWrapper, zIndex, fallbackWrapperZ);
+  if (zIndex !== null) {
+    portalHost.style.zIndex = zIndex;
+  } else {
+    portalHost.style.removeProperty('z-index');
   }
-  if (portalHost) {
-    for (const overlayEl of portalHost.querySelectorAll<HTMLElement>(
-      '[data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"], [data-slot="sheet-overlay"]',
-    )) {
-      setStackedZIndex(overlayEl, zIndex);
-    }
+  if (occluded) {
+    portalHost.style.visibility = 'hidden';
+    portalHost.style.pointerEvents = 'none';
+  } else {
+    portalHost.style.removeProperty('visibility');
+    portalHost.style.removeProperty('pointer-events');
   }
 }
 
-function syncFloatingLayersZIndex(zIndex: string | null): void {
-  for (const tooltipEl of document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]')) {
-    syncPortalHostStackingContext(tooltipEl.closest<HTMLElement>('[data-uis-portal-host]'), zIndex);
-    const wrapper = tooltipEl.closest<HTMLElement>('[data-radix-popper-content-wrapper]');
-    const computedTooltipZ =
-      zIndex === null && tooltipEl.isConnected ? getComputedStyle(tooltipEl).zIndex : undefined;
-    const fallbackWrapperZ =
-      computedTooltipZ && computedTooltipZ !== 'auto' ? computedTooltipZ : undefined;
-    setStackedZIndex(wrapper, zIndex, fallbackWrapperZ);
-    setStackedZIndex(tooltipEl, zIndex);
+function observeCustomHostAncestors(targets: Set<HTMLElement>): void {
+  if (targets.size === 0 || typeof document === 'undefined') return;
+  const ObserverCtor =
+    document.body.ownerDocument.defaultView?.MutationObserver ?? globalThis.MutationObserver;
+  if (typeof ObserverCtor !== 'function') return;
+  const observer = new ObserverCtor(() => {
+    syncOverlayStackZIndex();
+  });
+  for (const el of targets) {
+    observer.observe(el, { attributes: true, attributeFilter: ['style', 'class'] });
   }
-  for (const viewport of document.querySelectorAll<HTMLElement>('[data-slot="toast-viewport"]')) {
-    setStackedZIndex(viewport, zIndex);
-  }
+  stackingObservers.push(observer);
 }
 
 function syncOverlayStackZIndex(): void {
+  for (const observer of stackingObservers) {
+    observer.disconnect();
+  }
+  stackingObservers.length = 0;
+
   if (typeof document === 'undefined') return;
   const exposed = getExposedOverlays();
   const exposedIds = new Set(exposed.map((entry) => entry.id));
   const background = activeOverlays.filter((entry) => !exposedIds.has(entry.id));
 
-  if (background.length + exposed.length <= 1) {
-    const single = exposed[0] ?? background[0];
-    if (single) {
-      applyOverlayZIndex(single, null);
+  for (const host of Array.from(managedPortalHosts)) {
+    if (!host.isConnected) {
+      managedPortalHosts.delete(host);
     }
-    syncFloatingLayersZIndex(null);
+  }
+
+  if (background.length + exposed.length <= 1) {
+    for (const host of Array.from(managedPortalHosts)) {
+      applyPortalHostPresentation(host, null, false);
+    }
+    for (const viewport of document.querySelectorAll<HTMLElement>('[data-slot="toast-viewport"]')) {
+      setToastViewportZIndex(viewport, null);
+    }
     return;
   }
 
-  let maxBackgroundCeiling = 50;
-  for (let i = 0; i < background.length; i += 1) {
-    const entry = background[i]!;
-    maxBackgroundCeiling = Math.max(maxBackgroundCeiling, 50 + i, getBackgroundCeiling(entry));
-    applyOverlayZIndex(entry, String(50 + i));
+  let minExposedCap = Infinity;
+  const exposedRoots = new Set<Element | null>();
+  const customAncestorsToObserve = new Set<HTMLElement>();
+  for (const entry of exposed) {
+    const portalHost = entry.contentEl?.closest<HTMLElement>('[data-uis-portal-host]') ?? null;
+    minExposedCap = Math.min(minExposedCap, getTrappingCeiling(portalHost));
+    exposedRoots.add(getPortalAncestorRoot(portalHost));
+    for (
+      let el = portalHost?.parentElement ?? null;
+      el && el !== document.body && el !== document.documentElement;
+      el = el.parentElement
+    ) {
+      customAncestorsToObserve.add(el);
+    }
   }
 
-  const baseExposedZ = background.length > 0 ? maxBackgroundCeiling + 1 : 50;
-  for (let i = 0; i < exposed.length; i += 1) {
-    applyOverlayZIndex(exposed[i]!, String(baseExposedZ + i));
+  let maxUnoccludedBgCeiling = 50;
+  const bgLayerById = new Map<symbol, { zIndex: string; occluded: boolean }>();
+  for (let i = 0; i < background.length; i += 1) {
+    const entry = background[i]!;
+    const portalHost = entry.contentEl?.closest<HTMLElement>('[data-uis-portal-host]') ?? null;
+    const bgRoot = getPortalAncestorRoot(portalHost);
+    const bgCeiling = getBackgroundCeiling(entry);
+    const sameStackingHost = bgRoot !== null && exposedRoots.size === 1 && exposedRoots.has(bgRoot);
+    const occluded = !sameStackingHost && bgCeiling >= minExposedCap;
+    const bgZ = String(50 + i);
+    bgLayerById.set(entry.id, { zIndex: bgZ, occluded });
+    if (!occluded) {
+      maxUnoccludedBgCeiling = Math.max(maxUnoccludedBgCeiling, 50 + i, bgCeiling);
+    }
+    applyPortalHostPresentation(portalHost, bgZ, occluded);
+    for (
+      let el = portalHost?.parentElement ?? null;
+      el && el !== document.body && el !== document.documentElement;
+      el = el.parentElement
+    ) {
+      customAncestorsToObserve.add(el);
+    }
   }
+
+  const baseExposedZ = background.length > 0 ? maxUnoccludedBgCeiling + 1 : 50;
+  for (let i = 0; i < exposed.length; i += 1) {
+    const portalHost =
+      exposed[i]!.contentEl?.closest<HTMLElement>('[data-uis-portal-host]') ?? null;
+    applyPortalHostPresentation(portalHost, String(baseExposedZ + i), false);
+  }
+
   const topLayerZ = String(baseExposedZ + Math.max(1, exposed.length));
-  syncFloatingLayersZIndex(topLayerZ);
+  const activeModal = getLastActiveModal() || getLastModalOverlay();
+  for (const [tooltipHost, parentId] of tooltipPortalMap) {
+    if (!tooltipHost.isConnected) continue;
+    const isParentExposed = parentId !== null && exposedIds.has(parentId);
+    if (isParentExposed || (parentId === null && !activeModal)) {
+      applyPortalHostPresentation(tooltipHost, topLayerZ, false);
+    } else if (parentId !== null) {
+      const parentBgLayer = bgLayerById.get(parentId);
+      if (parentBgLayer) {
+        applyPortalHostPresentation(tooltipHost, parentBgLayer.zIndex, parentBgLayer.occluded);
+      } else {
+        applyPortalHostPresentation(tooltipHost, null, Boolean(activeModal));
+      }
+    } else {
+      applyPortalHostPresentation(tooltipHost, null, Boolean(activeModal));
+    }
+  }
+
+  for (const viewport of document.querySelectorAll<HTMLElement>('[data-slot="toast-viewport"]')) {
+    setToastViewportZIndex(viewport, topLayerZ);
+  }
+  observeCustomHostAncestors(customAncestorsToObserve);
 }
 
 /**
- * Re-synchronizes tooltip and toast viewport stacking levels against currently
- * open overlays so a tooltip opening atop stacked dialogs renders above scrims.
+ * Registers a mounted tooltip portal host and its enclosing overlay ID so the
+ * overlay stack promotes only foreground tooltips above stacked dialogs.
  */
-export function syncTooltipStackZIndex(): void {
+export function registerTooltipPortalHost(
+  portalHost: HTMLElement | null | undefined,
+  parentOverlayId: symbol | null,
+): void {
+  if (!portalHost) return;
+  tooltipPortalMap.set(portalHost, parentOverlayId);
+  syncOverlayStackZIndex();
+}
+
+/** Unregisters an unmounted tooltip portal host and restores default presentation. */
+export function unregisterTooltipPortalHost(portalHost: HTMLElement | null | undefined): void {
+  if (!portalHost) return;
+  tooltipPortalMap.delete(portalHost);
+  applyPortalHostPresentation(portalHost, null, false);
   syncOverlayStackZIndex();
 }
 
@@ -1061,6 +1134,7 @@ export function OverlayCloseProvider({
       }
       if (activeModalRoots.length === 0 && !getLastModalOverlay()) {
         flushPreEffectAriaObserver();
+        syncOverlayAriaVisibility();
       }
       notifyOverlayVisibility();
     };
@@ -1409,12 +1483,17 @@ export function useRegisterOverlayEscape(
       const index = activeOverlays.findIndex((item) => item.id === id);
       if (index !== -1) {
         const [removed] = activeOverlays.splice(index, 1);
-        if (removed) {
-          applyOverlayZIndex(removed, null);
+        if (removed?.contentEl) {
+          applyPortalHostPresentation(
+            removed.contentEl.closest<HTMLElement>('[data-uis-portal-host]'),
+            null,
+            false,
+          );
         }
       }
       if (activeModalRoots.length === 0 && !getLastModalOverlay()) {
         flushPreEffectAriaObserver();
+        syncOverlayAriaVisibility();
       }
       notifyOverlayVisibility();
     };
@@ -1483,6 +1562,30 @@ export function isHiddenBehindActiveModal(
   if (ancestorIds?.includes(lastModal.id)) return false;
   if (overlayId && lastModal.ancestorIds.includes(overlayId)) return false;
   return true;
+}
+
+/**
+ * Reactively reports whether a modal overlay is currently open so non-modal
+ * global controls (such as Toast F8 shortcut labels) stay accurate.
+ */
+export function useHasActiveModal(): boolean {
+  const [hasModal, setHasModal] = useState(() =>
+    Boolean(getLastActiveModal() || getLastModalOverlay()),
+  );
+
+  useLayoutEffect(() => {
+    const sync = () => {
+      const next = Boolean(getLastActiveModal() || getLastModalOverlay());
+      setHasModal((prev) => (prev === next ? prev : next));
+    };
+    sync();
+    visibilitySubscribers.add(sync);
+    return () => {
+      visibilitySubscribers.delete(sync);
+    };
+  }, []);
+
+  return hasModal;
 }
 
 /**
