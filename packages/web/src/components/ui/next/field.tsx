@@ -937,21 +937,6 @@ function hasVisibleDomContent(
   return false;
 }
 
-function hasRawDomContent(root: Node): boolean {
-  for (let child = root.firstChild; child; child = child.nextSibling) {
-    if (child.nodeType === 3) {
-      if ((child.textContent?.trim().length ?? 0) > 0) return true;
-    } else if (child.nodeType === 1) {
-      const el = child as Element;
-      if (el.localName === 'title' && el.closest('svg') !== null) continue;
-      if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') continue;
-      if (hasControlReachableElementLabel(el)) return true;
-      if (hasRawDomContent(el)) return true;
-    }
-  }
-  return false;
-}
-
 function isContainerSubtreeCollapsed(
   containerEl: Element,
   styleCache: StyleCache,
@@ -1586,6 +1571,24 @@ function useFeedbackContainerPresence({
                 !containerSelfInvisible ||
                 hasVisibleDomContent(containerEl, false, styleCache, hiddenRuleLoaded);
             }
+            const probeInlineWithoutContainerSlotTarget = (): boolean => {
+              const savedId = containerEl.getAttribute('id');
+              const savedRole = containerEl.getAttribute('role');
+              const savedVis = containerEl.style.visibility;
+              if (savedId !== null) containerEl.removeAttribute('id');
+              if (savedRole !== null) containerEl.removeAttribute('role');
+              containerEl.style.visibility = 'visible';
+              try {
+                return probeInlineElement(false, new Map(), hiddenRuleLoaded);
+              } finally {
+                if (savedId === null) containerEl.removeAttribute('id');
+                else containerEl.setAttribute('id', savedId);
+                if (savedRole === null) containerEl.removeAttribute('role');
+                else containerEl.setAttribute('role', savedRole);
+                containerEl.style.visibility = savedVis;
+              }
+            };
+
             if (nextContainer) {
               nextReserveSlotId = true;
             } else if (!hasInlineElement) {
@@ -1593,7 +1596,7 @@ function useFeedbackContainerPresence({
             } else if (hasFallback) {
               nextReserveSlotId = true;
             } else if (hasStaticInline && inlineEl) {
-              nextReserveSlotId = hasRawDomContent(inlineEl);
+              nextReserveSlotId = probeInlineWithoutContainerSlotTarget();
             }
           } else {
             if (!hasInlineElement && (hasStaticInline || hasFallback)) {
@@ -1601,7 +1604,21 @@ function useFeedbackContainerPresence({
             } else if (hasFallback) {
               nextReserveSlotId = true;
             } else if (hasStaticInline && hasInlineElement && inlineEl) {
-              nextReserveSlotId = hasRawDomContent(inlineEl);
+              const savedId = containerEl.getAttribute('id');
+              const savedRole = containerEl.getAttribute('role');
+              const savedVis = containerEl.style.visibility;
+              if (savedId !== null) containerEl.removeAttribute('id');
+              if (savedRole !== null) containerEl.removeAttribute('role');
+              containerEl.style.visibility = 'visible';
+              try {
+                nextReserveSlotId = probeInlineElement(false, new Map(), hiddenRuleLoaded);
+              } finally {
+                if (savedId === null) containerEl.removeAttribute('id');
+                else containerEl.setAttribute('id', savedId);
+                if (savedRole === null) containerEl.removeAttribute('role');
+                else containerEl.setAttribute('role', savedRole);
+                containerEl.style.visibility = savedVis;
+              }
             }
           }
         } finally {

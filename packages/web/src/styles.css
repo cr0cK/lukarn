@@ -432,4 +432,16 @@
       animation: none;
     }
   }
+
+  /* Ensure compact text utilities on form editors still resolve >= 16px below `md` to prevent iOS focus zoom. */
+  @media (max-width: 47.99rem) {
+    input.text-xs,
+    input.text-sm,
+    textarea.text-xs,
+    textarea.text-sm,
+    select.text-xs,
+    select.text-sm {
+      font-size: var(--text-base);
+    }
+  }
 }

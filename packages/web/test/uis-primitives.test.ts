@@ -3258,6 +3258,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           '.état ~ [data-slot="field"] .nonascii-feedback{display:none}' +
           'p[id$="-error-2"]{display:none}' +
           '[id$="-description-2"] .rich-desc-2-tip{display:none}' +
+          '.hidden-override-fb[hidden]{display:block !important}' +
+          '[id$="-description-2"] .hidden-override-fb[hidden]{display:none !important}' +
           '[data-slot="field-error"].err-contents-hidden > .contents{display:none}' +
           '.contents .contents-tip{visibility:hidden}';
         document.head.appendChild(relStyle);
@@ -3467,6 +3469,17 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   },
                 });
               }
+            }
+            if (elt.classList.contains('hidden-override-fb')) {
+              const p = elt.closest('[id]');
+              const hiddenById = Boolean(p?.id.endsWith('-description-2'));
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') return hiddenById ? 'none' : 'block';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
             }
             if (
               elt.classList.contains('contents') &&
@@ -3750,6 +3763,22 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               h(
                 Field,
                 null,
+                h(FieldLabel, null, 'Hidden attribute override descriptions field'),
+                h(FieldControl, null, h(Input)),
+                h(FieldDescription, null, h('span', null, 'First active desc')),
+                h(
+                  FieldDescription,
+                  null,
+                  h(
+                    'span',
+                    { hidden: true, className: 'hidden-override-fb' },
+                    'Second hidden by override rule',
+                  ),
+                ),
+              ),
+              h(
+                Field,
+                null,
                 h(FieldLabel, null, 'Inner contents collapsed error field'),
                 h(FieldControl, null, h(Input)),
                 h(
@@ -3807,6 +3836,9 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           const twoRichDescInput = disabledAndResetView.getByLabelText(
             'Two rich descriptions field',
           );
+          const hiddenOverrideDescInput = disabledAndResetView.getByLabelText(
+            'Hidden attribute override descriptions field',
+          );
           const errContentsInput = disabledAndResetView.getByLabelText(
             'Inner contents collapsed error field',
           );
@@ -3833,6 +3865,11 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           assert.ok(twoRichDescInput.getAttribute('aria-describedby'));
           assert.equal(
             twoRichDescInput.getAttribute('aria-describedby')!.includes('-description-2'),
+            false,
+          );
+          assert.ok(hiddenOverrideDescInput.getAttribute('aria-describedby'));
+          assert.equal(
+            hiddenOverrideDescInput.getAttribute('aria-describedby')!.includes('-description-2'),
             false,
           );
           assert.equal(errContentsInput.getAttribute('aria-invalid'), null);
@@ -4880,6 +4917,309 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     ) as HTMLFormElement;
     assert.equal(new window.FormData(rootInsideFsForm).get('picker'), 'a');
     rootInsideFieldsetView.unmount();
+
+    // Untouched defaultValue="b" survives repeated resets, onReset preventDefault cancels reset,
+    // form onChange fires once per named selection (never twice / never declined controlled),
+    // uncommitted Suspense transitions never corrupt reset, required sets aria-required,
+    // external forms mounted later still bind reset, and iframe portals honor legend exemption.
+    const untouchedBResetView = render(
+      h(
+        'form',
+        { id: 'select-untouched-b-form' },
+        h(
+          Select,
+          { name: 'picker', defaultValue: 'b' },
+          h(SelectTrigger, { 'aria-label': 'Untouched B picker' }, h(SelectValue)),
+          h(
+            SelectContent,
+            null,
+            h(SelectItem, { value: 'a' }, 'Alpha'),
+            h(SelectItem, { value: 'b' }, 'Beta'),
+          ),
+        ),
+      ),
+    );
+    const untouchedBForm = document.getElementById('select-untouched-b-form') as HTMLFormElement;
+    assert.equal(new window.FormData(untouchedBForm).get('picker'), 'b');
+    await act(async () => {
+      untouchedBForm.reset();
+      await Promise.resolve();
+    });
+    assert.equal(new window.FormData(untouchedBForm).get('picker'), 'b');
+    await act(async () => {
+      untouchedBForm.reset();
+      await Promise.resolve();
+    });
+    assert.equal(new window.FormData(untouchedBForm).get('picker'), 'b');
+    untouchedBResetView.unmount();
+
+    const canceledResetChanges: string[] = [];
+    const canceledResetView = render(
+      h(
+        'form',
+        {
+          id: 'select-canceled-reset-form',
+          onReset: (e) => e.preventDefault(),
+        },
+        h(
+          Select,
+          {
+            name: 'picker',
+            defaultValue: 'a',
+            onValueChange: (v) => canceledResetChanges.push(v),
+          },
+          h(SelectTrigger, { 'aria-label': 'Canceled reset picker' }, h(SelectValue)),
+          h(
+            SelectContent,
+            null,
+            h(SelectItem, { value: 'a' }, 'Alpha'),
+            h(SelectItem, { value: 'b' }, 'Beta'),
+          ),
+        ),
+      ),
+    );
+    const canceledResetForm = document.getElementById(
+      'select-canceled-reset-form',
+    ) as HTMLFormElement;
+    const canceledTrigger = canceledResetView.getByRole('combobox', {
+      name: 'Canceled reset picker',
+    });
+    await act(async () => {
+      fireEvent.keyDown(canceledTrigger, { key: 'ArrowDown' });
+      await nextTick();
+    });
+    await act(async () => {
+      fireEvent.keyDown(canceledResetView.getByRole('option', { name: 'Alpha' }), {
+        key: 'ArrowDown',
+      });
+      await nextTick();
+    });
+    await act(async () => {
+      fireEvent.keyDown(canceledResetView.getByRole('option', { name: 'Beta' }), { key: 'Enter' });
+      await nextTick();
+    });
+    canceledResetChanges.length = 0;
+    await act(async () => {
+      canceledResetForm.reset();
+      await Promise.resolve();
+    });
+    assert.equal(canceledTrigger.textContent, 'Beta');
+    assert.equal(new window.FormData(canceledResetForm).get('picker'), 'b');
+    assert.deepEqual(canceledResetChanges, []);
+    canceledResetView.unmount();
+
+    const singleFormEvents: Array<{ name: string | null; value: string }> = [];
+    const singleChangeView = render(
+      h(
+        'form',
+        {
+          onChange: (e) => {
+            const t = e.target as HTMLSelectElement;
+            singleFormEvents.push({ name: t.getAttribute('name'), value: t.value });
+          },
+        },
+        h(
+          Select,
+          { name: 'picker', defaultValue: 'a' },
+          h(SelectTrigger, { 'aria-label': 'Single change picker' }, h(SelectValue)),
+          h(
+            SelectContent,
+            null,
+            h(SelectItem, { value: 'a' }, 'Alpha'),
+            h(SelectItem, { value: 'b' }, 'Beta'),
+          ),
+        ),
+      ),
+    );
+    await act(async () => {
+      fireEvent.keyDown(singleChangeView.getByRole('combobox', { name: 'Single change picker' }), {
+        key: 'ArrowDown',
+      });
+      await nextTick();
+    });
+    await act(async () => {
+      fireEvent.keyDown(singleChangeView.getByRole('option', { name: 'Alpha' }), {
+        key: 'ArrowDown',
+      });
+      await nextTick();
+    });
+    await act(async () => {
+      fireEvent.keyDown(singleChangeView.getByRole('option', { name: 'Beta' }), { key: 'Enter' });
+      await nextTick();
+    });
+    assert.deepEqual(singleFormEvents, [{ name: 'picker', value: 'b' }]);
+    singleChangeView.unmount();
+
+    const declinedEvents: Array<{ name: string | null; value: string }> = [];
+    const declinedTriggerClickView = render(
+      h(
+        'form',
+        {
+          id: 'select-declined-click-form',
+          onChange: (e) => {
+            const t = e.target as HTMLSelectElement;
+            declinedEvents.push({ name: t.getAttribute('name'), value: t.value });
+          },
+        },
+        h(
+          Select,
+          { name: 'picker', value: 'a', required: true, onValueChange: () => {} },
+          h(SelectTrigger, { 'aria-label': 'Declined click picker' }, h(SelectValue)),
+          h(
+            SelectContent,
+            null,
+            h(SelectItem, { value: 'a' }, 'Alpha'),
+            h(SelectItem, { value: 'b' }, 'Beta'),
+          ),
+        ),
+      ),
+    );
+    const declinedClickTrigger = declinedTriggerClickView.getByRole('combobox', {
+      name: 'Declined click picker',
+    });
+    assert.equal(declinedClickTrigger.getAttribute('aria-required'), 'true');
+    await act(async () => {
+      fireEvent.keyDown(declinedClickTrigger, { key: 'ArrowDown' });
+      await nextTick();
+    });
+    await act(async () => {
+      fireEvent.keyDown(declinedTriggerClickView.getByRole('option', { name: 'Alpha' }), {
+        key: 'ArrowDown',
+      });
+      await nextTick();
+    });
+    await act(async () => {
+      fireEvent.keyDown(declinedTriggerClickView.getByRole('option', { name: 'Beta' }), {
+        key: 'Enter',
+      });
+      await nextTick();
+    });
+    assert.deepEqual(declinedEvents, []);
+    assert.equal(
+      new window.FormData(
+        document.getElementById('select-declined-click-form') as HTMLFormElement,
+      ).get('picker'),
+      'a',
+    );
+    declinedTriggerClickView.unmount();
+
+    const stuckTransitionPromise = new Promise<void>(() => {});
+    const PendingResetSuspender = ({ block }: { block: boolean }) => {
+      if (block) throw stuckTransitionPromise;
+      return null;
+    };
+    let startSuspendedToB!: () => void;
+    const SuspendedSelectHarness = () => {
+      const [val, setVal] = useState('a');
+      startSuspendedToB = () => startTransition(() => setVal('b'));
+      return h(
+        'form',
+        { id: 'select-suspended-reset-form' },
+        h(
+          Select,
+          { name: 'picker', value: val },
+          h(SelectTrigger, { 'aria-label': 'Suspended reset picker' }, h(SelectValue)),
+          h(
+            SelectContent,
+            null,
+            h(SelectItem, { value: 'a' }, 'Alpha'),
+            h(SelectItem, { value: 'b' }, 'Beta'),
+          ),
+        ),
+        h(PendingResetSuspender, { block: val === 'b' }),
+      );
+    };
+    const suspendedResetView = render(
+      h(Suspense, { fallback: h('div', null, 'Pending') }, h(SuspendedSelectHarness)),
+    );
+    const suspendedForm = document.getElementById('select-suspended-reset-form') as HTMLFormElement;
+    startSuspendedToB();
+    await act(async () => {
+      suspendedForm.reset();
+      await Promise.resolve();
+    });
+    assert.equal(new window.FormData(suspendedForm).get('picker'), 'a');
+    suspendedResetView.unmount();
+
+    const lateFormView = render(
+      h(
+        Select,
+        { form: 'late-external-form', name: 'picker', defaultValue: 'a' },
+        h(SelectTrigger, { 'aria-label': 'Late form picker' }, h(SelectValue)),
+        h(
+          SelectContent,
+          null,
+          h(SelectItem, { value: 'a' }, 'Alpha'),
+          h(SelectItem, { value: 'b' }, 'Beta'),
+        ),
+      ),
+    );
+    const lateTrigger = lateFormView.getByRole('combobox', { name: 'Late form picker' });
+    await act(async () => {
+      fireEvent.keyDown(lateTrigger, { key: 'ArrowDown' });
+      await nextTick();
+    });
+    await act(async () => {
+      fireEvent.keyDown(lateFormView.getByRole('option', { name: 'Alpha' }), { key: 'ArrowDown' });
+      await nextTick();
+    });
+    await act(async () => {
+      fireEvent.keyDown(lateFormView.getByRole('option', { name: 'Beta' }), { key: 'Enter' });
+      await nextTick();
+    });
+    const lateForm = document.createElement('form');
+    lateForm.id = 'late-external-form';
+    document.body.appendChild(lateForm);
+    try {
+      assert.equal(new window.FormData(lateForm).get('picker'), 'b');
+      await act(async () => {
+        lateForm.reset();
+        await Promise.resolve();
+      });
+      assert.equal(lateTrigger.textContent, 'Alpha');
+      assert.equal(new window.FormData(lateForm).get('picker'), 'a');
+    } finally {
+      lateForm.remove();
+      lateFormView.unmount();
+    }
+
+    const iframeEl = document.createElement('iframe');
+    document.body.appendChild(iframeEl);
+    try {
+      const iframeDoc = iframeEl.contentDocument!;
+      iframeDoc.open();
+      iframeDoc.write('<!doctype html><html><body></body></html>');
+      iframeDoc.close();
+      const iframeView = render(
+        createPortal(
+          h(
+            'form',
+            { id: 'iframe-fs-form' },
+            h(
+              'fieldset',
+              { disabled: true },
+              h(
+                Select,
+                { name: 'picker', defaultValue: 'a' },
+                h(
+                  'legend',
+                  null,
+                  h(SelectTrigger, { 'aria-label': 'Iframe legend picker' }, h(SelectValue)),
+                ),
+                h(SelectContent, null, h(SelectItem, { value: 'a' }, 'Alpha')),
+              ),
+            ),
+          ),
+          iframeDoc.body,
+        ),
+      );
+      const iframeForm = iframeDoc.getElementById('iframe-fs-form') as HTMLFormElement;
+      const IframeFormData = (iframeEl.contentWindow as unknown as typeof globalThis).FormData;
+      assert.equal(new IframeFormData(iframeForm).get('picker'), 'a');
+      iframeView.unmount();
+    } finally {
+      iframeEl.remove();
+    }
   });
 });
 
@@ -5029,6 +5369,7 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
       'text-primary-foreground',
       'focus:shadow-[0_0_0_2px_var(--color-accent-soft)]',
       'text-base',
+      'text-sm',
       'md:text-sm',
       'text-xl',
       'outline',
@@ -5045,7 +5386,8 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
     assert.deepEqual(findUnloweredDeclarations(lowered), []);
 
     // Verify `@theme inline` expanded brand utilities directly to `--color-accent*`,
-    // mobile base input sizing stays behind `.text-xl`, `:focus:where(:not(:focus-visible))`
+    // mobile base input sizing stays behind `.text-xl`, mobile `textarea.text-sm` utility override
+    // sits at (0, 1, 1) after `.text-sm`, `:focus:where(:not(:focus-visible))`
     // stays at (0, 1, 0) before `.outline` / `.outline-accent` so utility outlines survive,
     // and shadow utilities defer to theme-scoped `--elevation-*` via `--tw-shadow`.
     assert.match(lowered, /\.bg-primary\{background-color:var\(--color-accent\)\}/);
@@ -5054,6 +5396,10 @@ describe('IdentitySection-style nested accent and theme overrides', () => {
     assert.ok(
       lowered.indexOf('input,textarea,select{font-size:var(--text-base)}') <
         lowered.indexOf('.text-xl{'),
+    );
+    assert.match(
+      lowered,
+      /@media \(max-width:47\.99rem\)\{[^}]*textarea\.text-sm[^}]*\{font-size:var\(--text-base\)\}/,
     );
     const resetMatch =
       /:focus:where\(:not\(:focus-visible\)\)\{outline-offset:0;outline:none\}/.exec(lowered);

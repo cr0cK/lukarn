@@ -29,6 +29,7 @@ interface RegisteredOptionEntry {
 }
 
 interface SelectDisabledSyncContextValue {
+  rootRequired: boolean;
   setTriggerDisabled: Dispatch<SetStateAction<boolean>>;
   setTriggerDoc: Dispatch<SetStateAction<Document | null>>;
   setTriggerFormEl: Dispatch<SetStateAction<HTMLFormElement | null>>;
@@ -45,6 +46,7 @@ const noopSetLegendPortalTarget: Dispatch<SetStateAction<HTMLElement | null>> = 
 const noopRegisterOption = (): void => {};
 
 const SelectDisabledSyncContext = createContext<SelectDisabledSyncContextValue>({
+  rootRequired: false,
   setTriggerDisabled: noopSetTriggerDisabled,
   setTriggerDoc: noopSetTriggerDoc,
   setTriggerFormEl: noopSetTriggerFormEl,
@@ -85,12 +87,18 @@ function isDisabledByAncestorFieldset(el: Element): boolean {
   return false;
 }
 
+function isElementWithLocalName(node: EventTarget | Node | null, name: string): boolean {
+  if (!node || typeof node !== 'object' || !('nodeType' in node)) return false;
+  return (node as Node).nodeType === 1 && (node as Element).localName === name;
+}
+
 function getDisabledFieldsetExemptionLegend(el: Element): HTMLElement | null {
   for (let p = el.parentElement; p; p = p.parentElement) {
     if (p.localName === 'fieldset' && p.hasAttribute('disabled')) {
       const firstLegend = getFirstLegendChild(p);
-      if (firstLegend instanceof HTMLElement && firstLegend.contains(el)) {
-        return firstLegend;
+      // Use nodeType instead of cross-realm `instanceof HTMLElement` so iframe portals match too.
+      if (firstLegend && firstLegend.nodeType === 1 && firstLegend.contains(el)) {
+        return firstLegend as HTMLElement;
       }
     }
   }
@@ -126,6 +134,7 @@ export function Select({
   const [uncontrolledValue, setUncontrolledValue] = useState<string>(() => defaultValue ?? '');
   const resolvedValue = isValueControlled ? (value === null ? '' : value) : uncontrolledValue;
   const rootDisabled = Boolean(disabled);
+  const rootRequired = Boolean(required);
   const [triggerDisabled, setTriggerDisabled] = useState(false);
   const [triggerDoc, setTriggerDoc] = useState<Document | null>(null);
   const [triggerFormEl, setTriggerFormEl] = useState<HTMLFormElement | null>(null);
@@ -140,14 +149,23 @@ export function Select({
   const effectiveOpen = effectiveDisabled ? false : isOpenControlled ? open : uncontrolledOpen;
   const prevOpenRef = useRef(effectiveOpen);
   const ownSelectRef = useRef<HTMLSelectElement | null>(null);
+  const initialDefaultValueRef = useRef(defaultValue ?? '');
   const resolvedValueRef = useRef(resolvedValue);
-  resolvedValueRef.current = resolvedValue;
   const isValueControlledRef = useRef(isValueControlled);
-  isValueControlledRef.current = isValueControlled;
-  const defaultValueRef = useRef(defaultValue);
-  defaultValueRef.current = defaultValue;
+  const effectiveDisabledRef = useRef(effectiveDisabled);
+  const onValueChangeRef = useRef(onValueChange);
   const isInternalSelectSyncRef = useRef(false);
+  const skipNextEffectChangeRef = useRef(false);
+  const pendingFormResetRef = useRef(false);
   const mountedSelectValueRef = useRef(resolvedValue);
+
+  useLayoutEffect(() => {
+    // Commit refs only after render commits so suspended renders never poison reset/event handlers.
+    resolvedValueRef.current = resolvedValue;
+    isValueControlledRef.current = isValueControlled;
+    effectiveDisabledRef.current = effectiveDisabled;
+    onValueChangeRef.current = onValueChange;
+  }, [resolvedValue, isValueControlled, effectiveDisabled, onValueChange]);
 
   useLayoutEffect(() => {
     const wasOpen = prevOpenRef.current;
@@ -161,16 +179,26 @@ export function Select({
   useLayoutEffect(() => {
     const selectEl = ownSelectRef.current;
     if (!selectEl) return;
+    if (!isValueControlled) {
+      for (let i = 0; i < selectEl.options.length; i++) {
+        const opt = selectEl.options[i]!;
+        opt.defaultSelected = opt.value === initialDefaultValueRef.current;
+      }
+    }
     if (selectEl.value !== resolvedValue) {
       selectEl.value = resolvedValue;
     }
-  }, [resolvedValue, nativeOptions, legendPortalTarget]);
+  }, [resolvedValue, isValueControlled, nativeOptions, legendPortalTarget]);
 
   useEffect(() => {
     const selectEl = ownSelectRef.current;
     if (!selectEl) return;
     if (mountedSelectValueRef.current === resolvedValue) return;
     mountedSelectValueRef.current = resolvedValue;
+    if (skipNextEffectChangeRef.current) {
+      skipNextEffectChangeRef.current = false;
+      return;
+    }
     isInternalSelectSyncRef.current = true;
     try {
       selectEl.dispatchEvent(new Event('change', { bubbles: true }));
@@ -180,24 +208,83 @@ export function Select({
   }, [resolvedValue]);
 
   useLayoutEffect(() => {
-    const formEl = form
-      ? triggerDoc?.getElementById(form)
-      : (ownSelectRef.current?.form ?? triggerFormEl);
-    if (!(formEl instanceof HTMLFormElement)) return undefined;
-    const onFormReset = () => {
-      if (!isValueControlledRef.current) {
-        setUncontrolledValue(defaultValueRef.current ?? '');
-      } else {
-        queueMicrotask(() => {
-          if (ownSelectRef.current) {
+    const doc = triggerDoc;
+    const resolveAssociatedForm = (): HTMLFormElement | null => {
+      if (ownSelectRef.current?.form) return ownSelectRef.current.form;
+      if (form && doc) {
+        const el = doc.getElementById(form);
+        return isElementWithLocalName(el, 'form') ? (el as HTMLFormElement) : null;
+      }
+      return triggerFormEl;
+    };
+
+    const handleResetEvent = (event: Event) => {
+      const associatedForm = resolveAssociatedForm();
+      if (!associatedForm || event.target !== associatedForm) return;
+      // Suppress Radix's synchronous form reset listener until propagation finishes so `defaultPrevented` works.
+      pendingFormResetRef.current = true;
+      // Wait for event propagation (e.g. React `onReset={e => e.preventDefault()}`) to finish.
+      queueMicrotask(() => {
+        pendingFormResetRef.current = false;
+        if (event.defaultPrevented) {
+          if (ownSelectRef.current && ownSelectRef.current.value !== resolvedValueRef.current) {
             ownSelectRef.current.value = resolvedValueRef.current;
           }
-        });
+          return;
+        }
+        if (!isValueControlledRef.current) {
+          const resetTarget = initialDefaultValueRef.current;
+          if (resolvedValueRef.current !== resetTarget) {
+            setUncontrolledValue(resetTarget);
+            if (!effectiveDisabledRef.current) {
+              onValueChangeRef.current?.(resetTarget);
+            }
+          }
+        } else if (ownSelectRef.current) {
+          ownSelectRef.current.value = resolvedValueRef.current;
+        }
+      });
+    };
+
+    const handleUnnamedRadixChangeCapture = (event: Event) => {
+      if (event.isTrusted) return;
+      const target = event.target as Node | null;
+      if (!isElementWithLocalName(target, 'select')) return;
+      const sel = target as HTMLSelectElement;
+      if (sel === ownSelectRef.current) return;
+      const associatedForm = resolveAssociatedForm();
+      if (associatedForm && sel.form !== associatedForm) return;
+      if (
+        !sel.hasAttribute('name') &&
+        sel.getAttribute('aria-hidden') === 'true' &&
+        sel.getAttribute('tabindex') === '-1' &&
+        sel.style.position === 'absolute' &&
+        sel.style.width === '1px' &&
+        sel.style.height === '1px' &&
+        sel.style.overflow === 'hidden'
+      ) {
+        event.stopPropagation();
       }
     };
-    formEl.addEventListener('reset', onFormReset);
+
+    if (doc) {
+      doc.addEventListener('reset', handleResetEvent, true);
+      doc.addEventListener('change', handleUnnamedRadixChangeCapture, true);
+    }
+    const directForm = resolveAssociatedForm();
+    const attachDirect = Boolean(directForm && (!doc || !doc.contains(directForm)));
+    if (attachDirect && directForm) {
+      directForm.addEventListener('reset', handleResetEvent, true);
+    }
+
     return () => {
-      formEl.removeEventListener('reset', onFormReset);
+      if (doc) {
+        doc.removeEventListener('reset', handleResetEvent, true);
+        doc.removeEventListener('change', handleUnnamedRadixChangeCapture, true);
+      }
+      if (attachDirect && directForm) {
+        directForm.removeEventListener('reset', handleResetEvent, true);
+      }
     };
   }, [form, triggerDoc, triggerFormEl]);
 
@@ -240,6 +327,7 @@ export function Select({
 
   const handleRadixValueChange = useCallback(
     (nextValue: string) => {
+      if (pendingFormResetRef.current) return;
       if (effectiveDisabled) return;
       if (!isValueControlled) setUncontrolledValue(nextValue);
       onValueChange?.(nextValue);
@@ -260,6 +348,7 @@ export function Select({
         onValueChange?.(nextValue);
         return;
       }
+      skipNextEffectChangeRef.current = true;
       setUncontrolledValue(nextValue);
       onValueChange?.(nextValue);
     },
@@ -268,6 +357,7 @@ export function Select({
 
   const syncCtx = useMemo(
     () => ({
+      rootRequired,
       setTriggerDisabled,
       setTriggerDoc,
       setTriggerFormEl,
@@ -275,7 +365,7 @@ export function Select({
       setLegendPortalTarget,
       registerOption,
     }),
-    [registerOption],
+    [rootRequired, registerOption],
   );
 
   const hasEmptyOption = nativeOptions.some((o) => o.value === '');
@@ -345,6 +435,7 @@ export const SelectTrigger = forwardRef<
   ref,
 ): ReactElement {
   const {
+    rootRequired,
     setTriggerDisabled,
     setTriggerDoc,
     setTriggerFormEl,
@@ -489,6 +580,7 @@ export const SelectTrigger = forwardRef<
     <SelectPrimitive.Trigger
       ref={mergedRef}
       data-slot="select-trigger"
+      aria-required={rootRequired || undefined}
       disabled={disabled}
       className={cn(
         'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input-border bg-input px-3 py-1 text-left text-base font-medium text-foreground transition-colors hover:bg-input-hover focus:border-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-muted-foreground aria-[invalid=true]:border-destructive aria-[invalid=true]:shadow-[0_0_0_2px_var(--color-destructive-soft)] md:text-sm [&>span]:truncate',
