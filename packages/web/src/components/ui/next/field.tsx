@@ -373,25 +373,28 @@ function isSelfInvisible(el: Element): boolean {
   return false;
 }
 
-function isMeasurementWrapper(node: Element, measurementBoundary?: Element): boolean {
-  return (
-    measurementBoundary !== undefined &&
-    (node === measurementBoundary || node === measurementBoundary.parentElement)
-  );
+function getSlotInlineWrapper(node: Element): Element | null {
+  const slot = node.getAttribute('data-slot');
+  if (slot !== 'field-error' && slot !== 'field-description') return null;
+  for (let child = node.firstElementChild; child; child = child.nextElementSibling) {
+    if (child.hasAttribute('data-field-inline')) return child;
+  }
+  return null;
 }
 
-function isElementHiddenForAccName(el: Element, measurementBoundary?: Element): boolean {
-  if (
-    !isMeasurementWrapper(el, measurementBoundary) &&
-    (isSubtreeCollapsed(el) || isSelfInvisible(el))
-  ) {
+function isMeasurementWrapper(node: Element): boolean {
+  return node.hasAttribute('data-field-inline') || getSlotInlineWrapper(node) !== null;
+}
+
+function isElementHiddenForAccName(el: Element): boolean {
+  if (!isMeasurementWrapper(el) && (isSubtreeCollapsed(el) || isSelfInvisible(el))) {
     return true;
   }
   const canUseComputed = el.isConnected && typeof getComputedStyle === 'function';
   let visibilityOverridden =
     canUseComputed || ('style' in el && (el as HTMLElement).style?.visibility === 'visible');
   for (let anc = el.parentElement; anc; anc = anc.parentElement) {
-    if (isMeasurementWrapper(anc, measurementBoundary)) continue;
+    if (isMeasurementWrapper(anc)) continue;
     if (isSubtreeCollapsed(anc)) return true;
     if (!visibilityOverridden) {
       const vis = 'style' in anc ? (anc as HTMLElement).style?.visibility : undefined;
@@ -406,43 +409,30 @@ function hasLabelledByTargetContent(
   target: Element,
   visited: Set<Element>,
   includeHiddenSubtree: boolean,
-  measurementBoundary?: Element,
 ): boolean {
   if (visited.has(target)) return false;
-  if (!includeHiddenSubtree && isElementHiddenForAccName(target, measurementBoundary)) return false;
+  if (!includeHiddenSubtree && isElementHiddenForAccName(target)) return false;
   visited.add(target);
   if (target.getAttribute('aria-label')?.trim()) return true;
   if (target.localName === 'img' && target.getAttribute('alt')?.trim()) return true;
   if (target.localName === 'svg' && target.querySelector('title')?.textContent?.trim()) {
     return true;
   }
-  const slotContainer = measurementBoundary?.parentElement ?? null;
+  const inlineWrapper = getSlotInlineWrapper(target);
   for (let child = target.firstChild; child; child = child.nextSibling) {
-    // Ignore transient fallback nodes rendered outside `measurementBoundary` inside its container.
-    if (slotContainer && target === slotContainer && child !== measurementBoundary) continue;
+    // Ignore transient fallback nodes rendered outside any slot's `[data-field-inline]` wrapper
+    // so self-referencing or mutually referencing `FieldError` slots cannot oscillate.
+    if (inlineWrapper && child !== inlineWrapper) continue;
     if (child.nodeType === 3) {
       if ((child.textContent?.trim().length ?? 0) > 0) return true;
     } else if (child.nodeType === 1) {
-      if (
-        hasLabelledByTargetContent(
-          child as Element,
-          visited,
-          includeHiddenSubtree,
-          measurementBoundary,
-        )
-      ) {
-        return true;
-      }
+      if (hasLabelledByTargetContent(child as Element, visited, includeHiddenSubtree)) return true;
     }
   }
   return false;
 }
 
-function hasResolvedAccessibleLabel(
-  el: Element,
-  visited: Set<Element>,
-  measurementBoundary?: Element,
-): boolean {
+function hasResolvedAccessibleLabel(el: Element, visited: Set<Element>): boolean {
   if (el.getAttribute('aria-label')?.trim()) return true;
   const labelledBy = el.getAttribute('aria-labelledby')?.trim();
   if (!labelledBy || !el.ownerDocument) return false;
@@ -452,15 +442,7 @@ function hasResolvedAccessibleLabel(
     if (!target) continue;
     // Per WAI-ARIA AccName 4.3.1, if the directly referenced target is hidden,
     // its hidden descendants also contribute; if visible, hidden descendants stay excluded.
-    // Ignore our own measurement wrapper and its container so visibility cannot self-oscillate.
-    if (
-      hasLabelledByTargetContent(
-        target,
-        visited,
-        isElementHiddenForAccName(target, measurementBoundary),
-        measurementBoundary,
-      )
-    ) {
+    if (hasLabelledByTargetContent(target, visited, isElementHiddenForAccName(target))) {
       return true;
     }
   }
@@ -512,7 +494,6 @@ function hasVisibleDomContent(
   root: Node,
   parentInvisible = false,
   visited: Set<Element> = new Set(),
-  measurementBoundary: Element | undefined = root.nodeType === 1 ? (root as Element) : undefined,
 ): boolean {
   const selfEl = root.nodeType === 1 ? (root as Element) : null;
   const currentInvisible = selfEl ? isSelfInvisible(selfEl) : parentInvisible;
@@ -525,13 +506,13 @@ function hasVisibleDomContent(
       const childInvisible = isSelfInvisible(el);
       if (
         !childInvisible &&
-        (hasResolvedAccessibleLabel(el, visited, measurementBoundary) ||
+        (hasResolvedAccessibleLabel(el, visited) ||
           (el.localName === 'svg' && Boolean(el.querySelector('title')?.textContent?.trim())) ||
           (el.localName === 'img' && Boolean(el.getAttribute('alt')?.trim())))
       ) {
         return true;
       }
-      if (hasVisibleDomContent(el, childInvisible, visited, measurementBoundary)) return true;
+      if (hasVisibleDomContent(el, childInvisible, visited)) return true;
     }
   }
   return false;
@@ -753,6 +734,7 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
       {hasElement ? (
         <span
           ref={elementPresence.ref}
+          data-field-inline=""
           hidden={!hasContent}
           aria-hidden={!hasContent || undefined}
           className={hasContent ? 'contents' : 'hidden'}
@@ -889,6 +871,40 @@ function isThenableNode(value: unknown): value is PromiseLike<ReactNode> {
   );
 }
 
+function isBuiltInIteratorObject(iterator: unknown): boolean {
+  if ((typeof iterator !== 'object' && typeof iterator !== 'function') || iterator === null) {
+    return false;
+  }
+  if (
+    ITERATOR_PROTOTYPE !== null &&
+    Object.prototype.isPrototypeOf.call(ITERATOR_PROTOTYPE, iterator)
+  ) {
+    return true;
+  }
+  // Cross-realm (iframe / node:vm) built-in iterators inherit `%IteratorPrototype%`
+  // from their own realm, exposing a data `[Symbol.iterator]` property on the prototype chain.
+  let proto: object | null = Object.getPrototypeOf(iterator);
+  for (let depth = 0; depth < 3 && proto !== null; depth++) {
+    const desc = Object.getOwnPropertyDescriptor(proto, Symbol.iterator);
+    if (
+      desc &&
+      'value' in desc &&
+      typeof desc.value === 'function' &&
+      desc.value.name === '[Symbol.iterator]'
+    ) {
+      return true;
+    }
+    proto = Object.getPrototypeOf(proto);
+  }
+  return false;
+}
+
+function isRepeatableCollection(value: object): boolean {
+  if (value instanceof Set || value instanceof Map) return true;
+  const tag = Object.prototype.toString.call(value);
+  return tag === '[object Set]' || tag === '[object Map]';
+}
+
 function recordIterablePass(
   nextDrained: Map<object, ReactNode[][]> | undefined,
   value: object,
@@ -954,7 +970,7 @@ function normalizeRenderableNode(
     // `%IteratorPrototype%` cursor, excluding `Set`/`Map`) before calling `value[Symbol.iterator]()`
     // so both first and repeated single-pass occurrences replay identically on Suspense retries
     // without re-acquiring cursors, while custom repeatable factories still re-evaluate live.
-    const canCacheForRetry = !(value instanceof Set || value instanceof Map);
+    const canCacheForRetry = !isRepeatableCollection(value);
     const occIndex = passCounts?.get(value) ?? 0;
     if (canCacheForRetry && passCounts) passCounts.set(value, occIndex + 1);
     if (canCacheForRetry) {
@@ -973,11 +989,7 @@ function normalizeRenderableNode(
       }
     }
     const iterator = value[Symbol.iterator]();
-    const isBuiltInEsIterator =
-      ITERATOR_PROTOTYPE !== null &&
-      (typeof iterator === 'object' || typeof iterator === 'function') &&
-      iterator !== null &&
-      Object.prototype.isPrototypeOf.call(ITERATOR_PROTOTYPE, iterator);
+    const isBuiltInEsIterator = isBuiltInIteratorObject(iterator);
     const isSinglePass =
       canCacheForRetry && ((iterator as unknown) === value || isBuiltInEsIterator);
     if (isSinglePass) seenIterables?.add(value);
@@ -1038,6 +1050,7 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
         <>
           <span
             ref={inlinePresence.ref}
+            data-field-inline=""
             hidden={!hasInlineChildren}
             aria-hidden={!hasInlineChildren || undefined}
             className={hasInlineChildren ? 'contents' : 'hidden'}

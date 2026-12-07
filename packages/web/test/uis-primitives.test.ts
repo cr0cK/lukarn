@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import {
   derivePalette,
   deriveUisPalette,
@@ -1870,6 +1871,54 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       });
       assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Updated occ 1 + Occ 2');
 
+      // Cross-realm (node:vm) built-in array iterator cursor stays cached across Suspense retries.
+      const vmCursor = runInNewContext('["Cross-realm VM error"].values()') as Iterator<string>;
+      let vmAcqCalls = 0;
+      const vmWrappedIterable = {
+        [Symbol.iterator]() {
+          vmAcqCalls += 1;
+          if (vmAcqCalls > 1) throw new Error('Cross-realm cursor acquired twice');
+          return vmCursor;
+        },
+      };
+      let resolveVmRetry!: () => void;
+      let vmRetryReady = false;
+      const vmRetryPromise = new Promise<void>((resolve) => {
+        resolveVmRetry = resolve;
+      });
+      const VmSuspender = (): null => {
+        if (!vmRetryReady) throw vmRetryPromise;
+        return null;
+      };
+      let setVmState!: (next: { susp: boolean; active: boolean }) => void;
+      const VmHarness = () => {
+        const [{ susp, active }, setState] = useState({ susp: false, active: false });
+        setVmState = setState;
+        return h(
+          Field,
+          { id: 'vm-iter' },
+          h(FieldLabel, null, 'VM iter'),
+          h(FieldControl, null, h(Input)),
+          h(FieldError, null, active ? vmWrappedIterable : 'Idle vm'),
+          susp ? h(VmSuspender) : null,
+        );
+      };
+      wrappedRetryView.rerender(
+        wrapTree(h(Suspense, { fallback: h('div', null, 'Busy vm') }, h(VmHarness))),
+      );
+      await act(async () => {
+        startTransition(() => {
+          setVmState({ susp: true, active: true });
+        });
+      });
+      vmRetryReady = true;
+      await act(async () => {
+        resolveVmRetry();
+        await vmRetryPromise;
+      });
+      assert.equal(vmAcqCalls, 1);
+      assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Cross-realm VM error');
+
       // Sibling empty FieldError / FieldDescription slots must not wipe visible sibling registrations,
       // and block children (such as `<div>`) must switch outer tag from `<p>` to `<div>`.
       wrappedRetryView.rerender(
@@ -2250,6 +2299,22 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                     h('span', { role: 'img', 'aria-labelledby': 'self-ref-slot-error' }),
                   ),
                 ),
+                h(
+                  Field,
+                  { id: 'mutual-slot-field', error: 'Mutual fallback' },
+                  h(FieldLabel, null, 'Mutual slot field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    { id: 'mutual-slot-a' },
+                    h('span', { role: 'img', 'aria-labelledby': 'mutual-slot-b' }),
+                  ),
+                  h(
+                    FieldError,
+                    { id: 'mutual-slot-b' },
+                    h('span', { role: 'img', 'aria-labelledby': 'mutual-slot-a' }),
+                  ),
+                ),
               ),
             ),
           );
@@ -2266,6 +2331,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
             document.getElementById('self-ref-slot-error')?.textContent,
             'Self-ref fallback',
           );
+          assert.equal(document.getElementById('mutual-slot-a')?.textContent, 'Mutual fallback');
+          assert.equal(document.getElementById('mutual-slot-b')?.textContent, 'Mutual fallback');
           assert.equal(document.getElementById('move-ext-field-error')?.textContent, '');
           await act(async () => {
             const movedSection = document.createElement('section');
