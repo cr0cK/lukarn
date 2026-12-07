@@ -42,7 +42,7 @@ export function Sheet({
     onOpenChange,
   );
   return (
-    <OverlayCloseProvider value={{ open: resolvedOpen, close, isModal: modal }}>
+    <OverlayCloseProvider value={{ open: resolvedOpen, close, isModal: modal, trapsFocus: modal }}>
       <DialogPrimitive.Root
         open={resolvedOpen}
         onOpenChange={handleOpenChange}
@@ -131,7 +131,7 @@ export const SheetContent = forwardRef<
 ): ReactElement | null {
   const t = useT();
   const overlay = useOverlayClose();
-  const parentOverlayReady = useWaitForParentOverlay(overlay?.parentId, overlay?.overlayId);
+  const parentOverlayReady = useWaitForParentOverlay(overlay?.parentId);
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
 

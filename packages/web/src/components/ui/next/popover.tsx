@@ -9,6 +9,7 @@ import { cn } from '@/lib/cn';
 import {
   delegateEscapeToDescendant,
   getDefaultPortalContainer,
+  hasFocusedDescendantOverlay,
   isHiddenBehindActiveModal,
   OverlayCloseProvider,
   stopOverlayKeyPropagation,
@@ -37,7 +38,7 @@ export function Popover({
     onOpenChange,
   );
   return (
-    <OverlayCloseProvider value={{ open: resolvedOpen, close, isModal: modal }}>
+    <OverlayCloseProvider value={{ open: resolvedOpen, close, isModal: modal, trapsFocus: modal }}>
       <PopoverPrimitive.Root
         open={resolvedOpen}
         onOpenChange={handleOpenChange}
@@ -120,8 +121,9 @@ export const PopoverContent = forwardRef<
         data-slot="popover-content"
         onOpenAutoFocus={(event) => {
           if (
-            !overlay?.isModal &&
-            isHiddenBehindActiveModal(overlay?.overlayId, overlay?.ancestorIds)
+            hasFocusedDescendantOverlay(overlay?.overlayId) ||
+            (!overlay?.isModal &&
+              isHiddenBehindActiveModal(overlay?.overlayId, overlay?.ancestorIds))
           ) {
             event.preventDefault();
             return;

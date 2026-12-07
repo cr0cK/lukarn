@@ -51,6 +51,7 @@ interface ActiveOverlayEntry {
   parentId: symbol | null;
   contentEl: HTMLElement | null;
   isModal: boolean;
+  trapsFocus: boolean;
   onEscape: (event: KeyboardEvent) => void;
 }
 
@@ -64,17 +65,91 @@ const managedRevealedEls = new Set<Element>();
 const appOwnedAriaHiddenEls = new Set<Element>();
 const managedHostObservers: MutationObserver[] = [];
 const visibilitySubscribers = new Set<() => void>();
-const parentRemountSubscribers = new Set<(mountedId: symbol) => void>();
+let modalFocusTrapListener: ((event: FocusEvent) => void) | null = null;
+let lastModalFocusTarget: HTMLElement | null = null;
+let restoringModalFocus = false;
+
+function getLastFocusTrapModal(): ActiveOverlayEntry | undefined {
+  for (let i = activeOverlays.length - 1; i >= 0; i -= 1) {
+    if (activeOverlays[i]!.trapsFocus) {
+      return activeOverlays[i];
+    }
+  }
+  return undefined;
+}
+
+function syncModalFocusTrap(): void {
+  if (typeof document === 'undefined' || restoringModalFocus) return;
+  const activeModal = getLastFocusTrapModal();
+  if (!activeModal) {
+    if (modalFocusTrapListener) {
+      document.removeEventListener('focusin', modalFocusTrapListener);
+      modalFocusTrapListener = null;
+    }
+    lastModalFocusTarget = null;
+    return;
+  }
+
+  const focusScopeEntries = [activeModal, ...collectOverlayDescendants(activeModal.id)];
+  const isInsideScope = (node: Node | null): boolean =>
+    Boolean(node && focusScopeEntries.some((entry) => entry.contentEl?.contains(node)));
+
+  const restoreFocusToModal = (): void => {
+    restoringModalFocus = true;
+    try {
+      if (
+        lastModalFocusTarget &&
+        lastModalFocusTarget.isConnected &&
+        isInsideScope(lastModalFocusTarget)
+      ) {
+        lastModalFocusTarget.focus();
+        return;
+      }
+      const container = activeModal.contentEl;
+      if (!container || !container.isConnected) return;
+      const candidate = container.querySelector<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      (candidate ?? container).focus();
+    } finally {
+      restoringModalFocus = false;
+    }
+  };
+
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && isInsideScope(active)) {
+    lastModalFocusTarget = active;
+  } else if (
+    activeModal.contentEl?.isConnected &&
+    !(active instanceof HTMLElement && active.closest('[data-slot="toast"]'))
+  ) {
+    restoreFocusToModal();
+  }
+
+  if (!modalFocusTrapListener) {
+    modalFocusTrapListener = (event: FocusEvent) => {
+      if (restoringModalFocus) return;
+      const currentModal = getLastFocusTrapModal();
+      if (!currentModal) return;
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      const currentEntries = [currentModal, ...collectOverlayDescendants(currentModal.id)];
+      if (currentEntries.some((entry) => entry.contentEl?.contains(target))) {
+        if (target instanceof HTMLElement) {
+          lastModalFocusTarget = target;
+        }
+        return;
+      }
+      if (target instanceof HTMLElement && target.closest('[data-slot="toast"]')) return;
+      syncModalFocusTrap();
+    };
+    document.addEventListener('focusin', modalFocusTrapListener);
+  }
+}
 
 function notifyOverlayVisibility(): void {
   for (const listener of Array.from(visibilitySubscribers)) {
     listener();
-  }
-}
-
-function notifyParentOverlayMount(mountedId: symbol): void {
-  for (const listener of Array.from(parentRemountSubscribers)) {
-    listener(mountedId);
   }
 }
 
@@ -137,10 +212,16 @@ function maskNonLiveDescendants(
   for (const child of Array.from(el.children)) {
     if (revealedChain.has(child)) continue;
     if (child.localName === 'script' || child.localName === 'style') continue;
+    if (child.matches(INTERACTIVE_CONTROL_SELECTOR)) {
+      maskElement(child);
+      continue;
+    }
     const childIsLive = isLiveRegionEl(child);
     const childHasLive = childIsLive || child.querySelector(LIVE_REGION_SELECTOR) !== null;
     if (childHasLive) {
       maskNonLiveDescendants(child, insideLiveRegion || childIsLive, revealedChain);
+    } else if (insideLiveRegion && isInteractiveControlSubtree(child)) {
+      maskNonLiveDescendants(child, true, revealedChain);
     } else if (!insideLiveRegion || isInteractiveControlSubtree(child)) {
       maskElement(child);
     }
@@ -190,7 +271,7 @@ function releaseExternalAriaHidden(mutations: MutationRecord[]): boolean {
     for (let i = 0; i < ariaRecords.length; i += 1) {
       const rec = ariaRecords[i]!;
       const nextAria = i + 1 < ariaRecords.length ? ariaRecords[i + 1]!.oldValue : liveAria;
-      if (rec.oldValue === 'true' && nextAria === 'true') {
+      if ((rec.oldValue === 'true' || rec.oldValue === 'false') && nextAria === 'true') {
         appOwned = true;
       } else if (nextAria === 'false') {
         appOwned = false;
@@ -414,15 +495,7 @@ function syncOverlayAriaVisibility(): void {
   if (activeModal) {
     const ObserverCtor =
       document.body.ownerDocument.defaultView?.MutationObserver ?? globalThis.MutationObserver;
-    const bodyAttrObserver =
-      typeof ObserverCtor === 'function'
-        ? new ObserverCtor((mutations) => {
-            if (releaseExternalAriaHidden(mutations)) {
-              syncOverlayAriaVisibility();
-            }
-          })
-        : null;
-    const bodyLiveObserver =
+    const bodyChildObserver =
       typeof ObserverCtor === 'function'
         ? new ObserverCtor((mutations) => {
             if (releaseExternalAriaHidden(mutations)) {
@@ -434,29 +507,29 @@ function syncOverlayAriaVisibility(): void {
     for (const child of Array.from(document.body.children)) {
       if (revealedChain.has(child)) continue;
       if (child.localName === 'script' || child.localName === 'style') continue;
-      if (hasLiveRegionDescendant(child)) {
+      if (!child.matches(INTERACTIVE_CONTROL_SELECTOR) && hasLiveRegionDescendant(child)) {
+        if (
+          child.getAttribute('aria-hidden') === 'true' &&
+          child.getAttribute('data-aria-hidden') === 'true'
+        ) {
+          child.removeAttribute('aria-hidden');
+          child.setAttribute('data-uis-revealed', 'true');
+          managedRevealedEls.add(child);
+        }
         maskNonLiveDescendants(child, isLiveRegionEl(child), revealedChain);
-        bodyLiveObserver?.observe(child, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ['aria-hidden', 'data-aria-hidden', 'role', 'tabindex', 'aria-live'],
-          attributeOldValue: true,
-        });
-        continue;
+      } else {
+        maskElement(child);
       }
-      maskElement(child);
-      bodyAttrObserver?.observe(child, {
+      bodyChildObserver?.observe(child, {
+        childList: true,
+        subtree: true,
         attributes: true,
-        attributeFilter: ['aria-hidden', 'data-aria-hidden'],
+        attributeFilter: ['aria-hidden', 'data-aria-hidden', 'role', 'tabindex', 'aria-live'],
         attributeOldValue: true,
       });
     }
-    if (bodyAttrObserver) {
-      managedHostObservers.push(bodyAttrObserver);
-    }
-    if (bodyLiveObserver) {
-      managedHostObservers.push(bodyLiveObserver);
+    if (bodyChildObserver) {
+      managedHostObservers.push(bodyChildObserver);
     }
     if (typeof ObserverCtor === 'function') {
       const bodyObserver = new ObserverCtor((mutations) => {
@@ -477,6 +550,7 @@ interface OverlayControlValue {
   parentId: symbol | null;
   ancestorIds: readonly symbol[];
   isModal: boolean;
+  trapsFocus: boolean;
 }
 
 const OverlayParentContext = createContext<symbol | null>(null);
@@ -513,17 +587,26 @@ export function OverlayCloseProvider({
   value,
   children,
 }: {
-  value: { open: boolean; close: () => void; isModal?: boolean };
+  value: { open: boolean; close: () => void; isModal?: boolean; trapsFocus?: boolean };
   children: ReactNode;
 }): ReactElement {
   const parentId = useContext(OverlayParentContext);
   const parentChain = useContext(OverlayParentChainContext);
   const [overlayId] = useState(() => Symbol('overlay'));
   const isModal = value.isModal ?? false;
+  const trapsFocus = value.trapsFocus ?? false;
   const ancestorIds = useMemo(() => [...parentChain, overlayId], [parentChain, overlayId]);
   const contextValue = useMemo<OverlayControlValue>(
-    () => ({ open: value.open, close: value.close, overlayId, parentId, ancestorIds, isModal }),
-    [value.open, value.close, overlayId, parentId, ancestorIds, isModal],
+    () => ({
+      open: value.open,
+      close: value.close,
+      overlayId,
+      parentId,
+      ancestorIds,
+      isModal,
+      trapsFocus,
+    }),
+    [value.open, value.close, overlayId, parentId, ancestorIds, isModal, trapsFocus],
   );
 
   useLayoutEffect(() => {
@@ -730,7 +813,12 @@ export function useRegisterOverlayEscape(
   enabled?: boolean,
   contentEl?: HTMLElement | null,
   portalContainer?: HTMLElement | null,
-  explicitIdentity?: { id: symbol; parentId: symbol | null; isModal?: boolean },
+  explicitIdentity?: {
+    id: symbol;
+    parentId: symbol | null;
+    isModal?: boolean;
+    trapsFocus?: boolean;
+  },
 ): void {
   const overlay = useOverlayClose();
   const contextParentId = useContext(OverlayParentContext);
@@ -743,6 +831,7 @@ export function useRegisterOverlayEscape(
         ? overlay.parentId
         : contextParentId;
   const isModal = explicitIdentity?.isModal ?? overlay?.isModal ?? false;
+  const trapsFocus = explicitIdentity?.trapsFocus ?? overlay?.trapsFocus ?? false;
   const isEnabled = enabled ?? overlay?.open ?? true;
   const resolvedPortalKey = portalContainer ?? getDefaultPortalContainer() ?? null;
   const onEscapeRef = useRef(onEscape);
@@ -758,6 +847,7 @@ export function useRegisterOverlayEscape(
       parentId,
       contentEl,
       isModal,
+      trapsFocus,
       onEscape: (event) => onEscapeRef.current(event),
     };
     const descendants = collectOverlayDescendants(id);
@@ -781,16 +871,17 @@ export function useRegisterOverlayEscape(
       }
       notifyOverlayVisibility();
     };
-  }, [id, parentId, isModal, isEnabled, contentEl, resolvedPortalKey]);
+  }, [id, parentId, isModal, trapsFocus, isEnabled, contentEl, resolvedPortalKey]);
 
   useEffect(() => {
     if (!isEnabled || !contentEl) return;
     syncOverlayAriaVisibility();
-    notifyParentOverlayMount(id);
+    syncModalFocusTrap();
     return () => {
       syncOverlayAriaVisibility();
+      syncModalFocusTrap();
     };
-  }, [id, parentId, isModal, isEnabled, contentEl, resolvedPortalKey]);
+  }, [id, parentId, isModal, trapsFocus, isEnabled, contentEl, resolvedPortalKey]);
 }
 
 /**
@@ -871,39 +962,14 @@ export function useHiddenBehindActiveModal(
  * when its enclosing overlay mounts in the same React commit so the child
  * modal's FocusScope and DismissableLayer stack cleanly on top of the parent's.
  */
-export function useWaitForParentOverlay(
-  parentId: symbol | null | undefined,
-  selfId?: symbol,
-): boolean {
-  const ancestorChain = useContext(OverlayParentChainContext);
+export function useWaitForParentOverlay(parentId: symbol | null | undefined): boolean {
   const [ready, setReady] = useState(
     () => !parentId || activeOverlays.some((entry) => entry.id === parentId),
   );
-  const readyRef = useRef(ready);
-  readyRef.current = ready;
 
   useEffect(() => {
-    if (!readyRef.current) {
-      setReady(true);
-    }
-  });
-
-  useLayoutEffect(() => {
-    const strictAncestors = selfId
-      ? ancestorChain.filter((item) => item !== selfId)
-      : ancestorChain;
-    if (strictAncestors.length === 0) return;
-
-    const onAncestorRemount = (mountedId: symbol) => {
-      if (strictAncestors.includes(mountedId) && readyRef.current) {
-        setReady(false);
-      }
-    };
-    parentRemountSubscribers.add(onAncestorRemount);
-    return () => {
-      parentRemountSubscribers.delete(onAncestorRemount);
-    };
-  }, [ancestorChain, selfId]);
+    setReady(true);
+  }, []);
 
   return ready;
 }

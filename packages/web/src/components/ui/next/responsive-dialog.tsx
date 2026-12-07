@@ -68,7 +68,7 @@ export function ResponsiveDialog({
   const restoreOpenerFocus = useRestoreOpenerFocus(open, openerRef);
   const parentId = useOverlayParentId();
   const [overlayId] = useState(() => Symbol('responsive-dialog'));
-  const parentOverlayReady = useWaitForParentOverlay(parentId, overlayId);
+  const parentOverlayReady = useWaitForParentOverlay(parentId);
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
 
   useRegisterOverlayEscape(
@@ -80,7 +80,7 @@ export function ResponsiveDialog({
     open && parentOverlayReady,
     contentEl,
     portalContainer,
-    { id: overlayId, parentId, isModal: true },
+    { id: overlayId, parentId, isModal: true, trapsFocus: true },
   );
 
   return (

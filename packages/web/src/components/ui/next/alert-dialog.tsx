@@ -40,7 +40,7 @@ export function AlertDialog({
     onOpenChange,
   );
   return (
-    <OverlayCloseProvider value={{ open: resolvedOpen, close, isModal: true }}>
+    <OverlayCloseProvider value={{ open: resolvedOpen, close, isModal: true, trapsFocus: true }}>
       <AlertDialogPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
     </OverlayCloseProvider>
   );
@@ -99,7 +99,7 @@ export const AlertDialogContent = forwardRef<
   ref,
 ): ReactElement | null {
   const overlay = useOverlayClose();
-  const parentOverlayReady = useWaitForParentOverlay(overlay?.parentId, overlay?.overlayId);
+  const parentOverlayReady = useWaitForParentOverlay(overlay?.parentId);
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
 

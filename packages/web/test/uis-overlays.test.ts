@@ -2931,6 +2931,140 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       screen.getByRole('button', { name: 'Pre-Dialog App Control' }),
       'Same-tick aria-hidden="true" then "false" must keep host visible after modal close',
     );
+
+    // Same-tick false followed by true before close preserves app-owned aria-hidden="true".
+    preHost.removeAttribute('aria-hidden');
+    preModalOpen = true;
+    preHostView.rerender(renderPreHostModal());
+    preHost.setAttribute('aria-hidden', 'false');
+    preHost.setAttribute('aria-hidden', 'true');
+    preModalOpen = false;
+    preHostView.rerender(renderPreHostModal());
+    assert.equal(
+      screen.queryByRole('button', { name: 'Pre-Dialog App Control' }) === null,
+      true,
+      'Same-tick aria-hidden="false" then "true" must preserve hidden host after modal close',
+    );
+
+    // Parent Popover portalContainer swap preserves sibling/child ResponsiveDialog input draft and focus trap.
+    cleanup();
+    const { PHONE_QUERY, useMediaQuery } = await import('../src/lib/useMediaQuery');
+    const desktopHost = document.createElement('div');
+    const phoneHost = document.createElement('div');
+    const bgDraftTrap = document.createElement('button');
+    bgDraftTrap.type = 'button';
+    bgDraftTrap.textContent = 'Outside Draft Trap';
+    document.body.append(desktopHost, phoneHost, bgDraftTrap);
+
+    function PortalSwapDraftHarness(): ReactElement {
+      const isPhone = useMediaQuery(PHONE_QUERY);
+      return h(
+        Providers,
+        null,
+        h(
+          Popover,
+          { open: true, modal: false },
+          h(PopoverTrigger, null, 'Parent trigger'),
+          h(
+            PopoverContent,
+            { portalContainer: isPhone ? phoneHost : desktopHost },
+            h(Button, null, 'Parent Pop Action'),
+          ),
+          h(ResponsiveDialog, {
+            open: true,
+            onClose: () => {},
+            title: 'Child Editor',
+            children: h(Input, { 'aria-label': 'Draft', defaultValue: 'Initial' }),
+          }),
+        ),
+      );
+    }
+    render(h(PortalSwapDraftHarness));
+    const draftBefore = screen.getByRole<HTMLInputElement>('textbox', { name: 'Draft' });
+    draftBefore.value = 'Unsaved text';
+    draftBefore.focus();
+    act(() => {
+      mediaController.setPhone(true);
+    });
+    const draftAfter = screen.getByRole<HTMLInputElement>('textbox', { name: 'Draft' });
+    assert.ok(
+      draftBefore === draftAfter,
+      'ResponsiveDialog input must not remount across parent portal swap',
+    );
+    assert.equal(draftAfter.value, 'Unsaved text');
+    bgDraftTrap.focus();
+    assert.ok(
+      document.activeElement?.closest('[data-slot="responsive-dialog"]') !== null,
+      'Focus must remain trapped in ResponsiveDialog after parent Popover swaps portalContainer',
+    );
+
+    // Late live region inserted into an already-masked body child becomes discoverable while masking controls,
+    // and interactive controls with aria-live or wrapping [role="status"] remain masked.
+    cleanup();
+    const maskedSection = document.createElement('section');
+    const maskedSectionBtn = document.createElement('button');
+    maskedSectionBtn.type = 'button';
+    maskedSectionBtn.textContent = 'Masked Section Action';
+    maskedSection.appendChild(maskedSectionBtn);
+    document.body.appendChild(maskedSection);
+
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Mask Test'),
+            h(Button, null, 'Inside Modal'),
+          ),
+        ),
+      ),
+    );
+    assert.equal(screen.queryByRole('button', { name: 'Masked Section Action' }) === null, true);
+
+    const lateStatus = document.createElement('span');
+    lateStatus.setAttribute('role', 'status');
+    lateStatus.textContent = 'Section synced';
+    maskedSection.appendChild(lateStatus);
+
+    const liveButton = document.createElement('button');
+    liveButton.type = 'button';
+    liveButton.setAttribute('aria-live', 'polite');
+    liveButton.textContent = 'Interactive Live Button';
+    document.body.appendChild(liveButton);
+
+    const roleButtonWrappingStatus = document.createElement('div');
+    roleButtonWrappingStatus.setAttribute('role', 'button');
+    roleButtonWrappingStatus.setAttribute('tabindex', '0');
+    const wrappedStatus = document.createElement('span');
+    wrappedStatus.setAttribute('role', 'status');
+    wrappedStatus.textContent = 'Wrapped status';
+    roleButtonWrappingStatus.appendChild(wrappedStatus);
+    document.body.appendChild(roleButtonWrappingStatus);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    assert.ok(
+      screen.getAllByRole('status').some((el) => el.textContent?.includes('Section synced')),
+      'First live region appended inside existing masked body child must be exposed',
+    );
+    assert.equal(screen.queryByRole('button', { name: 'Masked Section Action' }) === null, true);
+    assert.equal(
+      screen.queryByRole('button', { name: 'Interactive Live Button' }) === null,
+      true,
+      'Body button with aria-live must stay masked during open modal',
+    );
+    assert.equal(
+      screen.queryByRole('button', { name: /Wrapped status/ }) === null,
+      true,
+      'Interactive role="button" wrapping a status must stay masked during open modal',
+    );
   });
 });
 
