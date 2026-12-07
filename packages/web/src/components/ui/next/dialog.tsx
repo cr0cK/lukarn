@@ -6,15 +6,17 @@ import {
   forwardRef,
   type HTMLAttributes,
   type ReactElement,
+  useState,
 } from 'react';
 import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
 import {
   OverlayCloseProvider,
-  OverlayEscapeRegistration,
   stopOverlayKeyPropagation,
   useControllableOpen,
+  useMergedRef,
   useOverlayClose,
+  useRegisterOverlayEscape,
 } from './overlay-keys';
 
 /** Props accepted by `Dialog`. */
@@ -95,12 +97,25 @@ export const DialogContent = forwardRef<
 ): ReactElement {
   const t = useT();
   const overlay = useOverlayClose();
+  const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
+  const mergedRef = useMergedRef(ref, setContentEl);
+
+  useRegisterOverlayEscape(
+    (event) => {
+      onEscapeKeyDown?.(event);
+      if (!event.defaultPrevented) {
+        overlay?.close();
+      }
+    },
+    undefined,
+    contentEl,
+  );
 
   return (
     <DialogPortal container={portalContainer ?? undefined}>
       <DialogOverlay />
       <DialogPrimitive.Content
-        ref={ref}
+        ref={mergedRef}
         data-slot="dialog-content"
         aria-describedby={ariaDescribedby}
         onEscapeKeyDown={(event) => {
@@ -114,15 +129,6 @@ export const DialogContent = forwardRef<
         {...props}
       >
         {children}
-        <OverlayEscapeRegistration
-          onEscape={(event) => {
-            onEscapeKeyDown?.(event);
-            if (!event.defaultPrevented) {
-              overlay?.close();
-            }
-          }}
-          layerKey={portalContainer}
-        />
         {showCloseButton && (
           <DialogPrimitive.Close
             aria-label={t('common.close')}

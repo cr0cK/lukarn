@@ -172,6 +172,15 @@ export function Toaster(): ReactElement {
     const recovery = focusRecoveryRef.current;
     if (!recovery) return;
     focusRecoveryRef.current = null;
+    const active = document.activeElement;
+    const viewport = viewportRef.current;
+    const activeOnPage =
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      (!viewport || !viewport.contains(active));
+    // Preserve focus if the same batch already moved it to a page control.
+    if (activeOnPage) return;
     if (items.length === 0) {
       const target = lastExternalFocusRef.current;
       if (target && target.isConnected) {
@@ -179,7 +188,6 @@ export function Toaster(): ReactElement {
       }
       return;
     }
-    const viewport = viewportRef.current;
     if (!viewport) return;
     const nextTarget = viewport.querySelector<HTMLElement>(
       '[data-slot="toast"] button, [data-slot="toast"]',

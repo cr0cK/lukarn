@@ -159,6 +159,8 @@ const { setActiveLocale } = await import('../src/lib/i18n/locale');
 const { fr } = await import('../src/lib/i18n/messages-fr');
 const {
   AccountMenu,
+  AlertDialog,
+  AlertDialogContent,
   Button,
   ConfirmDialog,
   DataTableShell,
@@ -1465,46 +1467,45 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     assert.equal(openA, false, 'Dialog A moved to a new portalContainer becomes topmost');
     assert.equal(openB, true, 'Dialog B must remain open');
 
-    // Concurrent open (same commit with explicit portalContainer) and parent portal move keep Select on top.
+    // Explicit-portal Dialog moving containers while nested default-portal Select is open keeps Select on top.
     toast.dismiss();
+    cleanup();
     let concurrentDialogOpen = true;
     let concurrentSelectOpen = true;
     const renderConcurrent = (container: HTMLElement) =>
-      view.rerender(
-        h(
-          Providers,
-          null,
-          h(ResponsiveDialog, {
-            open: concurrentDialogOpen,
-            title: 'Host Dialog',
-            portalContainer: container,
-            onClose: () => {
-              concurrentDialogOpen = false;
-            },
-            children: h(
-              Select,
-              {
-                open: concurrentSelectOpen,
-                onOpenChange: (next) => {
-                  concurrentSelectOpen = next;
-                },
-                defaultValue: 'viewer',
+      h(
+        Providers,
+        null,
+        h(ResponsiveDialog, {
+          open: concurrentDialogOpen,
+          title: 'Host Dialog',
+          portalContainer: container,
+          onClose: () => {
+            concurrentDialogOpen = false;
+          },
+          children: h(
+            Select,
+            {
+              open: concurrentSelectOpen,
+              onOpenChange: (next) => {
+                concurrentSelectOpen = next;
               },
-              h(SelectTrigger, { 'aria-label': 'Concurrent role' }, h(SelectValue, null)),
-              h(
-                SelectContent,
-                { portalContainer: container },
-                h(SelectItem, { value: 'viewer' }, 'Viewer'),
-                h(SelectItem, { value: 'admin' }, 'Admin'),
-              ),
+              defaultValue: 'viewer',
+            },
+            h(SelectTrigger, { 'aria-label': 'Concurrent role' }, h(SelectValue, null)),
+            h(
+              SelectContent,
+              null,
+              h(SelectItem, { value: 'viewer' }, 'Viewer'),
+              h(SelectItem, { value: 'admin' }, 'Admin'),
             ),
-          }),
-          h(Toaster),
-        ),
+          ),
+        }),
+        h(Toaster),
       );
 
-    renderConcurrent(portalA);
-    renderConcurrent(portalB);
+    const concurrentView = render(renderConcurrent(portalA));
+    concurrentView.rerender(renderConcurrent(portalB));
     act(() => {
       toast.success('Concurrent');
     });
@@ -1516,55 +1517,95 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     );
     assert.equal(concurrentDialogOpen, true, 'Enclosing ResponsiveDialog must stay open');
 
+    // Concurrent default-portal ResponsiveDialog + explicit-portal Popover:
+    // Toast Escape matches Radix layer order (closes parent Dialog mounted on Render 2).
+    toast.dismiss();
+    cleanup();
+    let parentDlgOpen = true;
+    let explicitPopOpen = true;
+    render(
+      h(
+        Providers,
+        null,
+        h(ResponsiveDialog, {
+          open: parentDlgOpen,
+          title: 'Default Parent',
+          onClose: () => {
+            parentDlgOpen = false;
+          },
+          children: h(
+            Popover,
+            {
+              open: explicitPopOpen,
+              onOpenChange: (next) => {
+                explicitPopOpen = next;
+              },
+            },
+            h(PopoverTrigger, null, 'Pop'),
+            h(PopoverContent, { portalContainer: portalA }, 'Explicit child popover'),
+          ),
+        }),
+        h(Toaster),
+      ),
+    );
+    act(() => {
+      toast.success('Parent first');
+    });
+    fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
+    assert.equal(
+      parentDlgOpen,
+      false,
+      'Default-portal parent Dialog mounted after explicit child Popover closes first under Toast',
+    );
+
     // Separate-branch foreground Dialog B must close before an open Select inside background Dialog A.
     toast.dismiss();
+    cleanup();
     let bgDialogOpen = true;
     let bgSelectOpen = true;
     let fgDialogOpen = false;
     const renderTwoBranches = () =>
-      view.rerender(
-        h(
-          Providers,
-          null,
-          h(ResponsiveDialog, {
-            open: bgDialogOpen,
-            title: 'Background Dialog',
-            onClose: () => {
-              bgDialogOpen = false;
-            },
-            children: h(
-              Select,
-              {
-                open: bgSelectOpen,
-                onOpenChange: (next) => {
-                  bgSelectOpen = next;
-                },
-                defaultValue: 'viewer',
+      h(
+        Providers,
+        null,
+        h(ResponsiveDialog, {
+          open: bgDialogOpen,
+          title: 'Background Dialog',
+          onClose: () => {
+            bgDialogOpen = false;
+          },
+          children: h(
+            Select,
+            {
+              open: bgSelectOpen,
+              onOpenChange: (next) => {
+                bgSelectOpen = next;
               },
-              h(SelectTrigger, { 'aria-label': 'Background role' }, h(SelectValue, null)),
-              h(
-                SelectContent,
-                null,
-                h(SelectItem, { value: 'viewer' }, 'Viewer'),
-                h(SelectItem, { value: 'admin' }, 'Admin'),
-              ),
-            ),
-          }),
-          h(ResponsiveDialog, {
-            open: fgDialogOpen,
-            title: 'Foreground Dialog',
-            onClose: () => {
-              fgDialogOpen = false;
+              defaultValue: 'viewer',
             },
-            children: h('div', null, 'Foreground'),
-          }),
-          h(Toaster),
-        ),
+            h(SelectTrigger, { 'aria-label': 'Background role' }, h(SelectValue, null)),
+            h(
+              SelectContent,
+              null,
+              h(SelectItem, { value: 'viewer' }, 'Viewer'),
+              h(SelectItem, { value: 'admin' }, 'Admin'),
+            ),
+          ),
+        }),
+        h(ResponsiveDialog, {
+          open: fgDialogOpen,
+          title: 'Foreground Dialog',
+          onClose: () => {
+            fgDialogOpen = false;
+          },
+          children: h('div', null, 'Foreground'),
+        }),
+        h(Toaster),
       );
 
-    renderTwoBranches();
+    const twoBranchView = render(renderTwoBranches());
     fgDialogOpen = true;
-    renderTwoBranches();
+    twoBranchView.rerender(renderTwoBranches());
     act(() => {
       toast.success('Branch toast');
     });
@@ -1686,6 +1727,49 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
     assert.equal(subEscapeCount, 2);
     assert.equal(document.querySelector('[data-slot="dropdown-menu-content"]') === null, true);
+  });
+
+  it('supports asChild on PopoverContent, DropdownMenuContent, DropdownMenuSubContent, and AlertDialogContent without Slot errors', () => {
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Popover,
+          { open: true },
+          h(PopoverTrigger, null, 'Trigger'),
+          h(PopoverContent, { asChild: true }, h('section', null, 'Popover Panel')),
+        ),
+        h(
+          DropdownMenu,
+          { open: true },
+          h(DropdownMenuTrigger, null, 'Menu'),
+          h(
+            DropdownMenuContent,
+            { asChild: true },
+            h(
+              'div',
+              null,
+              h(
+                DropdownMenuSub,
+                { open: true },
+                h(DropdownMenuSubTrigger, null, 'More'),
+                h(DropdownMenuSubContent, { asChild: true }, h('section', null, 'Sub Panel')),
+              ),
+            ),
+          ),
+        ),
+        h(
+          AlertDialog,
+          { open: true },
+          h(AlertDialogContent, { asChild: true }, h('section', null, 'Alert Panel')),
+        ),
+      ),
+    );
+
+    assert.match(document.body.textContent ?? '', /Popover Panel/);
+    assert.match(document.body.textContent ?? '', /Sub Panel/);
+    assert.match(document.body.textContent ?? '', /Alert Panel/);
   });
 });
 
@@ -1853,6 +1937,30 @@ describe('UIS-P2 Toaster and toast', () => {
       document.activeElement === focusBtn,
       'Dismissing replaced toast restores focus to prior page control',
     );
+
+    // Same-batch replace + explicit page control focus must NOT be overridden back into toast viewport.
+    let replaceId3 = '';
+    let replaceId4 = '';
+    act(() => {
+      replaceId3 = toast.success('Keep page focus before');
+    });
+    const keepClose = document.querySelector<HTMLButtonElement>(
+      '[data-slot="toast"] button[aria-label="Close"]',
+    )!;
+    assert.ok(keepClose);
+    keepClose.focus();
+    act(() => {
+      toast.dismiss(replaceId3);
+      replaceId4 = toast.success('Keep page focus after');
+      focusBtn.focus();
+    });
+    assert.ok(
+      document.activeElement === focusBtn,
+      'Explicit page focus in the same batch as toast replacement must not be stolen back to viewport',
+    );
+    act(() => {
+      toast.dismiss(replaceId4);
+    });
 
     // Switch to French locale on a fresh LocaleProvider and verify localized labels
     // (temporarily override providerLabel to ensure ToastPrimitive.Provider reads it).

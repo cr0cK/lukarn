@@ -6,14 +6,16 @@ import {
   forwardRef,
   type HTMLAttributes,
   type ReactElement,
+  useState,
 } from 'react';
 import { cn } from '@/lib/cn';
 import {
   OverlayCloseProvider,
-  OverlayEscapeRegistration,
   stopOverlayKeyPropagation,
   useControllableOpen,
+  useMergedRef,
   useOverlayClose,
+  useRegisterOverlayEscape,
 } from './overlay-keys';
 
 /** Props accepted by `DropdownMenu`. */
@@ -128,15 +130,28 @@ export const DropdownMenuSubContent = forwardRef<
   ComponentRef<typeof DropdownMenuPrimitive.SubContent>,
   DropdownMenuSubContentProps
 >(function DropdownMenuSubContent(
-  { className, portalContainer, children, onEscapeKeyDown, onKeyDown, ...props },
+  { className, portalContainer, onEscapeKeyDown, onKeyDown, ...props },
   ref,
 ): ReactElement {
   const overlay = useOverlayClose();
+  const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
+  const mergedRef = useMergedRef(ref, setContentEl);
+
+  useRegisterOverlayEscape(
+    (event) => {
+      onEscapeKeyDown?.(event);
+      if (!event.defaultPrevented) {
+        overlay?.close();
+      }
+    },
+    undefined,
+    contentEl,
+  );
 
   return (
     <DropdownMenuPortal container={portalContainer ?? undefined}>
       <DropdownMenuPrimitive.SubContent
-        ref={ref}
+        ref={mergedRef}
         data-slot="dropdown-menu-sub-content"
         onEscapeKeyDown={(event) => {
           stopOverlayKeyPropagation(event);
@@ -151,18 +166,7 @@ export const DropdownMenuSubContent = forwardRef<
           className,
         )}
         {...props}
-      >
-        {children}
-        <OverlayEscapeRegistration
-          onEscape={(event) => {
-            onEscapeKeyDown?.(event);
-            if (!event.defaultPrevented) {
-              overlay?.close();
-            }
-          }}
-          layerKey={portalContainer}
-        />
-      </DropdownMenuPrimitive.SubContent>
+      />
     </DropdownMenuPortal>
   );
 });
@@ -183,15 +187,28 @@ export const DropdownMenuContent = forwardRef<
   ComponentRef<typeof DropdownMenuPrimitive.Content>,
   DropdownMenuContentProps
 >(function DropdownMenuContent(
-  { className, sideOffset = 6, portalContainer, children, onEscapeKeyDown, onKeyDown, ...props },
+  { className, sideOffset = 6, portalContainer, onEscapeKeyDown, onKeyDown, ...props },
   ref,
 ): ReactElement {
   const overlay = useOverlayClose();
+  const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
+  const mergedRef = useMergedRef(ref, setContentEl);
+
+  useRegisterOverlayEscape(
+    (event) => {
+      onEscapeKeyDown?.(event);
+      if (!event.defaultPrevented) {
+        overlay?.close();
+      }
+    },
+    undefined,
+    contentEl,
+  );
 
   return (
     <DropdownMenuPortal container={portalContainer ?? undefined}>
       <DropdownMenuPrimitive.Content
-        ref={ref}
+        ref={mergedRef}
         sideOffset={sideOffset}
         data-slot="dropdown-menu-content"
         onEscapeKeyDown={(event) => {
@@ -207,18 +224,7 @@ export const DropdownMenuContent = forwardRef<
           className,
         )}
         {...props}
-      >
-        {children}
-        <OverlayEscapeRegistration
-          onEscape={(event) => {
-            onEscapeKeyDown?.(event);
-            if (!event.defaultPrevented) {
-              overlay?.close();
-            }
-          }}
-          layerKey={portalContainer}
-        />
-      </DropdownMenuPrimitive.Content>
+      />
     </DropdownMenuPortal>
   );
 });

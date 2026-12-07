@@ -6,15 +6,17 @@ import {
   forwardRef,
   type HTMLAttributes,
   type ReactElement,
+  useState,
 } from 'react';
 import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
 import {
   OverlayCloseProvider,
-  OverlayEscapeRegistration,
   stopOverlayKeyPropagation,
   useControllableOpen,
+  useMergedRef,
   useOverlayClose,
+  useRegisterOverlayEscape,
 } from './overlay-keys';
 
 /** Props accepted by `Sheet`. */
@@ -110,12 +112,25 @@ export const SheetContent = forwardRef<
 ): ReactElement {
   const t = useT();
   const overlay = useOverlayClose();
+  const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
+  const mergedRef = useMergedRef(ref, setContentEl);
+
+  useRegisterOverlayEscape(
+    (event) => {
+      onEscapeKeyDown?.(event);
+      if (!event.defaultPrevented) {
+        overlay?.close();
+      }
+    },
+    undefined,
+    contentEl,
+  );
 
   return (
     <SheetPortal container={portalContainer ?? undefined}>
       <SheetOverlay />
       <DialogPrimitive.Content
-        ref={ref}
+        ref={mergedRef}
         data-slot="sheet-content"
         aria-describedby={ariaDescribedby}
         onEscapeKeyDown={(event) => {
@@ -141,15 +156,6 @@ export const SheetContent = forwardRef<
           </div>
         )}
         {children}
-        <OverlayEscapeRegistration
-          onEscape={(event) => {
-            onEscapeKeyDown?.(event);
-            if (!event.defaultPrevented) {
-              overlay?.close();
-            }
-          }}
-          layerKey={portalContainer}
-        />
         {showCloseButton && (
           <DialogPrimitive.Close
             aria-label={t('common.close')}

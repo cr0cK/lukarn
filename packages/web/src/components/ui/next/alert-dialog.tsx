@@ -5,15 +5,17 @@ import {
   forwardRef,
   type HTMLAttributes,
   type ReactElement,
+  useState,
 } from 'react';
 import { cn } from '@/lib/cn';
 import { buttonVariants } from './button';
 import {
   OverlayCloseProvider,
-  OverlayEscapeRegistration,
   stopOverlayKeyPropagation,
   useControllableOpen,
+  useMergedRef,
   useOverlayClose,
+  useRegisterOverlayEscape,
 } from './overlay-keys';
 
 /** Props accepted by `AlertDialog`. */
@@ -78,23 +80,29 @@ export const AlertDialogContent = forwardRef<
   ComponentRef<typeof AlertDialogPrimitive.Content>,
   AlertDialogContentProps
 >(function AlertDialogContent(
-  {
-    className,
-    portalContainer,
-    children,
-    onEscapeKeyDown,
-    'aria-describedby': ariaDescribedby,
-    ...props
-  },
+  { className, portalContainer, onEscapeKeyDown, 'aria-describedby': ariaDescribedby, ...props },
   ref,
 ): ReactElement {
   const overlay = useOverlayClose();
+  const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
+  const mergedRef = useMergedRef(ref, setContentEl);
+
+  useRegisterOverlayEscape(
+    (event) => {
+      onEscapeKeyDown?.(event);
+      if (!event.defaultPrevented) {
+        overlay?.close();
+      }
+    },
+    undefined,
+    contentEl,
+  );
 
   return (
     <AlertDialogPortal container={portalContainer ?? undefined}>
       <AlertDialogOverlay />
       <AlertDialogPrimitive.Content
-        ref={ref}
+        ref={mergedRef}
         data-slot="alert-dialog-content"
         aria-describedby={ariaDescribedby}
         onEscapeKeyDown={(event) => {
@@ -106,18 +114,7 @@ export const AlertDialogContent = forwardRef<
           className,
         )}
         {...props}
-      >
-        {children}
-        <OverlayEscapeRegistration
-          onEscape={(event) => {
-            onEscapeKeyDown?.(event);
-            if (!event.defaultPrevented) {
-              overlay?.close();
-            }
-          }}
-          layerKey={portalContainer}
-        />
-      </AlertDialogPrimitive.Content>
+      />
     </AlertDialogPortal>
   );
 });

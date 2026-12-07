@@ -1,15 +1,13 @@
 import {
   createContext,
-  createElement,
+  type ForwardedRef,
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactElement,
-  type ReactNode,
+  type RefCallback,
   type RefObject,
   useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -44,70 +42,49 @@ export function stopOverlayKeyPropagation(
 
 interface ActiveOverlayEntry {
   id: symbol;
-  parentId: symbol | null;
   onEscape: (event: KeyboardEvent) => void;
 }
 
 const activeOverlays: ActiveOverlayEntry[] = [];
 
-function collectOverlaySubtree(rootId: symbol): ActiveOverlayEntry[] {
-  const subtreeIds = new Set<symbol>([rootId]);
-  let added = true;
-  while (added) {
-    added = false;
-    for (const item of activeOverlays) {
-      if (!subtreeIds.has(item.id) && item.parentId !== null && subtreeIds.has(item.parentId)) {
-        subtreeIds.add(item.id);
-        added = true;
-      }
-    }
-  }
-  return activeOverlays.filter((item) => item.id !== rootId && subtreeIds.has(item.id));
-}
-
 interface OverlayControlValue {
   open: boolean;
   close: () => void;
-  overlayId: symbol;
-  parentId: symbol | null;
 }
 
-const OverlayParentContext = createContext<symbol | null>(null);
 const OverlayCloseContext = createContext<OverlayControlValue | null>(null);
 
-/** Provider binding descendants to an enclosing overlay's registration ID. */
-export const OverlayParentProvider = OverlayParentContext.Provider;
-
-/** Reads the enclosing overlay's registration ID, or `null` at top level. */
-export function useOverlayParentId(): symbol | null {
-  return useContext(OverlayParentContext);
-}
-
-/** Provider exposing the enclosing overlay root's open state, close callback, and tree linkage. */
-export function OverlayCloseProvider({
-  value,
-  children,
-}: {
-  value: { open: boolean; close: () => void };
-  children: ReactNode;
-}): ReactElement {
-  const parentId = useContext(OverlayParentContext);
-  const [overlayId] = useState(() => Symbol('overlay'));
-  const contextValue = useMemo<OverlayControlValue>(
-    () => ({ open: value.open, close: value.close, overlayId, parentId }),
-    [value.open, value.close, overlayId, parentId],
-  );
-
-  return createElement(
-    OverlayCloseContext.Provider,
-    { value: contextValue },
-    createElement(OverlayParentContext.Provider, { value: overlayId }, children),
-  );
-}
+/** Provider exposing the enclosing overlay root's open state and close callback. */
+export const OverlayCloseProvider = OverlayCloseContext.Provider;
 
 /** Reads the enclosing overlay root's open state and close callback. */
 export function useOverlayClose(): OverlayControlValue | null {
   return useContext(OverlayCloseContext);
+}
+
+/** Merges an optional forwarded ref with an internal node setter using a stable callback identity. */
+export function useMergedRef<T>(
+  forwardedRef: ForwardedRef<T>,
+  onNode: (node: T | null) => void,
+): RefCallback<T> {
+  const forwardedRefLatest = useRef(forwardedRef);
+  useLayoutEffect(() => {
+    forwardedRefLatest.current = forwardedRef;
+  });
+  const onNodeLatest = useRef(onNode);
+  useLayoutEffect(() => {
+    onNodeLatest.current = onNode;
+  });
+
+  return useCallback((node: T | null) => {
+    onNodeLatest.current(node);
+    const current = forwardedRefLatest.current;
+    if (typeof current === 'function') {
+      current(node);
+    } else if (current) {
+      current.current = node;
+    }
+  }, []);
 }
 
 /**
@@ -145,28 +122,17 @@ export function useControllableOpen(
 }
 
 /**
- * Registers an active modal, drawer, menu, or popover so a subsequently mounted
- * `Toast` or `Tooltip` layer delegates `Escape` back to the topmost overlay
- * instead of hijacking Escape priority.
+ * Registers an active modal, drawer, menu, or popover in mounted `DismissableLayer`
+ * order so an active `Toast` or `Tooltip` delegates `Escape` to the exact layer
+ * Radix considers topmost.
  */
 export function useRegisterOverlayEscape(
   onEscape: (event: KeyboardEvent) => void,
   enabled?: boolean,
-  layerKey?: unknown,
-  explicitIdentity?: { id: symbol; parentId: symbol | null },
+  contentEl?: HTMLElement | null,
 ): void {
   const overlay = useOverlayClose();
-  const contextParentId = useContext(OverlayParentContext);
-  const [fallbackId] = useState(() => Symbol('overlay-fallback'));
-  const id = explicitIdentity?.id ?? overlay?.overlayId ?? fallbackId;
-  const parentId =
-    explicitIdentity !== undefined
-      ? explicitIdentity.parentId
-      : (overlay?.parentId ?? contextParentId);
-  const isEnabled = enabled ?? overlay?.open ?? true;
-  // Normalize omitted/null/document.body portal targets to one stable identity
-  // so no-op portal prop changes (`undefined` <-> `null`) never reorder the stack.
-  const resolvedLayerKey = layerKey ?? (typeof document !== 'undefined' ? document.body : null);
+  const isEnabled = (enabled ?? overlay?.open ?? true) && contentEl !== null;
   const onEscapeRef = useRef(onEscape);
   useLayoutEffect(() => {
     onEscapeRef.current = onEscape;
@@ -174,49 +140,18 @@ export function useRegisterOverlayEscape(
 
   useEffect(() => {
     if (!isEnabled) return;
-    const entry: ActiveOverlayEntry = {
+    const id = Symbol('overlay');
+    activeOverlays.push({
       id,
-      parentId,
       onEscape: (event) => onEscapeRef.current(event),
-    };
-    const descendants = collectOverlaySubtree(id);
-    if (descendants.length > 0) {
-      const descendantIds = new Set(descendants.map((item) => item.id));
-      for (let i = activeOverlays.length - 1; i >= 0; i -= 1) {
-        if (descendantIds.has(activeOverlays[i]!.id)) {
-          activeOverlays.splice(i, 1);
-        }
-      }
-      activeOverlays.push(entry, ...descendants);
-    } else {
-      activeOverlays.push(entry);
-    }
+    });
     return () => {
       const index = activeOverlays.findIndex((item) => item.id === id);
       if (index !== -1) {
         activeOverlays.splice(index, 1);
       }
     };
-  }, [id, parentId, isEnabled, resolvedLayerKey]);
-}
-
-/**
- * Mount-scoped Escape bridge rendered inside Radix `<Portal>` so overlay stacking
- * matches Radix's actual mounted portal layer order.
- */
-export function OverlayEscapeRegistration({
-  onEscape,
-  enabled,
-  layerKey,
-  identity,
-}: {
-  onEscape: (event: KeyboardEvent) => void;
-  enabled?: boolean;
-  layerKey?: unknown;
-  identity?: { id: symbol; parentId: symbol | null };
-}): null {
-  useRegisterOverlayEscape(onEscape, enabled, layerKey, identity);
-  return null;
+  }, [isEnabled, contentEl]);
 }
 
 /**

@@ -4,14 +4,16 @@ import {
   type ComponentRef,
   forwardRef,
   type ReactElement,
+  useState,
 } from 'react';
 import { cn } from '@/lib/cn';
 import {
   OverlayCloseProvider,
-  OverlayEscapeRegistration,
   stopOverlayKeyPropagation,
   useControllableOpen,
+  useMergedRef,
   useOverlayClose,
+  useRegisterOverlayEscape,
 } from './overlay-keys';
 
 /** Props accepted by `Popover`. */
@@ -61,7 +63,6 @@ export const PopoverContent = forwardRef<
     align = 'center',
     sideOffset = 6,
     portalContainer,
-    children,
     onEscapeKeyDown,
     onKeyDown,
     ...props
@@ -69,11 +70,24 @@ export const PopoverContent = forwardRef<
   ref,
 ): ReactElement {
   const overlay = useOverlayClose();
+  const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
+  const mergedRef = useMergedRef(ref, setContentEl);
+
+  useRegisterOverlayEscape(
+    (event) => {
+      onEscapeKeyDown?.(event);
+      if (!event.defaultPrevented) {
+        overlay?.close();
+      }
+    },
+    undefined,
+    contentEl,
+  );
 
   return (
     <PopoverPortal container={portalContainer ?? undefined}>
       <PopoverPrimitive.Content
-        ref={ref}
+        ref={mergedRef}
         align={align}
         sideOffset={sideOffset}
         data-slot="popover-content"
@@ -90,18 +104,7 @@ export const PopoverContent = forwardRef<
           className,
         )}
         {...props}
-      >
-        {children}
-        <OverlayEscapeRegistration
-          onEscape={(event) => {
-            onEscapeKeyDown?.(event);
-            if (!event.defaultPrevented) {
-              overlay?.close();
-            }
-          }}
-          layerKey={portalContainer}
-        />
-      </PopoverPrimitive.Content>
+      />
     </PopoverPortal>
   );
 });

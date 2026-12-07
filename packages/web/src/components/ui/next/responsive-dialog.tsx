@@ -12,10 +12,8 @@ import {
   DialogTitle,
 } from './dialog';
 import {
-  OverlayEscapeRegistration,
-  OverlayParentProvider,
   stopOverlayKeyPropagation,
-  useOverlayParentId,
+  useRegisterOverlayEscape,
   useRestoreOpenerFocus,
 } from './overlay-keys';
 
@@ -60,8 +58,17 @@ export function ResponsiveDialog({
   const t = useT();
   const hasDescription = description !== undefined && description !== null && description !== false;
   const restoreOpenerFocus = useRestoreOpenerFocus(open, openerRef);
-  const parentId = useOverlayParentId();
-  const [overlayId] = useState(() => Symbol('responsive-dialog'));
+  const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
+
+  useRegisterOverlayEscape(
+    (event) => {
+      if (!event.defaultPrevented && open) {
+        onClose();
+      }
+    },
+    open,
+    contentEl,
+  );
 
   return (
     <Dialog
@@ -73,6 +80,7 @@ export function ResponsiveDialog({
       <DialogPortal container={portalContainer ?? undefined}>
         <DialogOverlay />
         <DialogPrimitive.Content
+          ref={setContentEl}
           data-slot="responsive-dialog"
           aria-describedby={undefined}
           onCloseAutoFocus={restoreOpenerFocus}
@@ -109,25 +117,13 @@ export function ResponsiveDialog({
             </DialogClose>
           </header>
 
-          <OverlayParentProvider value={overlayId}>
-            <OverlayEscapeRegistration
-              onEscape={(event) => {
-                if (!event.defaultPrevented && open) {
-                  onClose();
-                }
-              }}
-              enabled={open}
-              layerKey={portalContainer}
-              identity={{ id: overlayId, parentId }}
-            />
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">{children}</div>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">{children}</div>
 
-            {footer && (
-              <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-tint px-5 py-3.5">
-                {footer}
-              </footer>
-            )}
-          </OverlayParentProvider>
+          {footer && (
+            <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-tint px-5 py-3.5">
+              {footer}
+            </footer>
+          )}
         </DialogPrimitive.Content>
       </DialogPortal>
     </Dialog>
