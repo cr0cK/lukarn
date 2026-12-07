@@ -197,15 +197,22 @@ export function replaceIndependentTransforms(css: string): string {
  * sniff itself would silently stop working the day it is reworded.
  */
 const VARIABLE_INITIALISATION =
-  /@supports\s*\([^{}]*\)\s*\{\s*(\*(?:\s*,\s*::?[a-z-]+)*)\s*\{([^{}]*)\}\s*\}/g;
+  /@supports\s*\(([^{}]*)\)\s*\{\s*(\*(?:\s*,\s*::?[a-z-]+)*)\s*\{([^{}]*)\}\s*\}/g;
 
-/** A declaration group made only of custom properties. */
-function onlyCustomProperties(declarations: string): boolean {
-  return declarations
+/** True when every declaration initialises a Tailwind `--tw-*` internal custom property outside a `color-mix()` guard. */
+function isTailwindInitialisationBlock(condition: string, declarations: string): boolean {
+  const tokenSafeCondition = blankCssStringsAndComments(condition);
+  if (
+    isColorMixSupportCondition(tokenSafeCondition) ||
+    findFunctionCallIndices(tokenSafeCondition, ['color-mix']).length > 0
+  ) {
+    return false;
+  }
+  const entries = declarations
     .split(';')
     .map((d) => d.trim())
-    .filter(Boolean)
-    .every((d) => d.startsWith('--'));
+    .filter(Boolean);
+  return entries.length > 0 && entries.every((d) => d.startsWith('--tw-'));
 }
 
 /**
@@ -220,8 +227,12 @@ function onlyCustomProperties(declarations: string): boolean {
  * still overrides `--tw-outline-style` where it is asked to.
  */
 export function unguardVariableInitialisation(css: string): string {
-  return css.replace(VARIABLE_INITIALISATION, (whole, selector: string, declarations: string) =>
-    onlyCustomProperties(declarations) ? `${selector}{${declarations}}` : whole,
+  return css.replace(
+    VARIABLE_INITIALISATION,
+    (whole, condition: string, selector: string, declarations: string) =>
+      isTailwindInitialisationBlock(condition, declarations)
+        ? `${selector}{${declarations}}`
+        : whole,
   );
 }
 
@@ -235,21 +246,284 @@ function finDeChaine(css: string, debut: number): number {
   return css.length;
 }
 
+function readCssIdentChar(css: string, i: number): { ch: string; next: number } | null {
+  if (i >= css.length) return null;
+  if (css[i] !== '\\') return { ch: css[i]!.toLowerCase(), next: i + 1 };
+  let j = i + 1;
+  if (j >= css.length || css[j] === '\n' || css[j] === '\r' || css[j] === '\f') return null;
+  let hex = '';
+  while (j < css.length && hex.length < 6 && /[0-9a-fA-F]/.test(css[j]!)) {
+    hex += css[j];
+    j++;
+  }
+  if (hex.length > 0) {
+    if (css[j] === '\r' && css[j + 1] === '\n') j += 2;
+    else if (
+      j < css.length &&
+      (css[j] === ' ' || css[j] === '\t' || css[j] === '\n' || css[j] === '\r' || css[j] === '\f')
+    ) {
+      j++;
+    }
+    const code = Number.parseInt(hex, 16);
+    return {
+      ch: code > 0 && code <= 0x10ffff ? String.fromCodePoint(code).toLowerCase() : '',
+      next: j,
+    };
+  }
+  return { ch: css[j]!.toLowerCase(), next: j + 1 };
+}
+
+function hasOddBackslashesBefore(css: string, pos: number): boolean {
+  let count = 0;
+  for (let i = pos - 1; i >= 0 && css[i] === '\\'; i--) count++;
+  return count % 2 === 1;
+}
+
+function isPrecededByCssIdentChar(css: string, start: number): boolean {
+  if (start <= 0) return false;
+  const prev = css[start - 1]!;
+  if (/[a-zA-Z0-9_-]/.test(prev) || prev.charCodeAt(0) >= 0x80) return true;
+  if (prev !== '\n' && prev !== '\r' && prev !== '\f' && hasOddBackslashesBefore(css, start - 1)) {
+    return true;
+  }
+  if (prev === ' ' || prev === '\t' || prev === '\n' || prev === '\r' || prev === '\f') {
+    let k = start - 1;
+    if (prev === '\n' && k > 0 && css[k - 1] === '\r') k--;
+    let hexCount = 0;
+    while (k > 0 && hexCount < 6 && /[0-9a-fA-F]/.test(css[k - 1]!)) {
+      k--;
+      hexCount++;
+    }
+    if (hexCount > 0 && hasOddBackslashesBefore(css, k)) return true;
+  }
+  return false;
+}
+
+/**
+ * If `start` begins an unquoted CSS `url(...)` token (including escaped keywords
+ * such as `u\72l(...)`), returns the index of its closing `)` (or `css.length` if
+ * unterminated). Quoted `url("...")` calls return `null` so the caller lets
+ * `finDeChaine` handle the string.
+ */
+function endOfUnquotedUrl(css: string, start: number): number | null {
+  if (isPrecededByCssIdentChar(css, start)) return null;
+  if (start > 0 && (css[start - 1] === '#' || css[start - 1] === '@')) return null;
+  let i = start;
+  for (const target of ['u', 'r', 'l']) {
+    const step = readCssIdentChar(css, i);
+    if (!step || step.ch !== target) return null;
+    i = step.next;
+  }
+  if (css[i] !== '(') return null;
+  i++;
+  while (i < css.length && /\s/.test(css[i]!)) i++;
+  if (i >= css.length || css[i] === '"' || css[i] === "'") return null;
+  for (; i < css.length; i++) {
+    if (css[i] === '\\') i++;
+    else if (css[i] === ')') return i;
+  }
+  return css.length;
+}
+
 /**
  * Index of the closing brace matching the one opened at `ouverture`.
  *
- * Skip strings: `content: "}"` exists in Tailwind output, and counting that brace
- * would close the block too early — cutting the stylesheet in half without a signal.
+ * Skip strings, comments, and unquoted `url(...)` tokens so literal braces
+ * inside `content: "}"` or `url(/x{y)` cannot close or swallow blocks early.
  */
 function accoladeFermante(css: string, ouverture: number): number {
   let profondeur = 0;
   for (let i = ouverture; i < css.length; i++) {
     const c = css[i];
-    if (c === '"' || c === "'") i = finDeChaine(css, i);
-    else if (c === '{') profondeur++;
+    if (c === '\\') {
+      const urlEnd = endOfUnquotedUrl(css, i);
+      i = urlEnd !== null ? urlEnd : i + 1;
+    } else if (c === '/' && css[i + 1] === '*') {
+      const close = css.indexOf('*/', i + 2);
+      i = close < 0 ? css.length : close + 1;
+    } else if (c === '"' || c === "'") i = finDeChaine(css, i);
+    else if (c === 'u' || c === 'U') {
+      const urlEnd = endOfUnquotedUrl(css, i);
+      if (urlEnd !== null) i = urlEnd;
+    } else if (c === '{') profondeur++;
     else if (c === '}' && --profondeur === 0) return i;
   }
   return css.length;
+}
+
+function findRuleDelimiter(
+  css: string,
+  from: number,
+): { terminator: '{' | ';' | null; index: number } {
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  for (let i = from; i < css.length; i++) {
+    const c = css[i];
+    if (c === '\\') i++;
+    else if (c === '/' && css[i + 1] === '*') {
+      const close = css.indexOf('*/', i + 2);
+      i = close < 0 ? css.length : close + 1;
+    } else if (c === '"' || c === "'") i = finDeChaine(css, i);
+    else if (c === 'u' || c === 'U') {
+      const urlEnd = endOfUnquotedUrl(css, i);
+      if (urlEnd !== null) i = urlEnd;
+    } else if (c === '(') parenDepth++;
+    else if (c === ')') parenDepth = Math.max(0, parenDepth - 1);
+    else if (c === '[') bracketDepth++;
+    else if (c === ']') bracketDepth = Math.max(0, bracketDepth - 1);
+    else if (parenDepth === 0 && bracketDepth === 0 && (c === '{' || c === ';')) {
+      return { terminator: c, index: i };
+    }
+  }
+  return { terminator: null, index: css.length };
+}
+
+function scanAtRules(
+  css: string,
+  atRules: string | readonly string[],
+  onRule: (
+    ruleStart: number,
+    terminator: '{' | ';' | null,
+    delimIndex: number,
+    closeBrace: number,
+    matchedRule: string,
+  ) => string | null,
+): string {
+  const targets = typeof atRules === 'string' ? [atRules] : atRules;
+  let out = '';
+  let i = 0;
+  let atStatementStart = true;
+  let inCustomPropDecl = false;
+  let inCustomPropValue = false;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let valueBraceDepth = 0;
+
+  while (i < css.length) {
+    const c = css[i]!;
+    if (c === '/' && css[i + 1] === '*') {
+      const close = css.indexOf('*/', i + 2);
+      const end = close < 0 ? css.length : close + 2;
+      out += css.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const end = finDeChaine(css, i);
+      const sliceEnd = Math.min(css.length, end + 1);
+      out += css.slice(i, sliceEnd);
+      i = sliceEnd;
+      atStatementStart = false;
+      continue;
+    }
+    if (
+      atStatementStart &&
+      parenDepth === 0 &&
+      bracketDepth === 0 &&
+      valueBraceDepth === 0 &&
+      (c === '-' || c === '\\')
+    ) {
+      const first = readCssIdentChar(css, i);
+      const second = first?.ch === '-' ? readCssIdentChar(css, first.next) : null;
+      if (second?.ch === '-') {
+        inCustomPropDecl = true;
+        out += css.slice(i, second.next);
+        i = second.next;
+        atStatementStart = false;
+        continue;
+      }
+    }
+    if (c === 'u' || c === 'U' || c === '\\') {
+      const urlEnd = endOfUnquotedUrl(css, i);
+      if (urlEnd !== null) {
+        const sliceEnd = Math.min(css.length, urlEnd + 1);
+        out += css.slice(i, sliceEnd);
+        i = sliceEnd;
+        atStatementStart = false;
+        continue;
+      }
+      if (c === '\\') {
+        out += c + (css[i + 1] ?? '');
+        i += 2;
+        atStatementStart = false;
+        continue;
+      }
+    }
+    const matchedRule =
+      parenDepth === 0 &&
+      bracketDepth === 0 &&
+      valueBraceDepth === 0 &&
+      atStatementStart &&
+      c === '@'
+        ? targets.find(
+            (rule) =>
+              css.startsWith(rule, i) &&
+              (css[i + rule.length] === '{' ||
+                css[i + rule.length] === ';' ||
+                css[i + rule.length] === '(' ||
+                /\s/.test(css[i + rule.length] ?? '') ||
+                css.startsWith('/*', i + rule.length)),
+          )
+        : undefined;
+    if (matchedRule) {
+      const { terminator, index } = findRuleDelimiter(css, i + matchedRule.length);
+      const closeBrace = terminator === '{' ? accoladeFermante(css, index) : css.length;
+      const handled = onRule(i, terminator, index, closeBrace, matchedRule);
+      if (handled !== null) {
+        if (terminator === null) {
+          out += css.slice(i);
+          break;
+        }
+        out += handled;
+        i = terminator === ';' ? index + 1 : closeBrace + 1;
+        atStatementStart = true;
+        inCustomPropDecl = false;
+        inCustomPropValue = false;
+        continue;
+      }
+    }
+
+    out += c;
+    if (c === '(') {
+      parenDepth++;
+      atStatementStart = false;
+    } else if (c === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+      atStatementStart = false;
+    } else if (c === '[') {
+      bracketDepth++;
+      atStatementStart = false;
+    } else if (c === ']') {
+      bracketDepth = Math.max(0, bracketDepth - 1);
+      atStatementStart = false;
+    } else if (parenDepth === 0 && bracketDepth === 0) {
+      if (valueBraceDepth > 0) {
+        if (c === '{') valueBraceDepth++;
+        else if (c === '}') valueBraceDepth--;
+        atStatementStart = false;
+      } else if (c === '{') {
+        if (inCustomPropValue) {
+          valueBraceDepth++;
+          atStatementStart = false;
+        } else {
+          atStatementStart = true;
+          inCustomPropDecl = false;
+        }
+      } else if (c === '}' || c === ';') {
+        atStatementStart = true;
+        inCustomPropDecl = false;
+        inCustomPropValue = false;
+      } else {
+        if (inCustomPropDecl && c === ':') {
+          inCustomPropValue = true;
+        }
+        if (!/\s/.test(c)) atStatementStart = false;
+      }
+    }
+    i++;
+  }
+
+  return out;
 }
 
 /**
@@ -270,34 +544,313 @@ function accoladeFermante(css: string, ouverture: number): number {
 export function flattenLayers(css: string): string {
   if (!css.includes('@layer')) return css;
 
-  let sortie = '';
+  return scanAtRules(css, '@layer', (_layerStart, terminator, delimIndex, closeBrace) => {
+    // `@layer a, b;` only orders layers: without them, nothing remains to say.
+    if (terminator === ';') return '';
+    if (terminator === null) return '';
+    // Recurse because a layer may contain another, as Tailwind does.
+    return flattenLayers(css.slice(delimIndex + 1, closeBrace));
+  });
+}
+
+function unwrapParens(value: string): string {
+  let s = value.trim();
+  while (s.startsWith('(') && s.endsWith(')')) {
+    let depth = 0;
+    let wrapsWhole = true;
+    for (let i = 0; i < s.length - 1; i++) {
+      const ch = s[i]!;
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        i = finDeChaine(s, i);
+        continue;
+      }
+      if (ch === '/' && s[i + 1] === '*') {
+        const close = s.indexOf('*/', i + 2);
+        i = close < 0 ? s.length : close + 1;
+        continue;
+      }
+      if (ch === '(') depth++;
+      else if (ch === ')' && --depth === 0) {
+        wrapsWhole = false;
+        break;
+      }
+    }
+    if (!wrapsWhole) break;
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function readCssIdent(css: string, start: number): { ident: string; next: number } | null {
+  let ident = '';
+  let j = start;
+  while (j < css.length) {
+    const cur = css[j]!;
+    if (cur === '\\') {
+      const step = readCssIdentChar(css, j);
+      if (!step) break;
+      ident += step.ch;
+      j = step.next;
+    } else if (/[a-zA-Z0-9_-]/.test(cur) || cur.charCodeAt(0) >= 0x80) {
+      ident += cur.toLowerCase();
+      j++;
+    } else {
+      break;
+    }
+  }
+  return j > start ? { ident, next: j } : null;
+}
+
+function findFunctionCallIndices(
+  css: string,
+  names: readonly string[],
+  allowWhitespaceBeforeParen = false,
+): number[] {
+  const indices: number[] = [];
   let i = 0;
   while (i < css.length) {
-    const debut = css.indexOf('@layer', i);
-    if (debut < 0) {
-      sortie += css.slice(i);
-      break;
-    }
-    sortie += css.slice(i, debut);
-
-    const accolade = css.indexOf('{', debut);
-    const pointVirgule = css.indexOf(';', debut);
-    // `@layer a, b;` only orders layers: without them, nothing remains to say.
-    if (pointVirgule >= 0 && (accolade < 0 || pointVirgule < accolade)) {
-      i = pointVirgule + 1;
+    const ch = css[i]!;
+    if (ch === '"' || ch === "'") {
+      i = finDeChaine(css, i) + 1;
       continue;
     }
-    if (accolade < 0) {
-      sortie += css.slice(debut);
-      break;
+    if (ch === '/' && css[i + 1] === '*') {
+      const close = css.indexOf('*/', i + 2);
+      i = close < 0 ? css.length : close + 2;
+      continue;
     }
-
-    const fin = accoladeFermante(css, accolade);
-    // Recurse because a layer may contain another, as Tailwind does.
-    sortie += flattenLayers(css.slice(accolade + 1, fin));
-    i = fin + 1;
+    if (ch === '\\' || /[a-zA-Z0-9_-]/.test(ch) || ch.charCodeAt(0) >= 0x80) {
+      const parsed = readCssIdent(css, i);
+      if (parsed) {
+        let k = parsed.next;
+        if (allowWhitespaceBeforeParen) {
+          while (k < css.length && /\s/.test(css[k]!)) k++;
+        }
+        const prev = i > 0 ? css[i - 1] : '';
+        if (prev !== '#' && prev !== '@' && css[k] === '(' && names.includes(parsed.ident)) {
+          indices.push(i);
+        }
+        i = parsed.next;
+        continue;
+      }
+    }
+    i++;
   }
-  return sortie;
+  return indices;
+}
+
+function containsDeferredSubstitutionFunction(css: string): boolean {
+  return findFunctionCallIndices(css, ['var', 'env'], true).length > 0;
+}
+
+function splitTopLevelSupportKeyword(condition: string, keyword: 'and' | 'or'): string[] | null {
+  const parts: string[] = [];
+  let depth = 0;
+  let lastSplit = 0;
+  let i = 0;
+  const len = keyword.length;
+  while (i < condition.length) {
+    const ch = condition[i]!;
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = finDeChaine(condition, i) + 1;
+      continue;
+    }
+    if (ch === '/' && condition[i + 1] === '*') {
+      const close = condition.indexOf('*/', i + 2);
+      i = close < 0 ? condition.length : close + 2;
+      continue;
+    }
+    if (ch === '(') {
+      depth++;
+    } else if (ch === ')') {
+      if (depth > 0) depth--;
+    } else if (
+      depth === 0 &&
+      condition.slice(i, i + len).toLowerCase() === keyword &&
+      (i === 0 || /[\s)]/.test(condition[i - 1]!)) &&
+      (i + len === condition.length || /[\s(]/.test(condition[i + len]!))
+    ) {
+      parts.push(condition.slice(lastSplit, i));
+      lastSplit = i + len;
+      i += len;
+      continue;
+    }
+    i++;
+  }
+  if (parts.length === 0) return null;
+  parts.push(condition.slice(lastSplit));
+  return parts;
+}
+
+function isColorMixSupportCondition(condition: string): boolean {
+  const inner = unwrapParens(condition);
+  const leading = readCssIdent(inner, 0);
+  if (
+    leading?.ident === 'not' &&
+    (leading.next === inner.length || /[\s(]/.test(inner[leading.next]!))
+  ) {
+    return false;
+  }
+
+  const orTerms = splitTopLevelSupportKeyword(inner, 'or');
+  if (orTerms) return orTerms.every((term) => isColorMixSupportCondition(term));
+
+  const andTerms = splitTopLevelSupportKeyword(inner, 'and');
+  if (andTerms) return andTerms.some((term) => isColorMixSupportCondition(term));
+
+  // `var()` and `env()` defer CSS grammar validation until computed-value time,
+  // so legacy engines can accept the query even when `color-mix()` is unsupported.
+  if (containsDeferredSubstitutionFunction(inner)) return false;
+  if (!leading || leading.ident !== 'color') return false;
+  let pos = leading.next;
+  while (pos < inner.length && /\s/.test(inner[pos]!)) pos++;
+  if (inner[pos] !== ':') return false;
+  pos++;
+  while (pos < inner.length && /\s/.test(inner[pos]!)) pos++;
+  const fn = readCssIdent(inner, pos);
+  if (!fn || fn.ident !== 'color-mix' || inner[fn.next] !== '(') return false;
+  let depth = 0;
+  for (let i = fn.next; i < inner.length; i++) {
+    const ch = inner[i]!;
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = finDeChaine(inner, i);
+      continue;
+    }
+    if (ch === '/' && inner[i + 1] === '*') {
+      const close = inner.indexOf('*/', i + 2);
+      i = close < 0 ? inner.length : close + 1;
+      continue;
+    }
+    if (ch === '(') depth++;
+    else if (ch === ')' && --depth === 0) {
+      return /^(?:\s*!\s*important)?$/i.test(inner.slice(i + 1));
+    }
+  }
+  return false;
+}
+
+/**
+ * Replaces quoted CSS strings and comments so escaped characters, comment text,
+ * or string contents cannot spoof `@supports` guards or hide `color-mix()`/`oklch()`.
+ */
+function blankCssStringsAndComments(css: string): string {
+  let out = '';
+  let i = 0;
+  while (i < css.length) {
+    const c = css[i]!;
+    if (c === '/' && css[i + 1] === '*') {
+      const close = css.indexOf('*/', i + 2);
+      out += ' ';
+      i = close < 0 ? css.length : close + 2;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const end = finDeChaine(css, i);
+      out += `${c}${c}`;
+      i = end + 1;
+      continue;
+    }
+    if (c === 'u' || c === 'U' || c === '\\') {
+      const urlEnd = endOfUnquotedUrl(css, i);
+      if (urlEnd !== null) {
+        out += 'url()';
+        i = urlEnd + 1;
+        continue;
+      }
+      if (c === '\\') {
+        out += c + (css[i + 1] ?? '');
+        i += 2;
+        continue;
+      }
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Strips `@supports (...) { ... }` blocks whose condition checks `color-mix(`.
+ *
+ * Tailwind v4 emits progressive-enhancement `@supports (color:color-mix(...))`
+ * blocks around plain-hex fallbacks and Preflight `::placeholder`. Any
+ * `color-mix(` remaining outside those guarded blocks has no fallback and drops
+ * the property on Chromium 79 (D260809f).
+ */
+function stripImportSupportsCondition(statement: string): string {
+  const supportsCalls = findFunctionCallIndices(statement, ['supports'], true);
+  if (supportsCalls.length === 0) return statement;
+  let out = '';
+  let cursor = 0;
+  for (const callStart of supportsCalls) {
+    if (callStart < cursor) continue;
+    const openParen = statement.indexOf('(', callStart);
+    if (openParen < 0) continue;
+    let depth = 0;
+    let closeParen = statement.length;
+    for (let i = openParen; i < statement.length; i++) {
+      const ch = statement[i]!;
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        i = finDeChaine(statement, i);
+        continue;
+      }
+      if (ch === '/' && statement[i + 1] === '*') {
+        const close = statement.indexOf('*/', i + 2);
+        i = close < 0 ? statement.length : close + 1;
+        continue;
+      }
+      if (ch === '(') depth++;
+      else if (ch === ')' && --depth === 0) {
+        closeParen = i;
+        break;
+      }
+    }
+    out += statement.slice(cursor, openParen + 1) + ')';
+    cursor = closeParen + 1;
+  }
+  return out + statement.slice(cursor);
+}
+
+function stripGuardedColorMixBlocks(css: string): string {
+  if (!css.includes('@supports') && !css.includes('@container') && !css.includes('@import')) {
+    return css;
+  }
+
+  return scanAtRules(
+    css,
+    ['@supports', '@container', '@import'],
+    (ruleStart, terminator, delimIndex, closeBrace, matchedRule) => {
+      if (matchedRule === '@import') {
+        if (terminator !== ';') return null;
+        return stripImportSupportsCondition(css.slice(ruleStart, delimIndex + 1));
+      }
+      if (terminator !== '{') return null;
+      if (matchedRule === '@supports') {
+        const condition = css.slice(ruleStart + '@supports'.length, delimIndex);
+        if (isColorMixSupportCondition(condition)) return '';
+      }
+      // Strip non-guard `@supports` and `@container style(...)` preludes in one
+      // linear pass so query expressions are not misclassified as declarations.
+      const body = css.slice(delimIndex + 1, closeBrace);
+      return `${matchedRule} (){${stripGuardedColorMixBlocks(body)}}`;
+    },
+  );
 }
 
 /**
@@ -309,12 +862,37 @@ export function flattenLayers(css: string): string {
  */
 export function findUnloweredDeclarations(css: string): string[] {
   const problems: string[] = [];
+  const tokenSafeCss = blankCssStringsAndComments(css);
 
-  const oklch = css.match(/oklch\([^)]*\)/g);
-  if (oklch) problems.push(`${oklch.length} oklch() call(s): ${oklch[0]}`);
+  const oklchIndices = findFunctionCallIndices(tokenSafeCss, ['oklch']);
+  if (oklchIndices.length > 0) {
+    const start = oklchIndices[0]!;
+    const end = tokenSafeCss.indexOf(')', start);
+    problems.push(
+      `${oklchIndices.length} oklch() call(s): ${tokenSafeCss.slice(start, end >= 0 ? end + 1 : start + 60)}`,
+    );
+  }
 
-  const couches = css.match(/@layer[^{;]*[{;]/g);
-  if (couches) problems.push(`${couches.length} unflattened @layer block(s): ${couches[0]}`);
+  const unguarded = stripGuardedColorMixBlocks(tokenSafeCss);
+  const colorMixIndices = findFunctionCallIndices(unguarded, ['color-mix']);
+  if (colorMixIndices.length > 0) {
+    const first = colorMixIndices[0]!;
+    problems.push(
+      `${colorMixIndices.length} unguarded color-mix() call(s): ${unguarded.slice(first, first + 60)}`,
+    );
+  }
+
+  if (tokenSafeCss.includes('@layer')) {
+    const couches: string[] = [];
+    scanAtRules(tokenSafeCss, '@layer', (layerStart, terminator, delimIndex) => {
+      if (terminator === null) return null;
+      couches.push(tokenSafeCss.slice(layerStart, delimIndex + 1));
+      return '';
+    });
+    if (couches.length > 0) {
+      problems.push(`${couches.length} unflattened @layer block(s): ${couches[0]}`);
+    }
+  }
 
   const independent = css.match(TRANSFORM_DECLARATION);
   if (independent) {
@@ -327,8 +905,8 @@ export function findUnloweredDeclarations(css: string): string[] {
   // the utilities that read it produce nothing on an engine the sniff excludes —
   // borders, outlines and dividers, all silently absent (see
   // `unguardVariableInitialisation`).
-  for (const [, , declarations] of css.matchAll(VARIABLE_INITIALISATION)) {
-    if (onlyCustomProperties(declarations!)) {
+  for (const [, condition, , declarations] of css.matchAll(VARIABLE_INITIALISATION)) {
+    if (isTailwindInitialisationBlock(condition!, declarations!)) {
       problems.push(
         `custom-property initialisation still inside @supports: ${declarations!.slice(0, 60)}…`,
       );

@@ -92,6 +92,175 @@ describe('stylesheet lowering', () => {
     assert.equal(problems.length, 1);
     assert.match(problems[0]!, /oklch/);
   });
+
+  it('reports an unguarded color-mix() call', () => {
+    const problems = findUnloweredDeclarations(
+      '.a{background-color:color-mix(in oklab,var(--color-accent) 90%,transparent)}',
+    );
+    assert.equal(problems.length, 1);
+    assert.match(problems[0]!, /unguarded color-mix\(\)/);
+  });
+
+  it('reports color-mix() inside an unrelated @supports block', () => {
+    const problems = findUnloweredDeclarations(
+      '@supports (display:grid){.a{color:color-mix(in oklab,red 50%,blue)}}',
+    );
+    assert.equal(problems.length, 1);
+    assert.match(problems[0]!, /unguarded color-mix\(\)/);
+  });
+
+  it('allows color-mix() guarded by @supports (color:color-mix(...)) and positive conjunctions', () => {
+    const guarded =
+      '::placeholder{color:currentColor}@supports (color:color-mix(in lab,red,red)){::placeholder{color:color-mix(in oklab,currentcolor 50%,transparent)}}';
+    assert.deepEqual(findUnloweredDeclarations(guarded), []);
+
+    const conjunctive =
+      '@supports (color:color-mix(in srgb,red,blue)) and (display:grid){.a{color:color-mix(in srgb,var(--red),blue)}}';
+    assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(conjunctive)), []);
+
+    const nestedConjunctive =
+      '@supports ((color:color-mix(in srgb,red,blue)) and (display:grid)){.a{color:color-mix(in srgb,var(--red),blue)}}';
+    assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(nestedConjunctive)), []);
+
+    const importantGuard =
+      '@supports (color: color-mix(in srgb, red, blue) !important){.a{color:color-mix(in srgb,currentColor 50%,transparent)}}';
+    assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(importantGuard)), []);
+
+    const uppercaseImportantGuard =
+      '@supports (color: color-mix(in srgb, red, blue) !IMPORTANT){.a{color:color-mix(in srgb,currentColor 50%,transparent)}}';
+    assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(uppercaseImportantGuard)), []);
+
+    const containerQuery =
+      '@container style(--brand:color-mix(in srgb,var(--tone),blue)){.a{color:red}}';
+    assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(containerQuery)), []);
+
+    const importSupports =
+      '@import url(https://example.test/palette.css) supports(color:color-mix(in srgb,red,blue));';
+    assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(importSupports)), []);
+
+    let deepNested = '.example{color:red}';
+    for (let depth = 0; depth < 20; depth++) {
+      deepNested = `@supports (display:grid){@container (width > 1px){${deepNested}}}`;
+    }
+    const start = performance.now();
+    assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(deepNested)), []);
+    assert.ok(performance.now() - start < 500, 'expected linear-time validation');
+
+    assert.deepEqual(
+      findUnloweredDeclarations(
+        lowerForLegacyEngines(
+          '.x{--tone:no-color-mix(in srgb,var(--red),blue);--o:no-oklch(0.5 0.1 20);--h:#color-mix(example);--a:@color-mix(example)}',
+        ),
+      ),
+      [],
+    );
+  });
+
+  it('rejects color-mix() guarded by an OR condition, custom property check, quoted string spoof, CSS escapes/comments, or uppercase COLOR-MIX()', () => {
+    for (const bad of [
+      '@supports (color:color-mix(in lab,red,red)) or (display:grid){.a{color:color-mix(in srgb,var(--red),blue)}}',
+      '@supports ((font-family:\\)) and (color:color-mix(in srgb,red,blue)) and (font-family:\\(\\()) or (display:grid){.a{color:color-mix(in srgb,var(--red),blue)}}',
+      '@supports not ((color:color-mix(in lab,red,red)) and (display:grid)){.a{color:color-mix(in srgb,var(--red),blue)}}',
+      '@container style(--brand:red){.a{color:color-mix(in srgb,var(--red),blue)}}',
+      '.demo{--swatch:éurl(color-mix(in srgb,var(--brand),blue))}',
+      '.demo{--swatch:x\\@url(color-mix(in srgb,var(--brand),blue))}',
+      '.demo{--swatch:#url(color-mix(in srgb,var(--brand),blue))}',
+      '.demo{--swatch:@url(color-mix(in srgb,var(--brand),blue))}',
+      '@supports (--custom:color-mix(in lab,red,red)){.a{color:color-mix(in srgb,var(--red),blue)}}',
+      '@supports (color:color-mix(in srgb,var(--tone),blue)){.a{color:color-mix(in srgb,var(--red),blue)}}',
+      '@supports (color:color-mix(in srgb,v\\61r(--tone),blue)){.a{color:color-mix(in srgb,var(--red),blue)}}',
+      '@supports (color:color-mix(in srgb,env(safe-area-inset-top),blue)){.a{color:color-mix(in srgb,var(--red),blue)}}',
+      '@supports (color:color-mix(in srgb,e\\6ev(safe-area-inset-top),blue)){.a{color:color-mix(in srgb,var(--red),blue)}}',
+      '.x{content:"@supports (color:color-mix(in lab,red,red)){"} .a{color:color-mix(in srgb,var(--red),blue)}',
+      '.\\"{color:red}.a{color:color-mix(in srgb,var(--red),blue)}',
+      '@supports (color:color-mix(in lab,red,red)){.x\\{y{color:color-mix(in oklab,red 5%,#0000)}}.a{color:color-mix(in srgb,var(--red),blue)}',
+      '@supports (color:color-mix(in lab,red,red)){.a{background:url(/x{y)}}.b{color:color-mix(in srgb,var(--red),blue)}',
+      '/*! @supports (color:color-mix(in lab,red,red)){ */.a{color:color-mix(in srgb,var(--red),blue)}',
+      '.a{color:COLOR-MIX(in srgb,var(--red),blue)}',
+    ]) {
+      const lowered = lowerForLegacyEngines(bad);
+      const problems = findUnloweredDeclarations(lowered);
+      assert.equal(problems.length, 1, `expected unguarded color-mix() error for: ${bad}`);
+      assert.match(problems[0]!, /unguarded color-mix\(\)/);
+    }
+
+    const rawEscapedVarProblems = findUnloweredDeclarations(
+      '@supports (color:color-mix(in srgb,v\\61r(--tone),blue)){.a{color:color-mix(in srgb,var(--red),blue)}}',
+    );
+    assert.equal(rawEscapedVarProblems.length, 1);
+    assert.match(rawEscapedVarProblems[0]!, /unguarded color-mix\(\)/);
+
+    const rawUnquotedUrl =
+      '@supports (color:color-mix(in lab,red,red)){.a{background:url(/x{y)}.c{background:url(/x\\)y{z)}}.b{color:color-mix(in srgb,var(--red),blue)}';
+    const rawProblems = findUnloweredDeclarations(rawUnquotedUrl);
+    assert.equal(rawProblems.length, 1);
+    assert.match(rawProblems[0]!, /unguarded color-mix\(\)/);
+
+    const flat = flattenLayers('@layer utilities{.a{background:url(/x{y)}}.b{color:blue}');
+    assert.equal(flat, '.a{background:url(/x{y)}.b{color:blue}');
+
+    const urlWithAtLayer = '.a{background:url(/image@layer.png;a)}.b{color:red}';
+    assert.equal(flattenLayers(urlWithAtLayer), urlWithAtLayer);
+    assert.deepEqual(findUnloweredDeclarations(urlWithAtLayer), []);
+
+    const escapedUrl = '.a{background:u\\72l(/@layer;image.png)}.b{color:red}';
+    assert.equal(flattenLayers(escapedUrl), escapedUrl);
+    assert.deepEqual(findUnloweredDeclarations(escapedUrl), []);
+
+    const propValueWithLayer = '.a{--x:@layer foo;color:red}';
+    assert.equal(flattenLayers(propValueWithLayer), propValueWithLayer);
+    assert.equal(lowerForLegacyEngines(propValueWithLayer), propValueWithLayer);
+    assert.deepEqual(findUnloweredDeclarations(propValueWithLayer), []);
+
+    const fnValueWithLayer = '.a{--x:fn(a;@layer data;);color:red}';
+    assert.equal(flattenLayers(fnValueWithLayer), fnValueWithLayer);
+    assert.equal(lowerForLegacyEngines(fnValueWithLayer), fnValueWithLayer);
+    assert.deepEqual(findUnloweredDeclarations(fnValueWithLayer), []);
+
+    const leadingEscapedUrlComment =
+      '.a{background:\\75rl(/img/*/icon)}.b{color:color-mix(in srgb,var(--red),blue)}';
+    const leadingEscapedProblems = findUnloweredDeclarations(leadingEscapedUrlComment);
+    assert.equal(leadingEscapedProblems.length, 1);
+    assert.match(leadingEscapedProblems[0]!, /unguarded color-mix\(\)/);
+
+    const crlfEscapedUrlComment =
+      '.a{background:\\75\r\nrl(/img/*/icon)}.b{color:color-mix(in srgb,var(--red),blue)}';
+    const crlfProblems = findUnloweredDeclarations(crlfEscapedUrlComment);
+    assert.equal(crlfProblems.length, 1);
+    assert.match(crlfProblems[0]!, /unguarded color-mix\(\)/);
+
+    const braceValueWithLayer = '.a{--x:{a;@layer data;};color:red}';
+    assert.equal(flattenLayers(braceValueWithLayer), braceValueWithLayer);
+    assert.equal(lowerForLegacyEngines(braceValueWithLayer), braceValueWithLayer);
+    assert.deepEqual(findUnloweredDeclarations(braceValueWithLayer), []);
+
+    const escapedCustomProp = '.a{\\2d -x:{a;@layer data;};color:red}';
+    assert.equal(flattenLayers(escapedCustomProp), escapedCustomProp);
+    assert.deepEqual(findUnloweredDeclarations(escapedCustomProp), []);
+
+    const negatedSupportsQuery = '@supports not (color:color-mix(in srgb,red,blue)){.a{color:red}}';
+    assert.deepEqual(findUnloweredDeclarations(negatedSupportsQuery), []);
+
+    const supportsInsideCustomProp =
+      '.a{--x:@supports;color:color-mix(in srgb,var(--red),blue)}.b{color:red}';
+    const supportsPropProblems = findUnloweredDeclarations(supportsInsideCustomProp);
+    assert.equal(supportsPropProblems.length, 1);
+    assert.match(supportsPropProblems[0]!, /unguarded color-mix\(\)/);
+
+    const braceInSupportsCondition =
+      '@supports not ((--x:{color-mix(in srgb,red,blue)})){.a{color:red}}';
+    assert.deepEqual(findUnloweredDeclarations(braceInSupportsCondition), []);
+
+    const escapedSupportsGuard =
+      '@supports (color:c\\6flor-mix(in srgb, red, blue)){.a{color:color-mix(in srgb,var(--red),blue)}}';
+    assert.deepEqual(findUnloweredDeclarations(escapedSupportsGuard), []);
+    assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(escapedSupportsGuard)), []);
+
+    const universalSupportsWash =
+      '@supports (color:color-mix(in srgb,red,blue)){*{--wash:color-mix(in srgb,var(--brand),white)}}';
+    assert.equal(lowerForLegacyEngines(universalSupportsWash), universalSupportsWash);
+    assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(universalSupportsWash)), []);
+  });
 });
 
 describe('independent transform properties', () => {
@@ -171,6 +340,14 @@ describe('Tailwind variable initialisation', () => {
     const real =
       '@supports (color:color-mix(in lab,red,red)){.a{color:color-mix(in oklab,red 5%,#0000)}}';
     assert.equal(unguardVariableInitialisation(real), real);
+  });
+
+  it('preserves escaped color-mix() guards around --tw-* custom properties', () => {
+    const escaped =
+      '@supports (color:c\\6flor-mix(in srgb,red,blue)){*{--tw-wash:color-mix(in srgb,var(--brand),white)}}';
+    assert.equal(unguardVariableInitialisation(escaped), escaped);
+    const lowered = lowerForLegacyEngines(escaped);
+    assert.deepEqual(findUnloweredDeclarations(lowered), []);
   });
 
   it('reports an initialisation still trapped behind a sniff', () => {

@@ -13,6 +13,10 @@ in this application migrates volumes or renames files on its own.
 
 ## [Unreleased]
 
+### Keyboard focus outline fallback on Chromium 79
+
+Controls without an overriding focus rule now show an accent focus outline when focused on Chromium 79, while modern browsers suppress that default outline on pointer focus and keep explicit utility outlines visible.
+
 ### Unified users, roles, share options, and per-user favorites
 
 User accounts and commenter identities are unified in **Administration → Users**. Each user carries explicit **Administrator**, **Viewer**, and **Commenter** roles (`role_viewer`, `role_commenter`, `admin`), optional password and verified email credentials, granular notification preferences (`notify_photos`, `notify_comments`), and automatic commenter identity creation on account creation.

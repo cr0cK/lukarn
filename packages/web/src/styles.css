@@ -41,12 +41,38 @@
   --color-tint: #ffffff0d;
   --color-tint-strong: #ffffff1a;
 
-  /* Dedicated elevated input surface tokens over `--color-ink-850` cards. */
+  /* Dedicated elevated input surface tokens over `--color-ink-850` / `--color-card`. */
   --color-input: #222226;
   --color-input-hover: #27272c;
   --color-input-border: #3a3a42;
 
-  /* The instance's primary colour and the three values derived from it.
+  /* UIS semantic surface, border, overlay, and status tokens (dark defaults). */
+  --color-background: #0b0b0d;
+  --color-foreground: #e8e8ee;
+  --color-card: #121215;
+  --color-card-foreground: #e8e8ee;
+  --color-popover: #17171b;
+  --color-popover-foreground: #e8e8ee;
+  --color-secondary: #1c1c21;
+  --color-secondary-foreground: #e8e8ee;
+  --color-muted: #17171b;
+  --color-muted-foreground: #9a9aa6;
+  --color-border: #232329;
+  --color-scrim: #000000b3;
+  --elevation-popover: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --elevation-dialog: 0 24px 64px rgba(0, 0, 0, 0.55);
+
+  --color-destructive: #dc2626;
+  --color-destructive-hover: #b91c1c;
+  --color-destructive-foreground: #ffffff;
+  --color-destructive-soft: #ef444424;
+  --color-destructive-text: #f87171;
+  --color-success-soft: #10b98124;
+  --color-success-text: #34d399;
+  --color-warning-soft: #f59e0b24;
+  --color-warning-text: #fbbf24;
+
+  /* The instance's primary colour and the values derived from it.
 
      These are **defaults**, not the values in force: `shell.ts` writes the
      configured palette into the `style` attribute of `<html>`, and an inline
@@ -55,10 +81,11 @@
      without going through the server — looks like production, and so that a
      stylesheet read on its own says what these tokens are.
 
-     Kept in step with `derivePalette('#eb2020')` by `shell.test.ts`, and plain
-     hex rather than `color-mix()`, which Chromium 79 cannot parse: an
-     unparseable colour is dropped entirely, so a hovered row would lose its
-     background rather than merely its tint (D260813).
+     Kept in step with `derivePalette('#eb2020')` and `deriveUisPalette('#eb2020')`
+     by `shell.test.ts` and `theme.test.ts`, and plain hex rather than
+     `color-mix()`, which Chromium 79 cannot parse: an unparseable colour is
+     dropped entirely, so a hovered row would lose its background rather than
+     merely its tint (D260813).
 
      `--color-accent-soft` is the one translucent value: it must land on a dark
      panel and on a light one, and the only mix correct on both is the one the
@@ -67,9 +94,29 @@
   --color-accent-dim: #a91717;
   --color-accent-soft: #eb202029;
   --color-accent-ink: #ffffff;
+  --color-accent-primary-ink: #08080a;
+  --color-accent-dim-ink: #ffffff;
+  --color-accent-ring-dark: #eb2020;
+  --color-accent-ring-light: #eb2020;
+  --color-ring: #eb2020;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-full: 9999px;
 
   --font-sans: 'Geist Variable', 'Geist', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, monospace;
+}
+
+@theme inline {
+  --color-primary: var(--color-accent);
+  --color-primary-hover: var(--color-accent-dim);
+  --color-primary-soft: var(--color-accent-soft);
+  --color-primary-foreground: var(--color-accent-primary-ink);
+  --color-primary-hover-foreground: var(--color-accent-dim-ink);
+  --shadow-popover: var(--elevation-popover);
+  --shadow-dialog: var(--elevation-dialog);
 }
 
 @layer base {
@@ -116,6 +163,35 @@
     --color-input: #222226;
     --color-input-hover: #27272c;
     --color-input-border: #3a3a42;
+
+    --color-background: #0b0b0d;
+    --color-foreground: #e8e8ee;
+    --color-card: #121215;
+    --color-card-foreground: #e8e8ee;
+    --color-popover: #17171b;
+    --color-popover-foreground: #e8e8ee;
+    --color-secondary: #1c1c21;
+    --color-secondary-foreground: #e8e8ee;
+    --color-muted: #17171b;
+    --color-muted-foreground: #9a9aa6;
+    --color-border: #232329;
+    --color-scrim: #000000b3;
+    --elevation-popover: 0 12px 32px rgba(0, 0, 0, 0.45);
+    --elevation-dialog: 0 24px 64px rgba(0, 0, 0, 0.55);
+    --shadow-popover: var(--elevation-popover);
+    --shadow-dialog: var(--elevation-dialog);
+
+    --color-destructive: #dc2626;
+    --color-destructive-hover: #b91c1c;
+    --color-destructive-foreground: #ffffff;
+    --color-destructive-soft: #ef444424;
+    --color-destructive-text: #f87171;
+    --color-success-soft: #10b98124;
+    --color-success-text: #34d399;
+    --color-warning-soft: #f59e0b24;
+    --color-warning-text: #fbbf24;
+
+    --color-ring: var(--color-accent-ring-dark);
   }
 
   /* The same rungs, read from the other end.
@@ -157,13 +233,42 @@
 
     --color-input: #ffffff;
     --color-input-hover: #f4f4f5;
-    --color-input-border: #d4d4d8;
+    --color-input-border: #c8c8d2;
+
+    --color-background: #f5f5f7;
+    --color-foreground: #14141a;
+    --color-card: #ffffff;
+    --color-card-foreground: #14141a;
+    --color-popover: #ffffff;
+    --color-popover-foreground: #14141a;
+    --color-secondary: #ebebef;
+    --color-secondary-foreground: #14141a;
+    --color-muted: #ebebef;
+    --color-muted-foreground: #55555f;
+    --color-border: #dcdce3;
+    --color-scrim: #00000073;
+    --elevation-popover: 0 12px 28px rgba(15, 23, 42, 0.12);
+    --elevation-dialog: 0 24px 64px rgba(15, 23, 42, 0.16);
+    --shadow-popover: var(--elevation-popover);
+    --shadow-dialog: var(--elevation-dialog);
+
+    --color-destructive: #dc2626;
+    --color-destructive-hover: #b91c1c;
+    --color-destructive-foreground: #ffffff;
+    --color-destructive-soft: #dc262614;
+    --color-destructive-text: #b91c1c;
+    --color-success-soft: #05966914;
+    --color-success-text: #047857;
+    --color-warning-soft: #d9770614;
+    --color-warning-text: #92400e;
+
+    --color-ring: var(--color-accent-ring-light);
   }
 
   [data-theme='light'] {
     --color-input: #ffffff;
     --color-input-hover: #f4f4f5;
-    --color-input-border: #d4d4d8;
+    --color-input-border: #c8c8d2;
   }
 
   /* The type scale is 5% larger below `md`.
@@ -187,6 +292,12 @@
       --text-base: 1.05rem;
       --text-lg: 1.18125rem;
       --text-xl: 1.3125rem;
+    }
+
+    input,
+    textarea,
+    select {
+      font-size: var(--text-base);
     }
   }
 
@@ -246,10 +357,22 @@
     background-clip: content-box;
   }
 
-  /* Focus ring visible only from the keyboard: arrow keys control the application,
-     so the active target must always be identifiable. */
+  /* Focus ring visible from the keyboard in modern browsers, with a :focus
+     fallback for Chromium 79 which ignores :focus-visible (D260809f). Keep the
+     pointer reset at (0, 1, 0) specificity via `:where()` so selected utility
+     outlines such as `.outline-accent` survive flattened layers. */
+  :focus {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+
+  :focus:where(:not(:focus-visible)) {
+    outline: none;
+    outline-offset: 0;
+  }
+
   :focus-visible {
-    outline: 2px solid var(--color-accent);
+    outline: 2px solid var(--color-ring);
     outline-offset: 2px;
   }
 
@@ -307,6 +430,18 @@
     .fade-in,
     .lightbox-enter {
       animation: none;
+    }
+  }
+
+  /* Ensure compact text utilities on form editors still resolve >= 16px below `md` to prevent iOS focus zoom. */
+  @media (max-width: 47.99rem) {
+    input.text-xs,
+    input.text-sm,
+    textarea.text-xs,
+    textarea.text-sm,
+    select.text-xs,
+    select.text-sm {
+      font-size: var(--text-base);
     }
   }
 }

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
@@ -8,6 +9,11 @@ const API_TARGET = process.env.API_TARGET ?? 'http://localhost:8080';
 export default defineConfig({
   // `legacyCss` last: it reworks what Tailwind produced.
   plugins: [react(), tailwindcss(), legacyCss()],
+  resolve: {
+    alias: {
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+    },
+  },
   server: {
     port: 5173,
     // In development the front end is served by Vite: API calls and the

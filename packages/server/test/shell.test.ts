@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
-import { DEFAULT_PRIMARY_COLOR, derivePalette } from '@lukarn/shared';
+import {
+  DEFAULT_PRIMARY_COLOR,
+  derivePalette,
+  deriveUisPalette,
+  paletteProperties,
+  uisPaletteProperties,
+} from '@lukarn/shared';
 import { renderManifest, renderShell } from '../src/shell.js';
 
 /**
@@ -45,6 +51,7 @@ describe('HTML shell', () => {
 
   it('writes the whole palette into the html style attribute', () => {
     const palette = derivePalette('#3b82f6');
+    const uisPalette = deriveUisPalette('#3b82f6');
     const rendu = renderShell(readFileSync(INDEX, 'utf8'), {
       ...MARTIN,
       primaryColor: '#3b82f6',
@@ -52,12 +59,14 @@ describe('HTML shell', () => {
 
     const style = /<html\b[^>]*\sstyle="([^"]*)"/.exec(rendu);
     assert.ok(style, 'the shell no longer carries a style attribute on <html>');
-    // All four, not just the accent: the three derived values are what the
-    // stylesheet actually paints hovers, borders and button labels with.
+    // All eight custom properties, not just the accent: legacy palette values plus
+    // UIS contrast-safe inks and theme-specific focus rings.
     assert.equal(
       style[1],
       `--color-accent: ${palette.accent}; --color-accent-dim: ${palette.accentDim}; ` +
-        `--color-accent-soft: ${palette.accentSoft}; --color-accent-ink: ${palette.accentInk}`,
+        `--color-accent-soft: ${palette.accentSoft}; --color-accent-ink: ${palette.accentInk}; ` +
+        `--color-accent-primary-ink: ${uisPalette.primaryInk}; --color-accent-dim-ink: ${uisPalette.dimInk}; ` +
+        `--color-accent-ring-dark: ${uisPalette.ringDark}; --color-accent-ring-light: ${uisPalette.ringLight}`,
     );
     // The default that the template carries for `pnpm dev` must be gone: leaving
     // it would mean the configured colour never reaches the page.
@@ -69,11 +78,45 @@ describe('HTML shell', () => {
     // Vite bypasses the server entirely. They must be the ones this code would
     // have produced, or development and production would not look alike.
     const source = readFileSync(INDEX, 'utf8');
-    const palette = derivePalette(DEFAULT_PRIMARY_COLOR);
+    const style = /<html\b[^>]*\sstyle="([^"]*)"/.exec(source);
+    assert.ok(style, 'index.html no longer carries a style attribute on <html>');
 
-    for (const value of Object.values(palette)) {
-      assert.ok(source.includes(value), `index.html does not carry ${value}`);
-    }
+    const actual = Object.fromEntries(
+      style[1]!
+        .split(';')
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+        .map((entry) => {
+          const colon = entry.indexOf(':');
+          return [entry.slice(0, colon).trim(), entry.slice(colon + 1).trim()];
+        }),
+    );
+
+    const expected = {
+      ...paletteProperties(derivePalette(DEFAULT_PRIMARY_COLOR)),
+      ...uisPaletteProperties(deriveUisPalette(DEFAULT_PRIMARY_COLOR)),
+    };
+    assert.deepEqual(actual, expected);
+
+    const uisPalette = deriveUisPalette(DEFAULT_PRIMARY_COLOR);
+    assert.equal(uisPalette.primaryInk, '#08080a');
+    assert.equal(uisPalette.dimInk, '#ffffff');
+    assert.equal(uisPalette.ringDark, '#eb2020');
+    assert.equal(uisPalette.ringLight, '#eb2020');
+  });
+
+  it('falls back UIS focus rings when contrast against theme surfaces is under 3:1', () => {
+    const darkPrimary = deriveUisPalette('#121215');
+    assert.equal(darkPrimary.ringDark, '#e8e8ee');
+    assert.equal(darkPrimary.ringLight, '#121215');
+    assert.equal(darkPrimary.primaryInk, '#ffffff');
+
+    const lightPrimary = deriveUisPalette('#f5f5f7');
+    assert.equal(lightPrimary.ringDark, '#f5f5f7');
+    assert.equal(lightPrimary.ringLight, '#14141a');
+    assert.equal(lightPrimary.primaryInk, '#08080a');
+
+    assert.deepEqual(deriveUisPalette('invalid'), deriveUisPalette(DEFAULT_PRIMARY_COLOR));
   });
 
   it('leaves the rest of the page intact', () => {
