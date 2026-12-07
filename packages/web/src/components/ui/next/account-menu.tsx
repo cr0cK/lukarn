@@ -1,5 +1,12 @@
 import { Download, LogOut, Settings, SlidersHorizontal, User } from 'lucide-react';
-import { type ReactElement, type ReactNode, useRef, useState } from 'react';
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLogout, useMe } from '@/api/hooks';
 import { PoweredBy } from '@/components/PoweredBy';
@@ -60,6 +67,25 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
   const [sheetOpen, setSheetOpen] = useState(false);
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const phoneMenuRef = useRef<HTMLDivElement>(null);
+  const desktopContentRef = useRef<HTMLDivElement>(null);
+  const desktopFooterRef = useRef<HTMLDivElement>(null);
+
+  // Clear phone sheet state on breakpoint transitions so crossing to desktop and
+  // back never reopens a dismissed sheet unexpectedly.
+  useEffect(() => {
+    if (!phone && sheetOpen) {
+      setSheetOpen(false);
+    }
+  }, [phone, sheetOpen]);
+
+  // Move initial focus into the phone Sheet's first menuitem so keyboard users
+  // stay inside the sheet's focus wrap and can arrow through menu items.
+  useEffect(() => {
+    if (!phone || !sheetOpen) return;
+    const firstItem = phoneMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]');
+    firstItem?.focus();
+  }, [phone, sheetOpen]);
 
   const handleSignOut = (): void => {
     logout.mutate(undefined, { onSuccess: () => void navigate('/login', { replace: true }) });
@@ -68,6 +94,67 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
   const handleInstall = (): void => {
     if (install.manuel) setInstallHelpOpen(true);
     else install.installer();
+  };
+
+  const handlePhoneMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    const items = Array.from(
+      phoneMenuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [],
+    );
+    if (items.length === 0) return;
+    const currentIndex = items.indexOf(document.activeElement as HTMLElement);
+
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      items[(currentIndex + 1) % items.length]?.focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      items[(currentIndex - 1 + items.length) % items.length]?.focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      items[items.length - 1]?.focus();
+    }
+  };
+
+  const handleDesktopContentKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'Tab') return;
+    const footerLinks = Array.from(
+      desktopFooterRef.current?.querySelectorAll<HTMLElement>('a[href]') ?? [],
+    );
+    if (footerLinks.length === 0) return;
+
+    const menuItems = Array.from(
+      desktopContentRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [],
+    );
+    const activeEl = document.activeElement as HTMLElement | null;
+    const footerIndex = activeEl ? footerLinks.indexOf(activeEl) : -1;
+
+    // Radix Menu intercepts Tab on `role="menu"` containers. Bridge Tab / Shift+Tab
+    // into the footer links (`Changelog`, optional `Update`) so keyboard users can
+    // reach them while preserving arrow-key navigation across `menuitem`s.
+    event.preventDefault();
+    if (footerIndex === -1) {
+      const target = event.shiftKey ? footerLinks[footerLinks.length - 1] : footerLinks[0];
+      target?.focus();
+      return;
+    }
+
+    if (event.shiftKey) {
+      if (footerIndex > 0) {
+        footerLinks[footerIndex - 1]?.focus();
+      } else {
+        menuItems[menuItems.length - 1]?.focus();
+      }
+      return;
+    }
+
+    if (footerIndex < footerLinks.length - 1) {
+      footerLinks[footerIndex + 1]?.focus();
+    } else {
+      menuItems[0]?.focus();
+    }
   };
 
   const entries: AccountMenuEntry[] = [
@@ -190,7 +277,12 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
                 </>
               )}
 
-              <div role="menu">
+              <div
+                ref={phoneMenuRef}
+                role="menu"
+                onKeyDown={handlePhoneMenuKeyDown}
+                className="py-1"
+              >
                 {entries.map((entry) => (
                   <button
                     key={entry.id}
@@ -229,7 +321,12 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
             {trigger}
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-64 p-0">
+        <DropdownMenuContent
+          ref={desktopContentRef}
+          align="end"
+          onKeyDown={handleDesktopContentKeyDown}
+          className="w-64 p-0"
+        >
           {identityHeader && (
             <>
               {identityHeader}
@@ -251,7 +348,7 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
           </DropdownMenuGroup>
 
           <DropdownMenuSeparator className="mx-0 my-0" />
-          <div className="px-4 py-3">
+          <div ref={desktopFooterRef} className="px-4 py-3">
             <PoweredBy />
           </div>
         </DropdownMenuContent>

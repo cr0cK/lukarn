@@ -1,4 +1,10 @@
-import { type ButtonHTMLAttributes, type ReactElement, type ReactNode, type Ref } from 'react';
+import {
+  type ButtonHTMLAttributes,
+  type ReactElement,
+  type ReactNode,
+  type Ref,
+  useState,
+} from 'react';
 import { cn } from '@/lib/cn';
 import { Button } from './button';
 import { Tooltip, TooltipContent, TooltipTrigger } from './tooltip';
@@ -86,48 +92,55 @@ export function IconButton({
   ref,
   ...rest
 }: IconButtonProps): ReactElement {
+  const [tooltipOpen, setTooltipOpen] = useState(false);
   const stateClasses = active ? ACTIVE_TONE_CLASSES[activeTone] : SURFACE_CLASSES[surface];
   const showCount = typeof badgeCount === 'number' && badgeCount > 0;
-
-  const button = (
-    <Button
-      ref={ref}
-      type={type}
-      variant="ghost"
-      size={size}
-      aria-label={label}
-      className={cn('relative shrink-0 rounded-full', stateClasses, className)}
-      {...rest}
-    >
-      {children}
-      {showCount && (
-        <span
-          aria-hidden="true"
-          className={cn(
-            'pointer-events-none absolute -top-1 -right-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-xs leading-none font-semibold',
-            BADGE_TONE_CLASSES[badgeTone],
-          )}
-        >
-          {badgeCount > 99 ? '99+' : badgeCount}
-        </span>
-      )}
-      {!showCount && statusDot && (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute top-0.5 right-0.5 size-2 rounded-full bg-success-text ring-2 ring-background"
-        />
-      )}
-    </Button>
-  );
-
-  if (hideTooltip || !label) return button;
+  const suppressed = hideTooltip || !label;
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>{button}</TooltipTrigger>
-      <TooltipContent side={tooltipSide} portalContainer={portalContainer}>
-        {label}
-      </TooltipContent>
+    <Tooltip
+      // Keep TooltipTrigger permanently mounted around the Button so toggling
+      // `hideTooltip` never unmounts the trigger DOM node or drops focus.
+      open={suppressed ? false : tooltipOpen}
+      onOpenChange={(nextOpen) => {
+        if (!suppressed) setTooltipOpen(nextOpen);
+      }}
+    >
+      <TooltipTrigger asChild>
+        <Button
+          ref={ref}
+          type={type}
+          variant="ghost"
+          size={size}
+          aria-label={label}
+          className={cn('relative shrink-0 rounded-full', stateClasses, className)}
+          {...rest}
+        >
+          {children}
+          {showCount && (
+            <span
+              aria-hidden="true"
+              className={cn(
+                'pointer-events-none absolute -top-1 -right-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-xs leading-none font-semibold',
+                BADGE_TONE_CLASSES[badgeTone],
+              )}
+            >
+              {badgeCount > 99 ? '99+' : badgeCount}
+            </span>
+          )}
+          {!showCount && statusDot && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0.5 right-0.5 size-2 rounded-full bg-success-text ring-2 ring-background"
+            />
+          )}
+        </Button>
+      </TooltipTrigger>
+      {label && (
+        <TooltipContent side={tooltipSide} portalContainer={portalContainer}>
+          {label}
+        </TooltipContent>
+      )}
     </Tooltip>
   );
 }

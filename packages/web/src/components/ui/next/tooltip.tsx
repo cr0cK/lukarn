@@ -8,6 +8,7 @@ import {
   useContext,
 } from 'react';
 import { cn } from '@/lib/cn';
+import { dispatchEscapeToTopOverlay, stopOverlayKeyPropagation } from './overlay-keys';
 
 const HasTooltipProviderContext = createContext(false);
 
@@ -63,7 +64,7 @@ export const TooltipContent = forwardRef<
   ComponentRef<typeof TooltipPrimitive.Content>,
   TooltipContentProps
 >(function TooltipContent(
-  { className, sideOffset = 6, portalContainer, ...props },
+  { className, sideOffset = 6, portalContainer, onEscapeKeyDown, ...props },
   ref,
 ): ReactElement {
   return (
@@ -72,6 +73,14 @@ export const TooltipContent = forwardRef<
         ref={ref}
         sideOffset={sideOffset}
         data-slot="tooltip-content"
+        onEscapeKeyDown={(event) => {
+          stopOverlayKeyPropagation(event);
+          if (dispatchEscapeToTopOverlay(event)) {
+            event.preventDefault();
+            return;
+          }
+          onEscapeKeyDown?.(event);
+        }}
         className={cn(
           'z-50 overflow-hidden rounded-md border border-border bg-popover px-2.5 py-1 text-xs font-medium text-popover-foreground shadow-popover select-none motion-reduce:transition-none',
           className,

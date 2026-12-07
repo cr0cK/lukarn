@@ -98,7 +98,11 @@ export function SettingRow({
           }
         }}
         aria-expanded={shown}
-        className="flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
+        aria-disabled={invalid || undefined}
+        className={cn(
+          'flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
+          invalid ? 'cursor-default' : 'hover:bg-tint',
+        )}
       >
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-muted-foreground">
           {title}

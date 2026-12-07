@@ -9,10 +9,30 @@ import {
 } from 'react';
 import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
-import { stopOverlayKeyPropagation } from './overlay-keys';
+import {
+  OverlayCloseProvider,
+  stopOverlayKeyPropagation,
+  useControllableOpen,
+  useOverlayClose,
+  useRegisterOverlayEscape,
+} from './overlay-keys';
+
+/** Props accepted by `Dialog`. */
+export type DialogProps = ComponentPropsWithoutRef<typeof DialogPrimitive.Root>;
 
 /** Root modal state controller built on `@radix-ui/react-dialog`. */
-export const Dialog = DialogPrimitive.Root;
+export function Dialog({ open, defaultOpen, onOpenChange, ...props }: DialogProps): ReactElement {
+  const { resolvedOpen, handleOpenChange, close } = useControllableOpen(
+    open,
+    defaultOpen,
+    onOpenChange,
+  );
+  return (
+    <OverlayCloseProvider value={close}>
+      <DialogPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
+    </OverlayCloseProvider>
+  );
+}
 
 /** Trigger element opening a `Dialog`. */
 export const DialogTrigger = DialogPrimitive.Trigger;
@@ -74,6 +94,14 @@ export const DialogContent = forwardRef<
   ref,
 ): ReactElement {
   const t = useT();
+  const closeOverlay = useOverlayClose();
+
+  useRegisterOverlayEscape((event) => {
+    onEscapeKeyDown?.(event);
+    if (!event.defaultPrevented) {
+      closeOverlay?.();
+    }
+  });
 
   return (
     <DialogPortal container={portalContainer ?? undefined}>
@@ -87,7 +115,7 @@ export const DialogContent = forwardRef<
           onEscapeKeyDown?.(event);
         }}
         className={cn(
-          'fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg border border-border bg-card p-6 text-card-foreground shadow-dialog outline-none motion-reduce:transition-none',
+          'fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-lg border border-border bg-card p-6 text-card-foreground shadow-dialog outline-none motion-reduce:transition-none',
           className,
         )}
         {...props}

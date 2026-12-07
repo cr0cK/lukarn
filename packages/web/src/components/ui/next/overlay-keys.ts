@@ -1,4 +1,13 @@
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  createContext,
+  type KeyboardEvent as ReactKeyboardEvent,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 const OVERLAY_NAVIGATION_KEYS = new Set([
   'Escape',
@@ -26,4 +35,139 @@ export function stopOverlayKeyPropagation(
   ) {
     event.stopPropagation();
   }
+}
+
+interface ActiveOverlayEntry {
+  id: symbol;
+  onEscape: (event: KeyboardEvent) => void;
+}
+
+const activeOverlays: ActiveOverlayEntry[] = [];
+
+const OverlayCloseContext = createContext<(() => void) | null>(null);
+
+/** Provider exposing the enclosing overlay root's close callback to its content layer. */
+export const OverlayCloseProvider = OverlayCloseContext.Provider;
+
+/** Reads the enclosing overlay root's close callback when rendered under a UIS overlay root. */
+export function useOverlayClose(): (() => void) | null {
+  return useContext(OverlayCloseContext);
+}
+
+/**
+ * Shared controlled/uncontrolled open-state bridge allowing UIS overlay roots to
+ * expose a `close()` callback without changing Radix `Root` semantics.
+ */
+export function useControllableOpen(
+  open: boolean | undefined,
+  defaultOpen: boolean | undefined,
+  onOpenChange: ((open: boolean) => void) | undefined,
+) {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(Boolean(defaultOpen));
+  const isControlled = open !== undefined;
+  const resolvedOpen = isControlled ? open : uncontrolledOpen;
+  const onOpenChangeRef = useRef(onOpenChange);
+  useLayoutEffect(() => {
+    onOpenChangeRef.current = onOpenChange;
+  });
+
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      if (!isControlled) {
+        setUncontrolledOpen(next);
+      }
+      onOpenChangeRef.current?.(next);
+    },
+    [isControlled],
+  );
+
+  const close = useCallback(() => {
+    handleOpenChange(false);
+  }, [handleOpenChange]);
+
+  return { resolvedOpen, handleOpenChange, close };
+}
+
+/**
+ * Registers an active modal, drawer, menu, or popover so a subsequently mounted
+ * `Toast` or `Tooltip` layer delegates `Escape` back to the topmost overlay
+ * instead of hijacking Escape priority.
+ */
+export function useRegisterOverlayEscape(onEscape: (event: KeyboardEvent) => void): void {
+  const onEscapeRef = useRef(onEscape);
+  useLayoutEffect(() => {
+    onEscapeRef.current = onEscape;
+  });
+
+  useEffect(() => {
+    const id = Symbol('overlay');
+    activeOverlays.push({
+      id,
+      onEscape: (event) => onEscapeRef.current(event),
+    });
+    return () => {
+      const index = activeOverlays.findIndex((entry) => entry.id === id);
+      if (index !== -1) {
+        activeOverlays.splice(index, 1);
+      }
+    };
+  }, []);
+}
+
+/**
+ * Forwards `Escape` from a `Toast` or `Tooltip` layer to the topmost active
+ * overlay when one is open. Returns `true` when an overlay was present.
+ */
+export function dispatchEscapeToTopOverlay(event: KeyboardEvent): boolean {
+  const top = activeOverlays[activeOverlays.length - 1];
+  if (!top) return false;
+  top.onEscape(event);
+  return true;
+}
+
+/**
+ * Captures the active element before a controlled dialog opens and returns an
+ * `onCloseAutoFocus` handler (plus an unmount fallback) that restores focus to
+ * the opener when the dialog closes or unmounts.
+ */
+export function useRestoreOpenerFocus(open: boolean): (event?: Event) => void {
+  const openerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  if (open && !wasOpenRef.current && typeof document !== 'undefined') {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && !active.closest('[role="dialog"], [role="alertdialog"]')) {
+      openerRef.current = active;
+    }
+  }
+
+  useLayoutEffect(() => {
+    wasOpenRef.current = open;
+  }, [open]);
+
+  const restoreFocus = useCallback((event?: Event) => {
+    const opener = openerRef.current;
+    if (opener && opener.isConnected) {
+      event?.preventDefault();
+      opener.focus();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    return () => {
+      const opener = openerRef.current;
+      queueMicrotask(() => {
+        if (
+          opener &&
+          opener.isConnected &&
+          (document.activeElement === null || document.activeElement === document.body)
+        ) {
+          opener.focus();
+        }
+      });
+    };
+  }, [open]);
+
+  return restoreFocus;
 }

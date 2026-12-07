@@ -8,10 +8,35 @@ import {
 } from 'react';
 import { cn } from '@/lib/cn';
 import { buttonVariants } from './button';
-import { stopOverlayKeyPropagation } from './overlay-keys';
+import {
+  OverlayCloseProvider,
+  stopOverlayKeyPropagation,
+  useControllableOpen,
+  useOverlayClose,
+  useRegisterOverlayEscape,
+} from './overlay-keys';
+
+/** Props accepted by `AlertDialog`. */
+export type AlertDialogProps = ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Root>;
 
 /** Root confirmation dialog controller built on `@radix-ui/react-alert-dialog`. */
-export const AlertDialog = AlertDialogPrimitive.Root;
+export function AlertDialog({
+  open,
+  defaultOpen,
+  onOpenChange,
+  ...props
+}: AlertDialogProps): ReactElement {
+  const { resolvedOpen, handleOpenChange, close } = useControllableOpen(
+    open,
+    defaultOpen,
+    onOpenChange,
+  );
+  return (
+    <OverlayCloseProvider value={close}>
+      <AlertDialogPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
+    </OverlayCloseProvider>
+  );
+}
 
 /** Trigger element opening an `AlertDialog`. */
 export const AlertDialogTrigger = AlertDialogPrimitive.Trigger;
@@ -56,6 +81,15 @@ export const AlertDialogContent = forwardRef<
   { className, portalContainer, onEscapeKeyDown, 'aria-describedby': ariaDescribedby, ...props },
   ref,
 ): ReactElement {
+  const closeOverlay = useOverlayClose();
+
+  useRegisterOverlayEscape((event) => {
+    onEscapeKeyDown?.(event);
+    if (!event.defaultPrevented) {
+      closeOverlay?.();
+    }
+  });
+
   return (
     <AlertDialogPortal container={portalContainer ?? undefined}>
       <AlertDialogOverlay />
@@ -68,7 +102,7 @@ export const AlertDialogContent = forwardRef<
           onEscapeKeyDown?.(event);
         }}
         className={cn(
-          'fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg border border-border bg-card p-6 text-card-foreground shadow-dialog outline-none motion-reduce:transition-none',
+          'fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-lg border border-border bg-card p-6 text-card-foreground shadow-dialog outline-none motion-reduce:transition-none',
           className,
         )}
         {...props}

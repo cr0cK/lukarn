@@ -36,13 +36,13 @@ export interface DataTableShellProps<T> {
   loadingRows?: number;
   /** Empty-state content rendered when not loading and `items` is empty. */
   emptyState?: ReactNode;
-  /** Additional classes applied to the outer `Card`. */
+  /** Additional classes applied to the outer shell container. */
   className?: string;
 }
 
 /**
  * Responsive data-list shell switching via CSS between a semantic `Table` at
- * `>= md` and stacked rows below `md`, with loading skeletons and empty state.
+ * `>= md` and stacked `Card` items below `md`, with loading skeletons and empty state.
  */
 export function DataTableShell<T>({
   items,
@@ -58,19 +58,19 @@ export function DataTableShell<T>({
   const skeletonIndices = Array.from({ length: Math.max(1, loadingRows) }, (_, index) => index);
 
   return (
-    <Card data-slot="data-table-shell" className={className}>
+    <div data-slot="data-table-shell" className={cn('space-y-3', className)}>
       {toolbar && (
-        <div
+        <Card
           data-slot="data-table-toolbar"
-          className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3"
+          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
         >
           {toolbar}
-        </div>
+        </Card>
       )}
 
       {loading ? (
         <>
-          <div className="hidden md:block" data-slot="data-table-loading-desktop">
+          <Card className="hidden md:block" data-slot="data-table-loading-desktop">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -110,26 +110,26 @@ export function DataTableShell<T>({
                 ))}
               </TableBody>
             </Table>
-          </div>
+          </Card>
 
           <div
-            className="divide-y divide-border md:hidden"
+            className="space-y-3 md:hidden"
             data-slot="data-table-loading-mobile"
             aria-hidden="true"
           >
             {skeletonIndices.map((rowIndex) => (
-              <div key={rowIndex} className="space-y-2.5 p-4">
+              <Card key={rowIndex} className="space-y-2.5 p-4">
                 <Skeleton className="h-4 w-2/5" />
                 <Skeleton className="h-3.5 w-3/4" />
-              </div>
+              </Card>
             ))}
           </div>
         </>
       ) : items.length === 0 && emptyState ? (
-        <div data-slot="data-table-empty">{emptyState}</div>
+        <Card data-slot="data-table-empty">{emptyState}</Card>
       ) : (
         <>
-          <div className="hidden md:block" data-slot="data-table-desktop">
+          <Card className="hidden md:block" data-slot="data-table-desktop">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -164,17 +164,17 @@ export function DataTableShell<T>({
                 ))}
               </TableBody>
             </Table>
-          </div>
+          </Card>
 
-          <div className="divide-y divide-border md:hidden" data-slot="data-table-mobile">
+          <div className="space-y-3 md:hidden" data-slot="data-table-mobile">
             {items.map((item) => (
-              <div key={getKey(item)} className="flex flex-col gap-3 p-4">
+              <Card key={getKey(item)} className="flex flex-col gap-3 p-4">
                 {renderMobileCard(item)}
-              </div>
+              </Card>
             ))}
           </div>
         </>
       )}
-    </Card>
+    </div>
   );
 }

@@ -187,10 +187,7 @@ const {
   TabsList,
   TabsTrigger,
   Toaster,
-  Tooltip,
-  TooltipContent,
   TooltipProvider,
-  TooltipTrigger,
   toast,
 } = await import('../src/components/ui/next');
 
@@ -230,102 +227,150 @@ describe('UIS-P2 ConfirmDialog / AlertDialog', () => {
       (btn) => btn.textContent === 'Cancel',
     );
     assert.ok(cancelBtn, 'Cancel button should render');
-    assert.equal(document.activeElement, cancelBtn);
+    assert.ok(document.activeElement === cancelBtn, 'Cancel button should have initial focus');
   });
 
-  it('prevents auto-close on Confirm click and locks Cancel and Escape while pending', () => {
-    let open = true;
-    let confirmCalls = 0;
-    const onOpenChange = (next: boolean) => {
-      open = next;
-    };
-
-    const view = render(
-      h(
-        Providers,
+  it('traps focus on dialog container when opened with pending=true', () => {
+    const openerRef = createRef<HTMLButtonElement>();
+    function Harness(): ReactElement {
+      const [open, setOpen] = useState(false);
+      return h(
+        FragmentHost,
         null,
+        h(Button, { ref: openerRef, onClick: () => setOpen(true) }, 'Opener'),
         h(ConfirmDialog, {
-          open: true,
-          onOpenChange,
-          title: 'Delete album',
-          confirmLabel: 'Delete',
-          pending: false,
-          onConfirm: () => {
-            confirmCalls++;
-          },
-        }),
-      ),
-    );
-
-    const confirmBtn = Array.from(document.querySelectorAll('button')).find((btn) =>
-      btn.textContent?.includes('Delete'),
-    );
-    assert.ok(confirmBtn);
-    fireEvent.click(confirmBtn);
-    assert.equal(confirmCalls, 1);
-    assert.equal(open, true, 'AlertDialogAction must prevent auto-close before async settles');
-
-    // Escape closes when idle.
-    const dialog = document.querySelector('[role="alertdialog"]');
-    assert.ok(dialog);
-    fireEvent.keyDown(dialog, { key: 'Escape', bubbles: true });
-    assert.equal(open, false, 'Escape should dismiss ConfirmDialog when idle');
-
-    // Re-open with pending=true: Escape and Cancel must be locked.
-    open = true;
-    view.rerender(
-      h(
-        Providers,
-        null,
-        h(ConfirmDialog, {
-          open: true,
-          onOpenChange,
-          title: 'Delete album',
+          open,
+          onOpenChange: setOpen,
+          title: 'Deleting',
           confirmLabel: 'Delete',
           pending: true,
           onConfirm: () => {},
         }),
-      ),
-    );
+      );
+    }
 
-    const cancelWhilePending = Array.from(document.querySelectorAll('button')).find(
-      (btn) => btn.textContent === 'Cancel',
-    );
-    const confirmWhilePending = Array.from(document.querySelectorAll('button')).find((btn) =>
-      btn.textContent?.includes('Deleting'),
-    );
-    assert.equal(cancelWhilePending?.disabled, true);
-    assert.equal(confirmWhilePending?.disabled, true);
-    assert.equal(confirmWhilePending?.getAttribute('aria-busy'), 'true');
+    render(h(Providers, null, h(Harness)));
+    const opener = openerRef.current!;
+    opener.focus();
+    fireEvent.click(opener);
 
-    const pendingDialog = document.querySelector('[role="alertdialog"]');
-    assert.ok(pendingDialog);
-    fireEvent.keyDown(pendingDialog, { key: 'Escape', bubbles: true });
-    assert.equal(open, true, 'Escape must not dismiss ConfirmDialog while pending');
+    const dialog = document.querySelector('[role="alertdialog"]');
+    assert.ok(dialog);
+    assert.ok(document.activeElement !== opener, 'Focus must not stay on external opener');
+    assert.ok(document.activeElement === dialog, 'Focus falls back to alertdialog container');
   });
 
-  it('keeps inline error visible for retry or cancellation', () => {
-    render(
-      h(
-        Providers,
+  it('exercises full controlled async lifecycle: pending lock, error retention, retry success, and opener focus restoration', async () => {
+    const openerRef = createRef<HTMLButtonElement>();
+
+    function AsyncConfirmHarness(): ReactElement {
+      const [open, setOpen] = useState(false);
+      const [pending, setPending] = useState(false);
+      const [error, setError] = useState<string | null>(null);
+      const [attempt, setAttempt] = useState(0);
+
+      return h(
+        FragmentHost,
         null,
+        h(Button, { ref: openerRef, onClick: () => setOpen(true) }, 'Remove item'),
         h(ConfirmDialog, {
-          open: true,
-          onOpenChange: () => {},
+          open,
+          onOpenChange: setOpen,
           title: 'Delete share',
           confirmLabel: 'Delete',
-          error: 'Server refused deletion.',
-          onConfirm: () => {},
+          pending,
+          error,
+          onConfirm: () => {
+            setAttempt((n) => n + 1);
+            setPending(true);
+            setError(null);
+          },
         }),
-      ),
-    );
+        h(
+          Button,
+          {
+            id: 'fail-step',
+            onClick: () => {
+              setPending(false);
+              setError('Server refused deletion.');
+            },
+          },
+          `Fail ${attempt}`,
+        ),
+        h(
+          Button,
+          {
+            id: 'succeed-step',
+            onClick: () => {
+              setPending(false);
+              setOpen(false);
+            },
+          },
+          'Succeed',
+        ),
+      );
+    }
 
-    const alert = document.querySelector('[role="alert"]');
-    assert.ok(alert);
-    assert.equal(alert.textContent, 'Server refused deletion.');
+    render(h(Providers, null, h(AsyncConfirmHarness)));
+
+    const opener = openerRef.current!;
+    opener.focus();
+    fireEvent.click(opener);
+
+    const dialog = document.querySelector('[role="alertdialog"]')!;
+    assert.ok(dialog);
+
+    // Clicking Confirm prevents auto-close and enters pending lock.
+    const confirmBtn = Array.from(dialog.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Delete'),
+    )!;
+    fireEvent.click(confirmBtn);
+    assert.ok(document.querySelector('[role="alertdialog"]'), 'Must stay open while pending');
+
+    const cancelPending = Array.from(dialog.querySelectorAll('button')).find(
+      (btn) => btn.textContent === 'Cancel',
+    )!;
+    assert.equal(cancelPending.disabled, true);
+    assert.equal(confirmBtn.disabled, true);
+    assert.equal(confirmBtn.getAttribute('aria-busy'), 'true');
+
+    // Escape is locked while pending.
+    fireEvent.keyDown(dialog, { key: 'Escape', bubbles: true });
     assert.ok(document.querySelector('[role="alertdialog"]'));
+
+    // Simulate failure: dialog remains open with inline error for retry or cancel.
+    const failBtn = document.querySelector('#fail-step')!;
+    fireEvent.click(failBtn);
+    const alert = document.querySelector('[role="alert"]');
+    assert.equal(alert?.textContent, 'Server refused deletion.');
+    assert.equal(cancelPending.disabled, false);
+
+    // Retry and succeed -> controlled close restores focus to opener.
+    fireEvent.click(confirmBtn);
+    const succeedBtn = document.querySelector('#succeed-step')!;
+    fireEvent.click(succeedBtn);
+
+    assert.equal(document.querySelector('[role="alertdialog"]') === null, true);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    assert.ok(document.activeElement === opener, 'Closing ConfirmDialog restores focus to opener');
+
+    // Reopen and verify Escape closes when idle and restores focus to opener.
+    fireEvent.click(opener);
+    const reopened = document.querySelector('[role="alertdialog"]')!;
+    fireEvent.keyDown(reopened, { key: 'Escape', bubbles: true });
+    assert.equal(document.querySelector('[role="alertdialog"]') === null, true);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    assert.ok(document.activeElement === opener, 'Escape restores focus to opener');
   });
 });
+
+function FragmentHost({ children }: { children?: ReactNode }): ReactElement {
+  return h('div', null, children);
+}
 
 describe('UIS-P2 Dialog and Sheet', () => {
   it('omits aria-describedby when DialogContent has no description', () => {
@@ -353,7 +398,7 @@ describe('UIS-P2 Dialog and Sheet', () => {
     assert.ok(closeBtn, 'Close button should use localized common.close');
   });
 
-  it('renders responsive Sheet with localized close button', () => {
+  it('renders responsive Sheet with scrollable container and localized close button', () => {
     render(
       h(
         Providers,
@@ -370,41 +415,55 @@ describe('UIS-P2 Dialog and Sheet', () => {
     assert.ok(sheet);
     assert.match(sheet.className, /md:right-0/);
     assert.match(sheet.className, /bottom-0/);
+    assert.match(sheet.className, /overflow-y-auto/);
     assert.ok(sheet.querySelector('button[aria-label="Close"]'));
   });
 });
 
 describe('UIS-P2 ResponsiveDialog', () => {
-  it('defaults open=true, omits aria-describedby without description, and preserves draft and focus across md', () => {
+  it('defaults open=true, omits aria-describedby without description, preserves draft across md, and restores opener focus on close', async () => {
+    const openerRef = createRef<HTMLButtonElement>();
     const inputRef = createRef<HTMLInputElement>();
 
     function DraftHarness(): ReactElement {
+      const [open, setOpen] = useState(false);
       const [draft, setDraft] = useState('initial');
-      return h(ResponsiveDialog, {
-        title: 'Edit label',
-        onClose: () => {},
-        footer: h(Button, null, 'Save'),
-        children: h(Input, {
-          ref: inputRef,
-          'aria-label': 'Label',
-          value: draft,
-          onChange: (e) => setDraft(e.target.value),
-        }),
-      });
+      return h(
+        FragmentHost,
+        null,
+        h(Button, { ref: openerRef, onClick: () => setOpen(true) }, 'Open modal'),
+        open
+          ? h(ResponsiveDialog, {
+              title: 'Edit label',
+              onClose: () => setOpen(false),
+              footer: h(Button, null, 'Save'),
+              children: h(Input, {
+                ref: inputRef,
+                'aria-label': 'Label',
+                value: draft,
+                onChange: (e) => setDraft(e.target.value),
+              }),
+            })
+          : null,
+      );
     }
 
     render(h(Providers, null, h(DraftHarness)));
+
+    const opener = openerRef.current!;
+    opener.focus();
+    fireEvent.click(opener);
 
     const dialogElBefore = document.querySelector('[data-slot="responsive-dialog"]');
     assert.ok(dialogElBefore);
     assert.equal(dialogElBefore.getAttribute('aria-describedby'), null);
     assert.ok(dialogElBefore.querySelector('button[aria-label="Close"]'));
 
-    const inputElBefore = inputRef.current;
+    const inputElBefore = inputRef.current!;
     assert.ok(inputElBefore);
     inputElBefore.focus();
     fireEvent.change(inputElBefore, { target: { value: 'edited draft' } });
-    assert.equal(document.activeElement, inputElBefore);
+    assert.ok(document.activeElement === inputElBefore);
 
     // Cross the md breakpoint: single mounted tree must keep the exact same DOM node, draft, and focus.
     act(() => {
@@ -412,10 +471,18 @@ describe('UIS-P2 ResponsiveDialog', () => {
     });
 
     const dialogElAfter = document.querySelector('[data-slot="responsive-dialog"]');
-    assert.equal(dialogElAfter, dialogElBefore);
-    assert.equal(inputRef.current, inputElBefore);
+    assert.ok(dialogElAfter === dialogElBefore);
+    assert.ok(inputRef.current === inputElBefore);
     assert.equal(inputElBefore.value, 'edited draft');
-    assert.equal(document.activeElement, inputElBefore);
+    assert.ok(document.activeElement === inputElBefore);
+
+    // Closing via Escape restores focus to the opener.
+    fireEvent.keyDown(dialogElAfter!, { key: 'Escape', bubbles: true });
+    assert.equal(document.querySelector('[data-slot="responsive-dialog"]') === null, true);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    assert.ok(document.activeElement === opener);
   });
 
   it('renders optional rich description when supplied', () => {
@@ -454,7 +521,7 @@ describe('UIS-P2 SettingRow', () => {
 
     const row = document.querySelector('[data-slot="setting-row"]');
     assert.ok(row);
-    assert.equal(row.querySelector('button[aria-expanded]'), null);
+    assert.equal(row.querySelector('button[aria-expanded]') === null, true);
     assert.match(row.textContent ?? '', /Sync on startup/);
     assert.match(row.textContent ?? '', /Toggle/);
   });
@@ -474,7 +541,7 @@ describe('UIS-P2 SettingRow', () => {
     );
 
     // Desktop passthrough: no SettingRow wrapper or disclosure button.
-    assert.equal(document.querySelector('[data-slot="setting-row"]'), null);
+    assert.equal(document.querySelector('[data-slot="setting-row"]') === null, true);
     assert.ok(document.querySelector('input[aria-label="Interval"]'));
 
     // Cross to phone: renders disclosure button collapsed with summary value, unmounting children.
@@ -486,7 +553,7 @@ describe('UIS-P2 SettingRow', () => {
     assert.ok(trigger);
     assert.equal(trigger.getAttribute('aria-expanded'), 'false');
     assert.match(trigger.textContent ?? '', /15/);
-    assert.equal(document.querySelector('input[aria-label="Interval"]'), null);
+    assert.equal(document.querySelector('input[aria-label="Interval"]') === null, true);
 
     // Expand on click.
     fireEvent.click(trigger);
@@ -511,6 +578,7 @@ describe('UIS-P2 SettingRow', () => {
     );
 
     assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+    assert.equal(trigger.getAttribute('aria-disabled'), 'true');
     fireEvent.click(trigger);
     assert.equal(trigger.getAttribute('aria-expanded'), 'true', 'invalid locks row open');
   });
@@ -554,7 +622,7 @@ describe('UIS-P2 DataTableShell', () => {
     { key: 'id', header: 'ID', align: 'right' as const, cell: (item: RowItem) => item.id },
   ];
 
-  it('renders desktop table, mobile cards, loading skeletons, and empty state', () => {
+  it('renders desktop table, stacked mobile Cards, stacked skeleton Cards while loading, and empty state', () => {
     const view = render(
       h(
         Providers,
@@ -574,12 +642,13 @@ describe('UIS-P2 DataTableShell', () => {
     assert.ok(
       document.querySelector('[data-slot="table-row"]')?.className.includes('min-h-[54px]'),
     );
-    assert.match(
-      document.querySelector('[data-slot="data-table-mobile"]')?.textContent ?? '',
-      /Card: Alice/,
+    const mobileCards = document.querySelectorAll(
+      '[data-slot="data-table-mobile"] [data-slot="card"]',
     );
+    assert.equal(mobileCards.length, 1);
+    assert.match(mobileCards[0]?.textContent ?? '', /Card: Alice/);
 
-    // Loading state
+    // Loading state renders stacked skeleton Cards on mobile and skeleton TableRows on desktop.
     view.rerender(
       h(
         Providers,
@@ -600,7 +669,8 @@ describe('UIS-P2 DataTableShell', () => {
       3,
     );
     assert.equal(
-      document.querySelectorAll('[data-slot="data-table-loading-mobile"] > div').length,
+      document.querySelectorAll('[data-slot="data-table-loading-mobile"] [data-slot="card"]')
+        .length,
       3,
     );
 
@@ -660,76 +730,114 @@ describe('UIS-P2 AccountMenu', () => {
     );
   }
 
-  it('renders anchored DropdownMenu on desktop (>= md)', () => {
+  it('renders anchored DropdownMenu on desktop (>= md) with keyboard-reachable footer links', () => {
     mountAccountMenu(false);
-    const trigger = document.querySelector('button[aria-label="Account"]');
+    const trigger = document.querySelector('button[aria-label="Account"]')!;
     assert.ok(trigger);
 
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
     fireEvent.click(trigger);
 
-    const menu = document.querySelector('[role="menu"]');
+    const menu = document.querySelector('[role="menu"]')!;
     assert.ok(menu, 'Desktop AccountMenu should open Radix DropdownMenu');
-    const items = Array.from(menu.querySelectorAll('[role="menuitem"]'));
+    const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]'));
     assert.ok(items.some((el) => el.textContent?.includes('Settings')));
     assert.ok(items.some((el) => el.textContent?.includes('Administration')));
     assert.ok(items.some((el) => el.textContent?.includes('Sign out')));
     assert.match(menu.textContent ?? '', /alice@example\.com/);
     assert.match(menu.textContent ?? '', /Powered by Lukarn/);
+
+    // Tab moves keyboard focus to the Changelog footer link inside DropdownMenuContent.
+    items[0]!.focus();
+    fireEvent.keyDown(items[0]!, { key: 'Tab', bubbles: true });
+    const changelogLink = menu.querySelector('a[href="https://example.com/changelog"]');
+    assert.ok(changelogLink);
+    assert.ok(document.activeElement === changelogLink);
   });
 
-  it('renders gesture Sheet with Account dialog and menuitems on phone (< md)', () => {
+  it('renders gesture Sheet with initial menu focus, arrow navigation, and clears state across md round trip', () => {
     mountAccountMenu(true);
-    const trigger = document.querySelector('button[aria-label="Account"]');
+    const trigger = document.querySelector('button[aria-label="Account"]')!;
     assert.ok(trigger);
     fireEvent.click(trigger);
 
-    const sheetDialog = document.querySelector('[role="dialog"][aria-label="Account"]');
+    const sheetDialog = document.querySelector('[role="dialog"][aria-label="Account"]')!;
     assert.ok(sheetDialog, 'Phone AccountMenu should render Sheet dialog labeled Account');
     assert.ok(sheetDialog.querySelector('button[aria-label="Close"]'));
-    const items = Array.from(sheetDialog.querySelectorAll('[role="menuitem"]'));
-    assert.ok(items.some((el) => el.textContent?.includes('Settings')));
-    assert.ok(items.some((el) => el.textContent?.includes('Administration')));
-    assert.ok(items.some((el) => el.textContent?.includes('Sign out')));
+    const items = Array.from(sheetDialog.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+    assert.ok(document.activeElement === items[0], 'Initial focus moves into phone menuitem');
+
+    fireEvent.keyDown(items[0]!, { key: 'ArrowDown', bubbles: true });
+    assert.ok(document.activeElement === items[1]);
+    fireEvent.keyDown(items[1]!, { key: 'End', bubbles: true });
+    assert.ok(document.activeElement === items[items.length - 1]);
+    fireEvent.keyDown(items[items.length - 1]!, { key: 'Home', bubbles: true });
+    assert.ok(document.activeElement === items[0]);
+
+    // Crossing to desktop and back must not reopen the phone sheet.
+    act(() => {
+      mediaController.setPhone(false);
+    });
+    act(() => {
+      mediaController.setPhone(true);
+    });
+    assert.equal(document.querySelector('[role="dialog"][aria-label="Account"]') === null, true);
   });
 });
 
 describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () => {
-  it('renders IconButton badges/statusDot and portals TooltipContent into portalContainer', () => {
+  it('portals IconButton tooltip directly into portalContainer and preserves DOM identity across hideTooltip toggles', () => {
     const portalHost = document.createElement('div');
     portalHost.className = 'theme-dark';
     document.body.appendChild(portalHost);
+    const btnRef = createRef<HTMLButtonElement>();
 
-    render(
+    const view = render(
       h(
         Providers,
         null,
-        h(
-          Tooltip,
-          { open: true },
-          h(
-            TooltipTrigger,
-            { asChild: true },
-            h(IconButton, {
-              label: 'Comments',
-              surface: 'stage',
-              badgeCount: 120,
-              portalContainer: portalHost,
-              children: h('span', null, 'C'),
-            }),
-          ),
-          h(TooltipContent, { portalContainer: portalHost }, 'Comments'),
-        ),
+        h(IconButton, {
+          ref: btnRef,
+          label: 'Comments',
+          surface: 'stage',
+          badgeCount: 120,
+          portalContainer: portalHost,
+          children: h('span', null, 'C'),
+        }),
       ),
     );
 
-    const btn = document.querySelector('button[aria-label="Comments"]');
-    assert.ok(btn);
-    assert.match(btn.textContent ?? '', /99\+/);
-    assert.ok(
-      portalHost.querySelector('[data-slot="tooltip-content"]'),
-      'TooltipContent should portal into dark container',
+    const initialBtn = btnRef.current!;
+    assert.ok(initialBtn);
+    assert.match(initialBtn.textContent ?? '', /99\+/);
+
+    // Focus IconButton directly: its own TooltipContent must portal into portalHost.
+    act(() => {
+      initialBtn.focus();
+    });
+    const tip = portalHost.querySelector('[data-slot="tooltip-content"]');
+    assert.ok(tip, 'IconButton must portal its own TooltipContent into portalContainer');
+    assert.match(tip.textContent ?? '', /Comments/);
+
+    // Toggling hideTooltip must keep the exact same DOM node and keep focus.
+    view.rerender(
+      h(
+        Providers,
+        null,
+        h(IconButton, {
+          ref: btnRef,
+          label: 'Comments',
+          surface: 'stage',
+          badgeCount: 120,
+          hideTooltip: true,
+          portalContainer: portalHost,
+          children: h('span', null, 'C'),
+        }),
+      ),
     );
+    assert.ok(btnRef.current === initialBtn);
+    assert.ok(document.activeElement === initialBtn);
+    assert.equal(portalHost.querySelector('[data-slot="tooltip-content"]') === null, true);
   });
 
   it('portals DropdownMenuContent and PopoverContent into portalContainer and stops Lightbox key propagation', () => {
@@ -804,25 +912,122 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       window.removeEventListener('keydown', onWindowKeyDown);
     }
   });
+
+  it('delegates Escape from Toast back to the active overlay without leaking to Lightbox', () => {
+    const leakedKeys: string[] = [];
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      leakedKeys.push(event.key);
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+
+    try {
+      let open = true;
+      const view = render(
+        h(
+          Providers,
+          null,
+          h(
+            Popover,
+            {
+              open,
+              onOpenChange: (next) => {
+                open = next;
+              },
+            },
+            h(PopoverTrigger, null, 'Pick'),
+            h(PopoverContent, null, h('button', { type: 'button' }, 'Option')),
+          ),
+          h(Toaster),
+        ),
+      );
+
+      act(() => {
+        toast.success('Copied link');
+      });
+
+      assert.ok(document.querySelector('[data-slot="popover-content"]'));
+      assert.ok(document.querySelector('[data-slot="toast"]'));
+
+      // First Escape closes the Popover, keeps the Toast, and never reaches window.
+      fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
+      assert.equal(open, false);
+      assert.deepEqual(leakedKeys, []);
+      assert.ok(document.querySelector('[data-slot="toast"]'));
+
+      view.rerender(
+        h(
+          Providers,
+          null,
+          h(ConfirmDialog, {
+            open: true,
+            onOpenChange: () => {},
+            title: 'Deleting',
+            confirmLabel: 'Delete',
+            pending: true,
+            onConfirm: () => {},
+          }),
+          h(Toaster),
+        ),
+      );
+
+      // Pending ConfirmDialog + active Toast: Escape stays locked and never reaches window.
+      fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
+      assert.deepEqual(leakedKeys, []);
+      assert.ok(document.querySelector('[role="alertdialog"]'));
+      assert.ok(document.querySelector('[data-slot="toast"]'));
+    } finally {
+      window.removeEventListener('keydown', onWindowKeyDown);
+    }
+  });
 });
 
 describe('UIS-P2 Toaster and toast', () => {
-  it('uses single polite/assertive Radix announcer, BottomTabs clearance, and localized viewport label', () => {
-    render(h(Providers, null, h(Toaster)));
+  it('uses single polite/assertive Radix announcer, BottomTabs clearance, F8 guard, and localized labels', async () => {
+    const focusBtnRef = createRef<HTMLButtonElement>();
+    render(h(Providers, null, h(Button, { ref: focusBtnRef }, 'Keep focus'), h(Toaster)));
 
-    const region = document.querySelector('[role="region"][aria-label]');
-    assert.ok(region);
-    assert.match(region.getAttribute('aria-label') ?? '', /Notifications \(F8\)/);
+    const focusBtn = focusBtnRef.current!;
+    focusBtn.focus();
+    fireEvent.keyDown(document, { key: 'F8', code: 'F8', bubbles: true });
+    assert.ok(
+      document.activeElement === focusBtn,
+      'F8 must not steal focus when zero toasts are active',
+    );
 
-    const viewport = document.querySelector('ol');
+    const viewport = document.querySelector('ol')!;
     assert.ok(viewport);
     assert.match(viewport.className, /bottom-\[calc\(4\.5rem\+env\(safe-area-inset-bottom\)\)\]/);
+
+    const waitForAnnouncer = async (live: 'polite' | 'assertive', pattern: RegExp) => {
+      const deadline = Date.now() + 1000;
+      while (Date.now() < deadline) {
+        const announcers = Array.from(document.querySelectorAll('[role="status"][aria-live]'));
+        if (
+          announcers.length === 1 &&
+          announcers[0]?.getAttribute('aria-live') === live &&
+          pattern.test(announcers[0]?.textContent ?? '')
+        ) {
+          return announcers[0]!;
+        }
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+        });
+      }
+      const finalAnnouncers = Array.from(document.querySelectorAll('[role="status"][aria-live]'));
+      assert.equal(finalAnnouncers.length, 1);
+      assert.equal(finalAnnouncers[0]?.getAttribute('aria-live'), live);
+      assert.match(finalAnnouncers[0]?.textContent ?? '', pattern);
+      return finalAnnouncers[0]!;
+    };
 
     act(() => {
       toast.success('Profile updated');
     });
 
-    const politeToast = document.querySelector('[data-slot="toast"][data-tone="success"]');
+    const region = document.querySelector('[role="region"][aria-label]')!;
+    assert.match(region.getAttribute('aria-label') ?? '', /Notifications \(F8\)/);
+
+    const politeToast = document.querySelector('[data-slot="toast"][data-tone="success"]')!;
     assert.ok(politeToast);
     assert.equal(
       politeToast.getAttribute('aria-live'),
@@ -830,20 +1035,24 @@ describe('UIS-P2 Toaster and toast', () => {
       'No duplicate aria-live on toast root',
     );
 
-    const announcers = Array.from(document.querySelectorAll('[role="status"][aria-live]'));
-    assert.equal(announcers.length, 1);
-    assert.equal(announcers[0]?.getAttribute('aria-live'), 'polite');
+    await waitForAnnouncer('polite', /Profile updated/);
 
     act(() => {
       toast.dismiss();
       toast.error('Save failed', { description: 'Try again later.' });
     });
 
-    const assertiveAnnouncers = Array.from(document.querySelectorAll('[role="status"][aria-live]'));
-    assert.equal(assertiveAnnouncers.length, 1);
-    assert.equal(assertiveAnnouncers[0]?.getAttribute('aria-live'), 'assertive');
-    assert.match(document.body.textContent ?? '', /Save failed/);
-    assert.match(document.body.textContent ?? '', /Try again later\./);
+    const assertiveAnnouncer = await waitForAnnouncer('assertive', /Save failed/);
+    assert.match(assertiveAnnouncer.textContent ?? '', /Try again later\./);
+
+    // Switch to French locale on a fresh LocaleProvider and verify localized close button label.
+    cleanup();
+    setActiveLocale('fr');
+    render(h(Providers, null, h(Toaster)));
+    act(() => {
+      toast.success('Enregistré');
+    });
+    assert.ok(document.querySelector('button[aria-label="Fermer"]') !== null);
   });
 });
 

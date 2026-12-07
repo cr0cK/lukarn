@@ -6,10 +6,30 @@ import {
   type ReactElement,
 } from 'react';
 import { cn } from '@/lib/cn';
-import { stopOverlayKeyPropagation } from './overlay-keys';
+import {
+  OverlayCloseProvider,
+  stopOverlayKeyPropagation,
+  useControllableOpen,
+  useOverlayClose,
+  useRegisterOverlayEscape,
+} from './overlay-keys';
+
+/** Props accepted by `Popover`. */
+export type PopoverProps = ComponentPropsWithoutRef<typeof PopoverPrimitive.Root>;
 
 /** Root anchored popover controller built on `@radix-ui/react-popover`. */
-export const Popover = PopoverPrimitive.Root;
+export function Popover({ open, defaultOpen, onOpenChange, ...props }: PopoverProps): ReactElement {
+  const { resolvedOpen, handleOpenChange, close } = useControllableOpen(
+    open,
+    defaultOpen,
+    onOpenChange,
+  );
+  return (
+    <OverlayCloseProvider value={close}>
+      <PopoverPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
+    </OverlayCloseProvider>
+  );
+}
 
 /** Trigger element toggling a `Popover`. */
 export const PopoverTrigger = PopoverPrimitive.Trigger;
@@ -47,6 +67,15 @@ export const PopoverContent = forwardRef<
   },
   ref,
 ): ReactElement {
+  const closeOverlay = useOverlayClose();
+
+  useRegisterOverlayEscape((event) => {
+    onEscapeKeyDown?.(event);
+    if (!event.defaultPrevented) {
+      closeOverlay?.();
+    }
+  });
+
   return (
     <PopoverPortal container={portalContainer ?? undefined}>
       <PopoverPrimitive.Content

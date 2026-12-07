@@ -9,10 +9,30 @@ import {
 } from 'react';
 import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
-import { stopOverlayKeyPropagation } from './overlay-keys';
+import {
+  OverlayCloseProvider,
+  stopOverlayKeyPropagation,
+  useControllableOpen,
+  useOverlayClose,
+  useRegisterOverlayEscape,
+} from './overlay-keys';
+
+/** Props accepted by `Sheet`. */
+export type SheetProps = ComponentPropsWithoutRef<typeof DialogPrimitive.Root>;
 
 /** Root modal drawer controller built on `@radix-ui/react-dialog`. */
-export const Sheet = DialogPrimitive.Root;
+export function Sheet({ open, defaultOpen, onOpenChange, ...props }: SheetProps): ReactElement {
+  const { resolvedOpen, handleOpenChange, close } = useControllableOpen(
+    open,
+    defaultOpen,
+    onOpenChange,
+  );
+  return (
+    <OverlayCloseProvider value={close}>
+      <DialogPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
+    </OverlayCloseProvider>
+  );
+}
 
 /** Trigger element opening a `Sheet`. */
 export const SheetTrigger = DialogPrimitive.Trigger;
@@ -89,6 +109,14 @@ export const SheetContent = forwardRef<
   ref,
 ): ReactElement {
   const t = useT();
+  const closeOverlay = useOverlayClose();
+
+  useRegisterOverlayEscape((event) => {
+    onEscapeKeyDown?.(event);
+    if (!event.defaultPrevented) {
+      closeOverlay?.();
+    }
+  });
 
   return (
     <SheetPortal container={portalContainer ?? undefined}>
@@ -102,7 +130,7 @@ export const SheetContent = forwardRef<
           onEscapeKeyDown?.(event);
         }}
         className={cn(
-          'fixed z-50 flex flex-col gap-4 border-border bg-card p-6 text-card-foreground shadow-dialog transition-transform outline-none motion-reduce:transition-none',
+          'fixed z-50 flex max-h-[100dvh] flex-col gap-4 overflow-y-auto border-border bg-card p-6 text-card-foreground shadow-dialog transition-transform outline-none motion-reduce:transition-none',
           SHEET_SIDE_CLASSES[side],
           className,
         )}

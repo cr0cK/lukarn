@@ -16,6 +16,7 @@ export {
   type AlertDialogContentProps,
   type AlertDialogDescriptionProps,
   type AlertDialogOverlayProps,
+  type AlertDialogProps,
   type AlertDialogSlotProps,
   type AlertDialogTitleProps,
 } from './alert-dialog';
@@ -54,6 +55,7 @@ export {
   type DialogContentProps,
   type DialogDescriptionProps,
   type DialogOverlayProps,
+  type DialogProps,
   type DialogSlotProps,
   type DialogTitleProps,
 } from './dialog';
@@ -77,6 +79,7 @@ export {
   type DropdownMenuContentProps,
   type DropdownMenuItemProps,
   type DropdownMenuLabelProps,
+  type DropdownMenuProps,
   type DropdownMenuRadioItemProps,
   type DropdownMenuSeparatorProps,
   type DropdownMenuShortcutProps,
@@ -114,6 +117,7 @@ export {
   PopoverPortal,
   PopoverTrigger,
   type PopoverContentProps,
+  type PopoverProps,
 } from './popover';
 export { ResponsiveDialog, type ResponsiveDialogProps } from './responsive-dialog';
 export {
@@ -148,6 +152,7 @@ export {
   type SheetContentProps,
   type SheetDescriptionProps,
   type SheetOverlayProps,
+  type SheetProps,
   type SheetSide,
   type SheetSlotProps,
   type SheetTitleProps,

@@ -11,7 +11,11 @@ import {
   DialogPortal,
   DialogTitle,
 } from './dialog';
-import { stopOverlayKeyPropagation } from './overlay-keys';
+import {
+  stopOverlayKeyPropagation,
+  useRegisterOverlayEscape,
+  useRestoreOpenerFocus,
+} from './overlay-keys';
 
 /** Props accepted by the Tier 3 `ResponsiveDialog` modal / bottom-sheet pattern. */
 export interface ResponsiveDialogProps {
@@ -50,6 +54,13 @@ export function ResponsiveDialog({
 }: ResponsiveDialogProps): ReactElement {
   const t = useT();
   const hasDescription = description !== undefined && description !== null && description !== false;
+  const restoreOpenerFocus = useRestoreOpenerFocus(open);
+
+  useRegisterOverlayEscape((event) => {
+    if (!event.defaultPrevented && open) {
+      onClose();
+    }
+  });
 
   return (
     <Dialog
@@ -63,6 +74,7 @@ export function ResponsiveDialog({
         <DialogPrimitive.Content
           data-slot="responsive-dialog"
           aria-describedby={undefined}
+          onCloseAutoFocus={restoreOpenerFocus}
           onEscapeKeyDown={(event) => {
             stopOverlayKeyPropagation(event);
           }}

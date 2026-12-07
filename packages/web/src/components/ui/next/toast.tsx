@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { type ReactElement, useSyncExternalStore } from 'react';
 import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
+import { dispatchEscapeToTopOverlay, stopOverlayKeyPropagation } from './overlay-keys';
 
 /** Semantic notification severity supported by `toast`. */
 export type ToastTone = 'success' | 'error';
@@ -116,6 +117,14 @@ export function Toaster(): ReactElement {
           onOpenChange={(open) => {
             if (!open) dismissToast(item.id);
           }}
+          onEscapeKeyDown={(event) => {
+            stopOverlayKeyPropagation(event);
+            // Delegate Escape back to the topmost active overlay so a toast never
+            // steals Escape or bypasses pending ConfirmDialog locks.
+            if (dispatchEscapeToTopOverlay(event)) {
+              event.preventDefault();
+            }
+          }}
           data-slot="toast"
           data-tone={item.tone}
           className={cn(
@@ -153,7 +162,8 @@ export function Toaster(): ReactElement {
       ))}
 
       <ToastPrimitive.Viewport
-        label={t('toast.viewportLabel')}
+        hotkey={items.length > 0 ? ['F8'] : []}
+        label={items.length > 0 ? t('toast.viewportLabel') : t('toast.providerLabel')}
         className="pointer-events-none fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-50 flex max-h-screen flex-col gap-2 outline-none md:inset-x-auto md:right-6 md:bottom-6 md:w-96"
       />
     </ToastPrimitive.Provider>

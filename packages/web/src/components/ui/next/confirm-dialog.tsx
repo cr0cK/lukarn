@@ -11,6 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from './alert-dialog';
+import { useRestoreOpenerFocus } from './overlay-keys';
 
 /** Props accepted by the composed `ConfirmDialog` confirmation modal. */
 export interface ConfirmDialogProps {
@@ -63,6 +64,8 @@ export function ConfirmDialog({
 }: ConfirmDialogProps): ReactElement {
   const t = useT();
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const restoreOpenerFocus = useRestoreOpenerFocus(open);
 
   const handleOpenChange = (nextOpen: boolean): void => {
     if (pending && !nextOpen) return;
@@ -72,14 +75,22 @@ export function ConfirmDialog({
   return (
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent
+        ref={contentRef}
+        tabIndex={-1}
+        data-pending={pending ? 'true' : undefined}
         onOpenAutoFocus={(event) => {
           // Focus Cancel rather than Confirm or links inside `children` so a
-          // reflexive Enter never triggers a destructive mutation.
+          // reflexive Enter never triggers a destructive mutation. If Cancel is
+          // disabled because `pending` is already true on open, trap focus on
+          // the modal container rather than leaving it on the opener.
+          event.preventDefault();
           if (cancelRef.current && !cancelRef.current.disabled) {
-            event.preventDefault();
             cancelRef.current.focus();
+          } else {
+            contentRef.current?.focus();
           }
         }}
+        onCloseAutoFocus={restoreOpenerFocus}
         onEscapeKeyDown={(event) => {
           if (pending) {
             event.preventDefault();

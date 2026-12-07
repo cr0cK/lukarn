@@ -8,10 +8,35 @@ import {
   type ReactElement,
 } from 'react';
 import { cn } from '@/lib/cn';
-import { stopOverlayKeyPropagation } from './overlay-keys';
+import {
+  OverlayCloseProvider,
+  stopOverlayKeyPropagation,
+  useControllableOpen,
+  useOverlayClose,
+  useRegisterOverlayEscape,
+} from './overlay-keys';
+
+/** Props accepted by `DropdownMenu`. */
+export type DropdownMenuProps = ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Root>;
 
 /** Root menu controller built on `@radix-ui/react-dropdown-menu`. */
-export const DropdownMenu = DropdownMenuPrimitive.Root;
+export function DropdownMenu({
+  open,
+  defaultOpen,
+  onOpenChange,
+  ...props
+}: DropdownMenuProps): ReactElement {
+  const { resolvedOpen, handleOpenChange, close } = useControllableOpen(
+    open,
+    defaultOpen,
+    onOpenChange,
+  );
+  return (
+    <OverlayCloseProvider value={close}>
+      <DropdownMenuPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
+    </OverlayCloseProvider>
+  );
+}
 
 /** Trigger button opening a `DropdownMenu`. */
 export const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
@@ -116,6 +141,15 @@ export const DropdownMenuContent = forwardRef<
   { className, sideOffset = 6, portalContainer, onEscapeKeyDown, onKeyDown, ...props },
   ref,
 ): ReactElement {
+  const closeOverlay = useOverlayClose();
+
+  useRegisterOverlayEscape((event) => {
+    onEscapeKeyDown?.(event);
+    if (!event.defaultPrevented) {
+      closeOverlay?.();
+    }
+  });
+
   return (
     <DropdownMenuPortal container={portalContainer ?? undefined}>
       <DropdownMenuPrimitive.Content
