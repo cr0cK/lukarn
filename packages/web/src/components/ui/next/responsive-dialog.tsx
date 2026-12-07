@@ -1,6 +1,6 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
-import type { ReactElement, ReactNode, RefObject } from 'react';
+import { type ReactElement, type ReactNode, type RefObject, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
 import {
@@ -12,7 +12,9 @@ import {
   DialogTitle,
 } from './dialog';
 import {
+  OverlayParentProvider,
   stopOverlayKeyPropagation,
+  useOverlayParentId,
   useRegisterOverlayEscape,
   useRestoreOpenerFocus,
 } from './overlay-keys';
@@ -58,6 +60,8 @@ export function ResponsiveDialog({
   const t = useT();
   const hasDescription = description !== undefined && description !== null && description !== false;
   const restoreOpenerFocus = useRestoreOpenerFocus(open, openerRef);
+  const parentId = useOverlayParentId();
+  const [overlayId] = useState(() => Symbol('responsive-dialog'));
 
   useRegisterOverlayEscape(
     (event) => {
@@ -67,6 +71,7 @@ export function ResponsiveDialog({
     },
     open,
     portalContainer,
+    { id: overlayId, parentId },
   );
 
   return (
@@ -115,13 +120,15 @@ export function ResponsiveDialog({
             </DialogClose>
           </header>
 
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">{children}</div>
+          <OverlayParentProvider value={overlayId}>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">{children}</div>
 
-          {footer && (
-            <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-tint px-5 py-3.5">
-              {footer}
-            </footer>
-          )}
+            {footer && (
+              <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-tint px-5 py-3.5">
+                {footer}
+              </footer>
+            )}
+          </OverlayParentProvider>
         </DialogPrimitive.Content>
       </DialogPortal>
     </Dialog>

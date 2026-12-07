@@ -966,6 +966,42 @@ describe('UIS-P2 AccountMenu', () => {
         document.activeElement === trigger,
         'Closing manual Install dialog on desktop must restore focus to Account trigger',
       );
+
+      // Opening and dismissing manual Install on phone must not break Escape focus return
+      // when subsequently resizing to desktop and opening AccountMenu.
+      cleanup();
+      mountAccountMenu(true);
+      const phoneTrigger = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Account"]',
+      )!;
+      fireEvent.click(phoneTrigger);
+      const phoneInstallItem = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ).find((el) => el.textContent?.includes('Install'))!;
+      assert.ok(phoneInstallItem);
+      fireEvent.click(phoneInstallItem);
+      const phoneInstallDialog = document.querySelector('[data-slot="responsive-dialog"]')!;
+      fireEvent.keyDown(phoneInstallDialog, { key: 'Escape', bubbles: true });
+
+      act(() => {
+        mediaController.setPhone(false);
+      });
+      const desktopTrigger = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Account"]',
+      )!;
+      desktopTrigger.focus();
+      fireEvent.pointerDown(desktopTrigger, { button: 0, ctrlKey: false });
+      fireEvent.click(desktopTrigger);
+      const desktopMenu = document.querySelector('[role="menu"]')!;
+      assert.ok(desktopMenu);
+      fireEvent.keyDown(desktopMenu, { key: 'Escape', bubbles: true });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+      assert.ok(
+        document.activeElement === desktopTrigger,
+        'Resizing from phone manual Install to desktop AccountMenu must restore focus to trigger on Escape',
+      );
     } finally {
       if (originalUA) {
         Object.defineProperty(Navigator.prototype, 'userAgent', originalUA);
@@ -1464,6 +1500,63 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       'Child Select must receive Escape before enclosing ResponsiveDialog even after parent portal move',
     );
     assert.equal(concurrentDialogOpen, true, 'Enclosing ResponsiveDialog must stay open');
+
+    // Separate-branch foreground Dialog B must close before an open Select inside background Dialog A.
+    toast.dismiss();
+    let bgDialogOpen = true;
+    let bgSelectOpen = true;
+    let fgDialogOpen = false;
+    const renderTwoBranches = () =>
+      view.rerender(
+        h(
+          Providers,
+          null,
+          h(ResponsiveDialog, {
+            open: bgDialogOpen,
+            title: 'Background Dialog',
+            onClose: () => {
+              bgDialogOpen = false;
+            },
+            children: h(
+              Select,
+              {
+                open: bgSelectOpen,
+                onOpenChange: (next) => {
+                  bgSelectOpen = next;
+                },
+                defaultValue: 'viewer',
+              },
+              h(SelectTrigger, { 'aria-label': 'Background role' }, h(SelectValue, null)),
+              h(
+                SelectContent,
+                null,
+                h(SelectItem, { value: 'viewer' }, 'Viewer'),
+                h(SelectItem, { value: 'admin' }, 'Admin'),
+              ),
+            ),
+          }),
+          h(ResponsiveDialog, {
+            open: fgDialogOpen,
+            title: 'Foreground Dialog',
+            onClose: () => {
+              fgDialogOpen = false;
+            },
+            children: h('div', null, 'Foreground'),
+          }),
+          h(Toaster),
+        ),
+      );
+
+    renderTwoBranches();
+    fgDialogOpen = true;
+    renderTwoBranches();
+    act(() => {
+      toast.success('Branch toast');
+    });
+    fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
+    assert.equal(fgDialogOpen, false, 'Foreground Dialog B must receive Escape');
+    assert.equal(bgSelectOpen, true, 'Background Select inside Dialog A must stay open');
+    assert.equal(bgDialogOpen, true, 'Background Dialog A must stay open');
   });
 
   it('respects DropdownMenuSub cancellable onEscapeKeyDown with active Toast', () => {
@@ -1636,6 +1729,41 @@ describe('UIS-P2 Toaster and toast', () => {
     assert.ok(
       document.activeElement === focusBtn,
       'Programmatic toast.dismiss(id) from viewport must restore focus to prior page control',
+    );
+
+    // Multi-toast stack: dismissing focused toast programmatically keeps focus inside viewport
+    // until the final toast dismisses, then restores focus to prior page control.
+    let toastId1 = '';
+    let toastId2 = '';
+    act(() => {
+      toastId1 = toast.success('First stacked');
+      toastId2 = toast.success('Second stacked');
+    });
+    const stackedButtons = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(
+        '[data-slot="toast"] button[aria-label="Close"]',
+      ),
+    );
+    assert.equal(stackedButtons.length, 2);
+    focusBtn.focus();
+    fireEvent.keyDown(document, { key: 'F8', code: 'F8', bubbles: true });
+    stackedButtons[0]!.focus();
+    act(() => {
+      toast.dismiss(toastId1);
+    });
+    const remainingToasts = document.querySelectorAll('[data-slot="toast"]');
+    assert.equal(remainingToasts.length, 1);
+    assert.ok(
+      viewport.contains(document.activeElement),
+      'Programmatic dismiss of one toast in a stack must keep focus inside toast viewport',
+    );
+    act(() => {
+      toast.dismiss(toastId2);
+    });
+    assert.equal(document.querySelector('[data-slot="toast"]') === null, true);
+    assert.ok(
+      document.activeElement === focusBtn,
+      'Dismissing final stacked toast must restore focus to prior page control',
     );
 
     // Switch to French locale on a fresh LocaleProvider and verify localized labels

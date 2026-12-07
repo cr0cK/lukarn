@@ -44,22 +44,46 @@ export function stopOverlayKeyPropagation(
 
 interface ActiveOverlayEntry {
   id: symbol;
-  depth: number;
+  parentId: symbol | null;
   onEscape: (event: KeyboardEvent) => void;
 }
 
 const activeOverlays: ActiveOverlayEntry[] = [];
 
+function collectOverlaySubtree(rootId: symbol): ActiveOverlayEntry[] {
+  const subtreeIds = new Set<symbol>([rootId]);
+  let added = true;
+  while (added) {
+    added = false;
+    for (const item of activeOverlays) {
+      if (!subtreeIds.has(item.id) && item.parentId !== null && subtreeIds.has(item.parentId)) {
+        subtreeIds.add(item.id);
+        added = true;
+      }
+    }
+  }
+  return activeOverlays.filter((item) => item.id !== rootId && subtreeIds.has(item.id));
+}
+
 interface OverlayControlValue {
   open: boolean;
   close: () => void;
-  depth: number;
+  overlayId: symbol;
+  parentId: symbol | null;
 }
 
-const OverlayDepthContext = createContext(0);
+const OverlayParentContext = createContext<symbol | null>(null);
 const OverlayCloseContext = createContext<OverlayControlValue | null>(null);
 
-/** Provider exposing the enclosing overlay root's open state, close callback, and nesting depth. */
+/** Provider binding descendants to an enclosing overlay's registration ID. */
+export const OverlayParentProvider = OverlayParentContext.Provider;
+
+/** Reads the enclosing overlay's registration ID, or `null` at top level. */
+export function useOverlayParentId(): symbol | null {
+  return useContext(OverlayParentContext);
+}
+
+/** Provider exposing the enclosing overlay root's open state, close callback, and tree linkage. */
 export function OverlayCloseProvider({
   value,
   children,
@@ -67,16 +91,17 @@ export function OverlayCloseProvider({
   value: { open: boolean; close: () => void };
   children: ReactNode;
 }): ReactElement {
-  const depth = useContext(OverlayDepthContext);
+  const parentId = useContext(OverlayParentContext);
+  const [overlayId] = useState(() => Symbol('overlay'));
   const contextValue = useMemo<OverlayControlValue>(
-    () => ({ open: value.open, close: value.close, depth }),
-    [value.open, value.close, depth],
+    () => ({ open: value.open, close: value.close, overlayId, parentId }),
+    [value.open, value.close, overlayId, parentId],
   );
 
   return createElement(
     OverlayCloseContext.Provider,
     { value: contextValue },
-    createElement(OverlayDepthContext.Provider, { value: depth + 1 }, children),
+    createElement(OverlayParentContext.Provider, { value: overlayId }, children),
   );
 }
 
@@ -128,10 +153,16 @@ export function useRegisterOverlayEscape(
   onEscape: (event: KeyboardEvent) => void,
   enabled?: boolean,
   layerKey?: unknown,
+  explicitIdentity?: { id: symbol; parentId: symbol | null },
 ): void {
   const overlay = useOverlayClose();
-  const fallbackDepth = useContext(OverlayDepthContext);
-  const depth = overlay?.depth ?? fallbackDepth;
+  const contextParentId = useContext(OverlayParentContext);
+  const [fallbackId] = useState(() => Symbol('overlay-fallback'));
+  const id = explicitIdentity?.id ?? overlay?.overlayId ?? fallbackId;
+  const parentId =
+    explicitIdentity !== undefined
+      ? explicitIdentity.parentId
+      : (overlay?.parentId ?? contextParentId);
   const isEnabled = enabled ?? overlay?.open ?? true;
   // Normalize omitted/null/document.body portal targets to one stable identity
   // so no-op portal prop changes (`undefined` <-> `null`) never reorder the stack.
@@ -143,32 +174,38 @@ export function useRegisterOverlayEscape(
 
   useEffect(() => {
     if (!isEnabled) return;
-    const id = Symbol('overlay');
-    activeOverlays.push({
+    const entry: ActiveOverlayEntry = {
       id,
-      depth,
+      parentId,
       onEscape: (event) => onEscapeRef.current(event),
-    });
+    };
+    const descendants = collectOverlaySubtree(id);
+    if (descendants.length > 0) {
+      const descendantIds = new Set(descendants.map((item) => item.id));
+      for (let i = activeOverlays.length - 1; i >= 0; i -= 1) {
+        if (descendantIds.has(activeOverlays[i]!.id)) {
+          activeOverlays.splice(i, 1);
+        }
+      }
+      activeOverlays.push(entry, ...descendants);
+    } else {
+      activeOverlays.push(entry);
+    }
     return () => {
-      const index = activeOverlays.findIndex((entry) => entry.id === id);
+      const index = activeOverlays.findIndex((item) => item.id === id);
       if (index !== -1) {
         activeOverlays.splice(index, 1);
       }
     };
-  }, [isEnabled, depth, resolvedLayerKey]);
+  }, [id, parentId, isEnabled, resolvedLayerKey]);
 }
 
 /**
- * Forwards `Escape` from a `Toast` or `Tooltip` layer to the deepest/topmost
- * active overlay when one is open. Returns `true` when an overlay was present.
+ * Forwards `Escape` from a `Toast` or `Tooltip` layer to the topmost active
+ * overlay when one is open. Returns `true` when an overlay was present.
  */
 export function dispatchEscapeToTopOverlay(event: KeyboardEvent): boolean {
-  let top: ActiveOverlayEntry | undefined;
-  for (const entry of activeOverlays) {
-    if (!top || entry.depth >= top.depth) {
-      top = entry;
-    }
-  }
+  const top = activeOverlays[activeOverlays.length - 1];
   if (!top) return false;
   top.onEscape(event);
   return true;

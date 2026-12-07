@@ -109,7 +109,9 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
 
   const handleInstall = (): void => {
     if (install.manuel) {
-      openingInstallModalRef.current = true;
+      if (!phone) {
+        openingInstallModalRef.current = true;
+      }
       setInstallHelpOpen(true);
     } else {
       install.installer();
@@ -245,7 +247,10 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
   const installModal = installHelpOpen && (
     <ResponsiveDialog
       open={installHelpOpen}
-      onClose={() => setInstallHelpOpen(false)}
+      onClose={() => {
+        openingInstallModalRef.current = false;
+        setInstallHelpOpen(false);
+      }}
       openerRef={triggerRef}
       title={t('install.title')}
     >

@@ -36,7 +36,7 @@ const DEFAULT_TOAST_DURATION_MS = 5000;
 let nextToastSequence = 0;
 let currentToasts: ToastEntry[] = [];
 const listeners = new Set<() => void>();
-const beforeEmptyListeners = new Set<() => void>();
+const beforeDismissListeners = new Set<(removedIds: Set<string>, remainingCount: number) => void>();
 
 function emit(): void {
   for (const listener of listeners) {
@@ -44,9 +44,9 @@ function emit(): void {
   }
 }
 
-function notifyBeforeEmpty(): void {
-  for (const listener of beforeEmptyListeners) {
-    listener();
+function notifyBeforeDismiss(removedIds: Set<string>, remainingCount: number): void {
+  for (const listener of beforeDismissListeners) {
+    listener(removedIds, remainingCount);
   }
 }
 
@@ -76,16 +76,14 @@ function pushToast({
 function dismissToast(id?: string): void {
   if (id === undefined) {
     if (currentToasts.length === 0) return;
-    notifyBeforeEmpty();
+    notifyBeforeDismiss(new Set(currentToasts.map((entry) => entry.id)), 0);
     currentToasts = [];
     emit();
     return;
   }
   const filtered = currentToasts.filter((entry) => entry.id !== id);
   if (filtered.length !== currentToasts.length) {
-    if (filtered.length === 0) {
-      notifyBeforeEmpty();
-    }
+    notifyBeforeDismiss(new Set([id]), filtered.length);
     currentToasts = filtered;
     emit();
   }
@@ -112,7 +110,7 @@ export function Toaster(): ReactElement {
   const items = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const viewportRef = useRef<HTMLOListElement>(null);
   const lastExternalFocusRef = useRef<HTMLElement | null>(null);
-  const shouldRestoreFocusRef = useRef(false);
+  const focusRecoveryRef = useRef<'external' | 'viewport' | null>(null);
 
   useEffect(() => {
     const active = document.activeElement;
@@ -146,35 +144,54 @@ export function Toaster(): ReactElement {
       }
     };
 
-    const onBeforeEmpty = (): void => {
+    const onBeforeDismiss = (removedIds: Set<string>, remainingCount: number): void => {
       const viewport = viewportRef.current;
       const active = document.activeElement;
-      if (
-        viewport &&
-        active instanceof HTMLElement &&
-        (viewport === active || viewport.contains(active))
-      ) {
-        shouldRestoreFocusRef.current = true;
+      if (!viewport || !(active instanceof HTMLElement)) return;
+      if (viewport !== active && !viewport.contains(active)) return;
+      if (remainingCount === 0) {
+        focusRecoveryRef.current = 'external';
+        return;
+      }
+      const toastEl = active.closest<HTMLElement>('[data-toast-id]');
+      const activeToastId = toastEl?.dataset.toastId;
+      if (active === viewport || (activeToastId !== undefined && removedIds.has(activeToastId))) {
+        focusRecoveryRef.current = 'viewport';
       }
     };
 
-    beforeEmptyListeners.add(onBeforeEmpty);
+    beforeDismissListeners.add(onBeforeDismiss);
     document.addEventListener('focusin', onFocusIn);
     return () => {
-      beforeEmptyListeners.delete(onBeforeEmpty);
+      beforeDismissListeners.delete(onBeforeDismiss);
       document.removeEventListener('focusin', onFocusIn);
     };
   }, []);
 
   useLayoutEffect(() => {
-    if (!shouldRestoreFocusRef.current) return;
-    shouldRestoreFocusRef.current = false;
-    if (items.length > 0) return;
-    const target = lastExternalFocusRef.current;
-    if (target && target.isConnected) {
-      target.focus();
+    const recovery = focusRecoveryRef.current;
+    if (!recovery) return;
+    focusRecoveryRef.current = null;
+    if (items.length === 0) {
+      const target = lastExternalFocusRef.current;
+      if (target && target.isConnected) {
+        target.focus();
+      }
+      return;
     }
-  }, [items.length]);
+    if (recovery === 'viewport') {
+      const viewport = viewportRef.current;
+      if (!viewport) return;
+      const nextTarget = viewport.querySelector<HTMLElement>(
+        '[data-slot="toast"] button, [data-slot="toast"]',
+      );
+      if (nextTarget) {
+        nextTarget.focus();
+      } else {
+        viewport.focus();
+      }
+    }
+  }, [items]);
 
   return (
     <ToastPrimitive.Provider
@@ -202,6 +219,7 @@ export function Toaster(): ReactElement {
             }
           }}
           data-slot="toast"
+          data-toast-id={item.id}
           data-tone={item.tone}
           className={cn(
             'pointer-events-auto relative flex w-full items-start gap-3 overflow-hidden rounded-lg border bg-card p-4 pr-9 text-card-foreground shadow-popover transition-all motion-reduce:transition-none md:w-96',
