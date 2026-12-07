@@ -342,6 +342,14 @@ describe('Tailwind variable initialisation', () => {
     assert.equal(unguardVariableInitialisation(real), real);
   });
 
+  it('preserves escaped color-mix() guards around --tw-* custom properties', () => {
+    const escaped =
+      '@supports (color:c\\6flor-mix(in srgb,red,blue)){*{--tw-wash:color-mix(in srgb,var(--brand),white)}}';
+    assert.equal(unguardVariableInitialisation(escaped), escaped);
+    const lowered = lowerForLegacyEngines(escaped);
+    assert.deepEqual(findUnloweredDeclarations(lowered), []);
+  });
+
   it('reports an initialisation still trapped behind a sniff', () => {
     const problems = findUnloweredDeclarations(GUARDED);
     assert.equal(problems.length, 1);

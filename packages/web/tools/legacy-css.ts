@@ -201,7 +201,13 @@ const VARIABLE_INITIALISATION =
 
 /** True when every declaration initialises a Tailwind `--tw-*` internal custom property outside a `color-mix()` guard. */
 function isTailwindInitialisationBlock(condition: string, declarations: string): boolean {
-  if (condition.toLowerCase().includes('color-mix(')) return false;
+  const tokenSafeCondition = blankCssStringsAndComments(condition);
+  if (
+    isColorMixSupportCondition(tokenSafeCondition) ||
+    findFunctionCallIndices(tokenSafeCondition, ['color-mix']).length > 0
+  ) {
+    return false;
+  }
   const entries = declarations
     .split(';')
     .map((d) => d.trim())

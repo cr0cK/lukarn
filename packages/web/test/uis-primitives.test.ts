@@ -22,6 +22,7 @@ import {
   startTransition,
   StrictMode,
   Suspense,
+  useCallback,
   useLayoutEffect,
   useState,
 } from 'react';
@@ -3248,7 +3249,9 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           '.class-rm-driver ~ [data-slot="field"] .class-rm-feedback{display:none}' +
           '.chained-driver[data-on] + .chained-spacer + [data-slot="field"] .chained-feedback{display:none}' +
           '.has-sib-driver[data-on] + [data-slot="field"] .has-sib-feedback:has(i){display:none}' +
-          '.peer\\/status ~ [data-slot="field"] .escaped-cls-feedback{display:none}';
+          '.peer\\/status ~ [data-slot="field"] .escaped-cls-feedback{display:none}' +
+          '.css-hidden-feedback{display:none}' +
+          '.état ~ [data-slot="field"] .nonascii-feedback{display:none}';
         document.head.appendChild(relStyle);
         const origRelGetComputedStyle = globalThis.getComputedStyle;
         let measuredStyleCalls = 0;
@@ -3366,6 +3369,27 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                 get(target, prop) {
                   if (prop === 'display') {
                     return drv?.classList.contains('peer/status') ? 'none' : 'inline';
+                  }
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            if (elt.classList.contains('css-hidden-feedback')) {
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') return 'none';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            if (elt.classList.contains('nonascii-feedback')) {
+              const drv = document.getElementById('nonascii-cls-sib');
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') {
+                    return drv?.classList.contains('état') ? 'none' : 'block';
                   }
                   const v = Reflect.get(target, prop);
                   return typeof v === 'function' ? v.bind(target) : v;
@@ -3541,6 +3565,30 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                 h(FieldDescription, { 'aria-hidden': 'true' }, 'Hidden hint'),
                 h(FieldError, { hidden: true }, 'Hidden error'),
               ),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'CSS hidden container field'),
+                h(FieldControl, null, h(Input)),
+                h(FieldDescription, { className: 'css-hidden-feedback' }, 'CSS hidden hint'),
+                h(
+                  FieldError,
+                  { className: 'css-hidden-feedback' },
+                  h('span', null, 'CSS hidden rich error'),
+                ),
+              ),
+              h('div', { id: 'nonascii-cls-sib', className: 'état' }),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Non-ASCII class sibling field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldDescription,
+                  { className: 'nonascii-feedback' },
+                  'Non-ASCII sibling plain description',
+                ),
+              ),
             ),
           );
           const disabledFieldInput = disabledAndResetView.getByLabelText('Disabled driver field');
@@ -3558,8 +3606,15 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           const explicitHiddenInput = disabledAndResetView.getByLabelText(
             'Explicitly hidden feedback field',
           );
+          const cssHiddenInput = disabledAndResetView.getByLabelText('CSS hidden container field');
+          const nonAsciiSibInput = disabledAndResetView.getByLabelText(
+            'Non-ASCII class sibling field',
+          );
           assert.equal(explicitHiddenInput.getAttribute('aria-invalid'), null);
           assert.equal(explicitHiddenInput.getAttribute('aria-describedby'), null);
+          assert.equal(cssHiddenInput.getAttribute('aria-invalid'), null);
+          assert.equal(cssHiddenInput.getAttribute('aria-describedby'), null);
+          assert.equal(nonAsciiSibInput.getAttribute('aria-describedby'), null);
           assert.equal(disabledFieldInput.getAttribute('aria-invalid'), 'true');
           await act(async () => {
             (document.getElementById('driver-disabled-input') as HTMLInputElement).disabled = true;
@@ -3622,6 +3677,11 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           });
           assert.equal(escapedClsInput.getAttribute('aria-invalid'), 'true');
           assert.ok(escapedClsInput.getAttribute('aria-describedby'));
+
+          await act(async () => {
+            document.getElementById('nonascii-cls-sib')!.classList.remove('état');
+          });
+          assert.ok(nonAsciiSibInput.getAttribute('aria-describedby'));
           disabledAndResetView.unmount();
 
           // Unrelated `<input>` BEFORE 50 rich fields with matching `.reset-feedback` RHS + spaced `~`: 0 calls.
@@ -4135,6 +4195,136 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     });
     assert.equal(clonedToggleValidity, false);
     clonedView.unmount();
+
+    // Dynamic options change keeps disabled wrapper trigger out of FormData, skips unrelated hidden selects,
+    // responds to first-legend mutations inside <fieldset disabled>, and preserves React 19 callback ref cleanup.
+    let addSecondOption!: () => void;
+    const DynamicOptions = () => {
+      const [hasB, setHasB] = useState(false);
+      addSecondOption = () => setHasB(true);
+      return h(
+        SelectContent,
+        null,
+        h(SelectItem, { value: 'a' }, 'Option A'),
+        hasB ? h(SelectItem, { value: 'b' }, 'Option B') : null,
+      );
+    };
+    const remountFormView = render(
+      h(
+        'form',
+        { id: 'select-remount-form' },
+        h(
+          Select,
+          { name: 'picker', defaultValue: 'a' },
+          h(
+            CloneDisableWrapper,
+            { disabled: true },
+            h(
+              SelectTrigger,
+              { 'aria-label': 'Remount picker trigger' },
+              h(SelectValue, { placeholder: 'Pick' }),
+            ),
+          ),
+          h(
+            'select',
+            { name: 'unrelated', defaultValue: 'u', 'aria-hidden': 'true', tabIndex: -1 },
+            h('option', { value: 'u' }, 'Unrelated'),
+          ),
+          h(DynamicOptions),
+        ),
+      ),
+    );
+    const remountForm = document.getElementById('select-remount-form') as HTMLFormElement;
+    const unrelatedSelect = remountForm.querySelector(
+      'select[name="unrelated"]',
+    ) as HTMLSelectElement;
+    assert.equal(unrelatedSelect.disabled, false);
+    assert.equal(new window.FormData(remountForm).has('picker'), false);
+    assert.equal(new window.FormData(remountForm).get('unrelated'), 'u');
+    await act(async () => {
+      addSecondOption();
+    });
+    assert.equal(unrelatedSelect.disabled, false);
+    assert.equal(new window.FormData(remountForm).has('picker'), false);
+    assert.equal(new window.FormData(remountForm).get('unrelated'), 'u');
+    assert.equal(
+      (remountForm.querySelector('[data-slot="select-trigger"]') as HTMLButtonElement).disabled,
+      true,
+    );
+    remountFormView.unmount();
+
+    const legendMutView = render(
+      h(
+        'form',
+        { id: 'select-legend-mut-form' },
+        h(
+          Select,
+          { name: 'picker', defaultValue: 'a' },
+          h(
+            'fieldset',
+            { id: 'legend-mut-fs', disabled: true },
+            h(
+              'legend',
+              null,
+              h(
+                SelectTrigger,
+                { 'aria-label': 'Dynamic legend picker' },
+                h(SelectValue, { placeholder: 'Pick' }),
+              ),
+            ),
+          ),
+          h(SelectContent, null, h(SelectItem, { value: 'a' }, 'Alpha')),
+        ),
+      ),
+    );
+    const legendMutForm = document.getElementById('select-legend-mut-form') as HTMLFormElement;
+    const legendFs = document.getElementById('legend-mut-fs') as HTMLFieldSetElement;
+    assert.equal(new window.FormData(legendMutForm).get('picker'), 'a');
+    const prependedLegend = document.createElement('legend');
+    prependedLegend.textContent = 'First';
+    legendFs.prepend(prependedLegend);
+    await Promise.resolve();
+    assert.equal(
+      (legendMutForm.querySelector('[data-slot="select-trigger"]') as HTMLButtonElement).matches(
+        ':disabled',
+      ),
+      true,
+    );
+    assert.equal(new window.FormData(legendMutForm).has('picker'), false);
+    prependedLegend.remove();
+    await Promise.resolve();
+    assert.equal(new window.FormData(legendMutForm).get('picker'), 'a');
+    legendMutView.unmount();
+
+    const refEvents: string[] = [];
+    let setRefTestClass!: (c: string) => void;
+    const RefCleanupHarness = () => {
+      const [cls, setCls] = useState('w-40');
+      setRefTestClass = setCls;
+      const triggerRef = useCallback((el: HTMLButtonElement | null) => {
+        refEvents.push(el ? 'mount' : 'null');
+        return () => {
+          refEvents.push('cleanup');
+        };
+      }, []);
+      return h(
+        Select,
+        { defaultValue: 'a' },
+        h(
+          SelectTrigger,
+          { ref: triggerRef, className: cls, 'aria-label': 'Ref cleanup picker' },
+          h(SelectValue, { placeholder: 'Pick' }),
+        ),
+        h(SelectContent, null, h(SelectItem, { value: 'a' }, 'Alpha')),
+      );
+    };
+    const refCleanupView = render(h(RefCleanupHarness));
+    await act(async () => {
+      setRefTestClass('w-60');
+    });
+    assert.deepEqual(refEvents, ['mount']);
+    refCleanupView.unmount();
+    assert.deepEqual(refEvents, ['mount', 'cleanup']);
   });
 });
 

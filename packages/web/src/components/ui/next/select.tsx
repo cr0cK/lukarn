@@ -4,45 +4,87 @@ import {
   type ComponentPropsWithoutRef,
   type ComponentRef,
   createContext,
+  type Dispatch,
   forwardRef,
   type ReactElement,
+  type SetStateAction,
+  useCallback,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
+  useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { cn } from '@/lib/cn';
 
-const SelectRootDisabledContext = createContext<boolean>(false);
+interface SelectDisabledSyncContextValue {
+  rootDisabled: boolean;
+  rootName: string | undefined;
+  rootForm: string | undefined;
+  setTriggerDisabled: Dispatch<SetStateAction<boolean>>;
+}
 
-function findCompanionSelect(trigger: HTMLButtonElement): HTMLSelectElement | null {
-  const scope = trigger.form ?? trigger.ownerDocument?.body;
-  if (!scope) return null;
+const noopSetTriggerDisabled: Dispatch<SetStateAction<boolean>> = () => {};
+
+const SelectDisabledSyncContext = createContext<SelectDisabledSyncContextValue>({
+  rootDisabled: false,
+  rootName: undefined,
+  rootForm: undefined,
+  setTriggerDisabled: noopSetTriggerDisabled,
+});
+
+function isOwnRadixCompanionSelect(
+  el: Element,
+  expectedName: string | undefined,
+  expectedForm: HTMLFormElement | null,
+): el is HTMLSelectElement {
+  if (el.localName !== 'select') return false;
+  if (el.getAttribute('aria-hidden') !== 'true' || el.getAttribute('tabindex') !== '-1') {
+    return false;
+  }
+  const elName = el.getAttribute('name') ?? undefined;
+  if (elName !== expectedName) return false;
+  const sel = el as HTMLSelectElement;
+  if (sel.form !== expectedForm) return false;
+  // Radix SelectBubbleInput always applies VISUALLY_HIDDEN_STYLES inline.
+  return (
+    sel.style.position === 'absolute' &&
+    sel.style.width === '1px' &&
+    sel.style.height === '1px' &&
+    sel.style.overflow === 'hidden'
+  );
+}
+
+function findOwnRadixCompanionSelect(
+  trigger: HTMLButtonElement,
+  expectedName: string | undefined,
+  expectedFormId: string | undefined,
+): HTMLSelectElement | null {
+  const doc = trigger.ownerDocument;
+  const scope = trigger.form ?? doc?.body;
+  if (!doc || !scope) return null;
+  const formEl = expectedFormId ? doc.getElementById(expectedFormId) : null;
+  const expectedForm = formEl instanceof HTMLFormElement ? formEl : trigger.form;
+
   let cur: Element | null = trigger;
   while (cur && cur !== scope) {
     let sib = cur.nextElementSibling;
     while (sib) {
-      if (
-        sib.localName === 'select' &&
-        sib.getAttribute('aria-hidden') === 'true' &&
-        sib.getAttribute('tabindex') === '-1'
-      ) {
-        return sib as HTMLSelectElement;
+      if (isOwnRadixCompanionSelect(sib, expectedName, expectedForm)) {
+        return sib;
       }
       if (sib.getAttribute('data-slot') === 'select-trigger') return null;
       if (
         sib.querySelector('[data-slot="select-trigger"], select[aria-hidden="true"][tabindex="-1"]')
       ) {
-        const walker = trigger.ownerDocument.createTreeWalker(sib, 1);
+        const walker = doc.createTreeWalker(sib, 1);
         let node: Node | null = walker.currentNode;
         while (node) {
           const elem = node as Element;
           if (elem !== trigger && elem.getAttribute('data-slot') === 'select-trigger') return null;
-          if (
-            elem.localName === 'select' &&
-            elem.getAttribute('aria-hidden') === 'true' &&
-            elem.getAttribute('tabindex') === '-1'
-          ) {
-            return elem as HTMLSelectElement;
+          if (isOwnRadixCompanionSelect(elem, expectedName, expectedForm)) {
+            return elem;
           }
           node = walker.nextNode();
         }
@@ -52,6 +94,24 @@ function findCompanionSelect(trigger: HTMLButtonElement): HTMLSelectElement | nu
     cur = cur.parentElement;
   }
   return null;
+}
+
+function isDisabledByAncestorFieldset(el: Element): boolean {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (p.localName === 'fieldset' && p.hasAttribute('disabled')) {
+      let firstLegend: Element | null = null;
+      for (const child of p.children) {
+        if (child.localName === 'legend') {
+          firstLegend = child;
+          break;
+        }
+      }
+      if (!firstLegend || !firstLegend.contains(el)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /** Props accepted by the UIS `Select` root, allowing `null` to reset controlled-empty pickers. */
@@ -64,16 +124,34 @@ export interface SelectProps extends Omit<
 }
 
 /** Keyboard-navigable select root supporting `value={null}` resets for controlled-empty pickers. */
-export function Select({ value, disabled, children, ...props }: SelectProps): ReactElement {
+export function Select({
+  value,
+  disabled,
+  name,
+  form,
+  children,
+  ...props
+}: SelectProps): ReactElement {
   const rootValue = value === null ? '' : value;
   const rootDisabled = Boolean(disabled);
+  const [triggerDisabled, setTriggerDisabled] = useState(false);
+  const syncCtx = useMemo(
+    () => ({ rootDisabled, rootName: name, rootForm: form, setTriggerDisabled }),
+    [rootDisabled, name, form],
+  );
 
   return (
-    <SelectRootDisabledContext.Provider value={rootDisabled}>
-      <SelectPrimitive.Root value={rootValue} disabled={rootDisabled} {...props}>
+    <SelectDisabledSyncContext.Provider value={syncCtx}>
+      <SelectPrimitive.Root
+        value={rootValue}
+        disabled={rootDisabled || triggerDisabled}
+        name={name}
+        form={form}
+        {...props}
+      >
         {children}
       </SelectPrimitive.Root>
-    </SelectRootDisabledContext.Provider>
+    </SelectDisabledSyncContext.Provider>
   );
 }
 
@@ -99,29 +177,57 @@ export const SelectTrigger = forwardRef<
   { className, children, disabled, asChild: _asChild, ...props },
   ref,
 ): ReactElement {
-  const rootDisabled = useContext(SelectRootDisabledContext);
+  const { rootDisabled, rootName, rootForm, setTriggerDisabled } =
+    useContext(SelectDisabledSyncContext);
   const triggerElRef = useRef<HTMLButtonElement | null>(null);
+  const ownDisabledProp = Boolean(disabled);
 
   useLayoutEffect(() => {
-    const button = triggerElRef.current;
-    if (!button) return;
-    const syncCompanion = () => {
-      const companion = findCompanionSelect(button);
-      if (!companion) return;
-      companion.disabled = rootDisabled || button.matches(':disabled');
+    const computeDisabled = (): boolean => {
+      if (ownDisabledProp) return true;
+      const button = triggerElRef.current;
+      return button ? isDisabledByAncestorFieldset(button) : false;
     };
-    syncCompanion();
 
-    // Also re-sync if an enclosing `<fieldset disabled>` toggles without re-rendering React.
+    const syncCompanionDirect = (triggerDis: boolean) => {
+      const button = triggerElRef.current;
+      if (!button) return;
+      const companion = findOwnRadixCompanionSelect(button, rootName, rootForm);
+      if (companion) {
+        companion.disabled = rootDisabled || triggerDis;
+      }
+    };
+
+    const syncState = (next: boolean) => {
+      setTriggerDisabled((prev) => (prev === next ? prev : next));
+    };
+
+    const initialNext = computeDisabled();
+    syncCompanionDirect(initialNext);
+    syncState(initialNext);
+
+    const button = triggerElRef.current;
     const fieldsets: Element[] = [];
-    for (let p = button.parentElement; p; p = p.parentElement) {
+    for (let p = button?.parentElement ?? null; p; p = p.parentElement) {
       if (p.localName === 'fieldset') fieldsets.push(p);
     }
+
     let observer: MutationObserver | undefined;
     if (fieldsets.length > 0 && typeof MutationObserver !== 'undefined') {
-      observer = new MutationObserver(syncCompanion);
+      observer = new MutationObserver(() => {
+        if (!triggerElRef.current?.isConnected && !ownDisabledProp) return;
+        const next = computeDisabled();
+        syncCompanionDirect(next);
+        flushSync(() => {
+          syncState(next);
+        });
+      });
       for (const fs of fieldsets) {
-        observer.observe(fs, { attributes: true, attributeFilter: ['disabled'] });
+        observer.observe(fs, {
+          attributes: true,
+          attributeFilter: ['disabled'],
+          childList: true,
+        });
       }
     }
     return () => {
@@ -129,11 +235,30 @@ export const SelectTrigger = forwardRef<
     };
   });
 
-  const mergedRef = (node: HTMLButtonElement | null) => {
-    triggerElRef.current = node;
-    if (typeof ref === 'function') ref(node);
-    else if (ref) ref.current = node;
-  };
+  useLayoutEffect(() => {
+    return () => {
+      setTriggerDisabled(false);
+    };
+  }, [setTriggerDisabled]);
+
+  const mergedRef = useCallback(
+    (node: HTMLButtonElement | null) => {
+      triggerElRef.current = node;
+      if (typeof ref === 'function') {
+        const cleanup = (ref as (el: HTMLButtonElement | null) => void | (() => void))(node);
+        if (typeof cleanup === 'function') {
+          return () => {
+            triggerElRef.current = null;
+            cleanup();
+          };
+        }
+      } else if (ref) {
+        ref.current = node;
+      }
+      return undefined;
+    },
+    [ref],
+  );
 
   return (
     <SelectPrimitive.Trigger

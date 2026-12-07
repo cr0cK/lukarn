@@ -11,6 +11,7 @@ import {
   type ReactElement,
   type ReactNode,
   use,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -495,13 +496,15 @@ function collectRelationalTriggerText(selectorText: string, info: ExternalCssInf
 
     const lhsClassNames = new Set<string>();
     let clsMatch: RegExpExecArray | null;
-    const clsPattern = /(?:^|[^\\])\.((?:[a-zA-Z0-9_-]|\\.)+)/g;
+    const clsPattern =
+      /(?:^|[^\\])\.((?:[a-zA-Z0-9_-]|[\u0080-\u{10FFFF}]|\\(?:[0-9a-fA-F]{1,6}\s?|.))+)/gu;
     while ((clsMatch = clsPattern.exec(lhsAll)) !== null) {
       if (clsMatch[1]) lhsClassNames.add(unescapeCssIdentifier(clsMatch[1]));
     }
     const lhsIds = new Set<string>();
     let idMatch: RegExpExecArray | null;
-    const idPattern = /(?:^|[^\\])#((?:[a-zA-Z0-9_-]|\\.)+)/g;
+    const idPattern =
+      /(?:^|[^\\])#((?:[a-zA-Z0-9_-]|[\u0080-\u{10FFFF}]|\\(?:[0-9a-fA-F]{1,6}\s?|.))+)/gu;
     while ((idMatch = idPattern.exec(lhsAll)) !== null) {
       if (idMatch[1]) lhsIds.add(unescapeCssIdentifier(idMatch[1]));
     }
@@ -911,8 +914,28 @@ function hasVisibleDomContent(
   return false;
 }
 
+function isContainerSubtreeCollapsed(
+  containerEl: Element,
+  styleCache: StyleCache,
+  hasHiddenRule: boolean,
+): boolean {
+  for (let cur: Element | null = containerEl; cur; cur = cur.parentElement) {
+    if (
+      isSubtreeCollapsed(cur, styleCache, hasHiddenRule) ||
+      areContentsSkippedByContentVisibility(cur, styleCache)
+    ) {
+      return true;
+    }
+    const parent = cur.parentElement;
+    if (parent && isClosedDetailsElement(parent) && cur !== getClosedDetailsSummary(parent)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 interface PresenceCoordinatorEntry {
-  el: HTMLSpanElement;
+  el: HTMLElement;
   measure: (hasHiddenRule: boolean) => void;
   active: boolean;
 }
@@ -929,6 +952,7 @@ interface DocumentPresenceCoordinator {
   getCssInfo: () => ExternalCssInfo;
   syncEntry: (entry: PresenceCoordinatorEntry) => void;
   unregisterEntry: (entry: PresenceCoordinatorEntry) => void;
+  runWithoutObserving: (fn: () => void) => void;
 }
 
 function computeStyleSheetsSignature(doc: Document): string {
@@ -1145,6 +1169,19 @@ function getDocumentCoordinator(doc: Document): DocumentPresenceCoordinator {
         });
       }
     },
+    runWithoutObserving(fn) {
+      const pendingBefore = observer.takeRecords();
+      try {
+        fn();
+      } finally {
+        observer.takeRecords();
+      }
+      if (pendingBefore.length > 0) {
+        queueMicrotask(() => {
+          if (!coordinator.destroyed) processMutations(pendingBefore);
+        });
+      }
+    },
     unregisterEntry(entry) {
       entries.delete(entry);
       pendingEntries.delete(entry);
@@ -1346,26 +1383,46 @@ function getDocumentCoordinator(doc: Document): DocumentPresenceCoordinator {
   return coordinator;
 }
 
-function useRenderedElementPresence(
-  active: boolean,
-  hasElement: boolean,
-): {
-  present: boolean;
-  ref: (node: HTMLSpanElement | null) => void;
-  nodeRef: { current: HTMLSpanElement | null };
-} {
-  const nodeRef = useRef<HTMLSpanElement | null>(null);
-  const [domPresent, setDomPresent] = useState(false);
+interface FeedbackContainerPresenceOptions {
+  active: boolean;
+  hasStaticInline: boolean;
+  hasInlineElement: boolean;
+  hasFallback: boolean;
+  ownHiddenProp: boolean;
+  ownDisplayStyle: string;
+}
+
+interface FeedbackContainerPresence {
+  containerPresent: boolean;
+  inlinePresent: boolean;
+  containerRef: (node: HTMLElement | null) => void;
+  inlineRef: (node: HTMLSpanElement | null) => void;
+}
+
+function useFeedbackContainerPresence({
+  active,
+  hasStaticInline,
+  hasInlineElement,
+  hasFallback,
+  ownHiddenProp,
+  ownDisplayStyle,
+}: FeedbackContainerPresenceOptions): FeedbackContainerPresence {
+  const containerElRef = useRef<HTMLElement | null>(null);
+  const inlineElRef = useRef<HTMLSpanElement | null>(null);
+  const initialInline = hasStaticInline && !hasInlineElement;
+  const initialContainer = !hasInlineElement && (hasStaticInline || hasFallback);
+  const [presence, setPresence] = useState({
+    inlinePresent: initialInline,
+    containerPresent: initialContainer,
+  });
   const measureImplRef = useRef<(hasHiddenRule?: boolean) => void>(() => {});
   const coordinatorEntryRef = useRef<PresenceCoordinatorEntry | null>(null);
   const activeCoordinatorRef = useRef<DocumentPresenceCoordinator | null>(null);
-
-  measureImplRef.current = (hasHiddenRule?: boolean) => {
-    const currentNode = nodeRef.current;
-    if (!currentNode) return;
-    const next = hasVisibleDomContent(currentNode, false, new Map(), hasHiddenRule);
-    setDomPresent((prev) => (prev === next ? prev : next));
-  };
+  const ownHideRef = useRef({
+    applied: !initialContainer,
+    ownHiddenProp,
+    ownDisplayStyle,
+  });
 
   useEffect(() => {
     return () => {
@@ -1378,8 +1435,87 @@ function useRenderedElementPresence(
   }, []);
 
   useLayoutEffect(() => {
-    const currentNode = nodeRef.current;
-    if (!active || !hasElement || !currentNode || !currentNode.ownerDocument) {
+    // Commit ref/measurement updates only in useLayoutEffect so aborted Suspense renders cannot overwrite them.
+    ownHideRef.current = {
+      applied: !presence.containerPresent,
+      ownHiddenProp,
+      ownDisplayStyle,
+    };
+    measureImplRef.current = (hasHiddenRule?: boolean) => {
+      const containerEl = containerElRef.current;
+      if (!containerEl) return;
+      let nextInline = false;
+      let nextContainer = false;
+
+      const runProbe = () => {
+        const hideState = ownHideRef.current;
+        const hadHiddenAttr = containerEl.hasAttribute('hidden');
+        const prevInlineDisplay = containerEl.style.display;
+        if (hideState.applied) {
+          if (!hideState.ownHiddenProp) containerEl.removeAttribute('hidden');
+          containerEl.style.display = hideState.ownDisplayStyle;
+        }
+
+        try {
+          const styleCache: StyleCache = new Map();
+          const hiddenRuleLoaded =
+            hasHiddenRule ??
+            (containerEl.ownerDocument
+              ? inspectDocumentCss(containerEl.ownerDocument).hasHiddenClassRule
+              : false);
+          const containerCollapsed = isContainerSubtreeCollapsed(
+            containerEl,
+            styleCache,
+            hiddenRuleLoaded,
+          );
+          if (!containerCollapsed) {
+            const containerSelfInvisible = isSelfInvisible(containerEl, styleCache);
+            if (hasStaticInline) {
+              if (hasInlineElement) {
+                const inlineEl = inlineElRef.current;
+                nextInline = inlineEl
+                  ? hasVisibleDomContent(
+                      inlineEl,
+                      containerSelfInvisible,
+                      styleCache,
+                      hiddenRuleLoaded,
+                    )
+                  : false;
+              } else {
+                nextInline = hasVisibleDomContent(containerEl, false, styleCache, hiddenRuleLoaded);
+              }
+            }
+            if (nextInline) {
+              nextContainer = true;
+            } else if (hasFallback) {
+              nextContainer =
+                !containerSelfInvisible ||
+                hasVisibleDomContent(containerEl, false, styleCache, hiddenRuleLoaded);
+            }
+          }
+        } finally {
+          if (hideState.applied) {
+            if (hadHiddenAttr) containerEl.setAttribute('hidden', '');
+            containerEl.style.display = prevInlineDisplay;
+          }
+        }
+      };
+
+      const coord = activeCoordinatorRef.current;
+      if (coord) {
+        coord.runWithoutObserving(runProbe);
+      } else {
+        runProbe();
+      }
+
+      setPresence((prev) =>
+        prev.inlinePresent === nextInline && prev.containerPresent === nextContainer
+          ? prev
+          : { inlinePresent: nextInline, containerPresent: nextContainer },
+      );
+    };
+    const containerEl = containerElRef.current;
+    if (!active || !containerEl || !containerEl.ownerDocument) {
       if (activeCoordinatorRef.current && coordinatorEntryRef.current) {
         activeCoordinatorRef.current.unregisterEntry(coordinatorEntryRef.current);
       }
@@ -1387,12 +1523,12 @@ function useRenderedElementPresence(
       coordinatorEntryRef.current = null;
       return;
     }
-    const doc = currentNode.ownerDocument;
+    const doc = containerEl.ownerDocument;
     let entry = coordinatorEntryRef.current;
     if (
       activeCoordinatorRef.current &&
       entry &&
-      (entry.el !== currentNode || activeCoordinatorRef.current.doc !== doc)
+      (entry.el !== containerEl || activeCoordinatorRef.current.doc !== doc)
     ) {
       activeCoordinatorRef.current.unregisterEntry(entry);
       activeCoordinatorRef.current = null;
@@ -1402,7 +1538,7 @@ function useRenderedElementPresence(
     const coordinator = getDocumentCoordinator(doc);
     if (!entry) {
       entry = {
-        el: currentNode,
+        el: containerEl,
         active: true,
         measure(hasHiddenRule: boolean) {
           measureImplRef.current(hasHiddenRule);
@@ -1416,12 +1552,18 @@ function useRenderedElementPresence(
     measureImplRef.current(coordinator.getCssInfo().hasHiddenClassRule);
   });
 
+  const containerRef = useCallback((node: HTMLElement | null) => {
+    containerElRef.current = node;
+  }, []);
+  const inlineRef = useCallback((node: HTMLSpanElement | null) => {
+    inlineElRef.current = node;
+  }, []);
+
   return {
-    present: active && (!hasElement || domPresent),
-    ref: (node) => {
-      nodeRef.current = node;
-    },
-    nodeRef,
+    containerPresent: active && presence.containerPresent,
+    inlinePresent: active && hasStaticInline && presence.inlinePresent,
+    containerRef,
+    inlineRef,
   };
 }
 
@@ -1490,17 +1632,24 @@ function isFeedbackContainerExplicitlyHidden(props: HTMLAttributes<HTMLElement>)
 
 /** Helper description linked to the field control via `aria-describedby`. */
 export function FieldDescription(allProps: FieldDescriptionProps): ReactElement | null {
-  const { id, className, children: _children, ...props } = allProps;
+  const { id, className, style, hidden, children: _children, ...props } = allProps;
   const slotId = useId();
   const ctx = useFieldMeta('FieldDescription');
   const actions = useFieldActions('FieldDescription');
   const feedback = useFieldFeedbackChildren(allProps);
-  const containerHidden = isFeedbackContainerExplicitlyHidden(props);
+  const containerHidden = isFeedbackContainerExplicitlyHidden(allProps);
   const hasStaticContent = !containerHidden && feedback.kind !== 'empty';
   const hasElement = hasStaticContent && feedback.kind === 'dynamic';
   const effectiveId = id ?? ctx.resolvedDescriptionIds.get(slotId) ?? ctx.descriptionId;
-  const elementPresence = useRenderedElementPresence(hasStaticContent, hasElement);
-  const hasContent = !containerHidden && elementPresence.present;
+  const presence = useFeedbackContainerPresence({
+    active: hasStaticContent,
+    hasStaticInline: hasStaticContent,
+    hasInlineElement: hasElement,
+    hasFallback: false,
+    ownHiddenProp: Boolean(hidden),
+    ownDisplayStyle: style?.display != null ? String(style.display) : '',
+  });
+  const hasContent = !containerHidden && presence.containerPresent;
 
   useLayoutEffect(() => {
     actions.registerDescription(slotId, hasContent ? (id ?? null) : undefined);
@@ -1516,15 +1665,17 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
 
   return (
     <ContainerTag
+      ref={presence.containerRef}
       id={hasContent ? effectiveId : undefined}
-      hidden={!hasContent}
+      hidden={hidden || !hasContent}
       data-slot="field-description"
-      className={cn('text-xs text-muted-foreground', !hasContent && 'hidden', className)}
+      className={cn('text-xs text-muted-foreground', className)}
+      style={!hasContent ? { ...style, display: 'none' } : style}
       {...props}
     >
       {hasElement ? (
         <span
-          ref={elementPresence.ref}
+          ref={presence.inlineRef}
           data-field-inline=""
           hidden={!hasContent}
           aria-hidden={!hasContent || undefined}
@@ -1889,19 +2040,28 @@ function normalizeRenderableNode(
 
 /** Validation error message linked via `aria-describedby` and rendered in `--color-destructive-text`. */
 export function FieldError(allProps: FieldErrorProps): ReactElement | null {
-  const { id, className, children: _children, ...props } = allProps;
+  const { id, className, style, hidden, children: _children, ...props } = allProps;
   const slotId = useId();
   const ctx = useFieldMeta('FieldError');
   const actions = useFieldActions('FieldError');
   const feedback = useFieldFeedbackChildren(allProps);
-  const containerHidden = isFeedbackContainerExplicitlyHidden(props);
+  const containerHidden = isFeedbackContainerExplicitlyHidden(allProps);
   const hasStaticInline = !containerHidden && feedback.kind !== 'empty';
   const hasElement = hasStaticInline && feedback.kind === 'dynamic';
-  const effectiveId = id ?? ctx.resolvedErrorIds.get(slotId) ?? ctx.errorId;
-  const inlinePresence = useRenderedElementPresence(hasStaticInline, hasElement);
-  const hasInlineChildren = !containerHidden && inlinePresence.present;
   const fallback = normalizeRenderableNode(ctx.error);
-  const hasContent = !containerHidden && (hasInlineChildren || fallback.hasContent);
+  const hasFallback = !containerHidden && fallback.hasContent;
+  const hasAnyStatic = hasStaticInline || hasFallback;
+  const effectiveId = id ?? ctx.resolvedErrorIds.get(slotId) ?? ctx.errorId;
+  const presence = useFeedbackContainerPresence({
+    active: hasAnyStatic,
+    hasStaticInline,
+    hasInlineElement: hasElement,
+    hasFallback,
+    ownHiddenProp: Boolean(hidden),
+    ownDisplayStyle: style?.display != null ? String(style.display) : '',
+  });
+  const hasInlineChildren = !containerHidden && presence.inlinePresent;
+  const hasContent = !containerHidden && presence.containerPresent;
 
   useLayoutEffect(() => {
     actions.registerError(slotId, hasContent ? (id ?? null) : undefined, hasInlineChildren);
@@ -1911,7 +2071,7 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
     return () => actions.registerError(slotId, undefined, false);
   }, [slotId, actions]);
 
-  if (!hasStaticInline && !fallback.hasContent) return null;
+  if (!hasAnyStatic) return null;
 
   const ContainerTag =
     containsBlockElementNode(feedback.node) || containsBlockElementNode(fallback.node)
@@ -1920,17 +2080,19 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
 
   return (
     <ContainerTag
+      ref={presence.containerRef}
       id={hasContent ? effectiveId : undefined}
       role={hasContent ? 'alert' : undefined}
-      hidden={!hasContent}
+      hidden={hidden || !hasContent}
       data-slot="field-error"
-      className={cn('text-xs text-destructive-text', !hasContent && 'hidden', className)}
+      className={cn('text-xs text-destructive-text', className)}
+      style={!hasContent ? { ...style, display: 'none' } : style}
       {...props}
     >
       {hasElement ? (
         <>
           <span
-            ref={inlinePresence.ref}
+            ref={presence.inlineRef}
             data-field-inline=""
             hidden={!hasInlineChildren}
             aria-hidden={!hasInlineChildren || undefined}
@@ -1942,7 +2104,7 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
           </span>
           {!hasInlineChildren ? fallback.node : null}
         </>
-      ) : hasInlineChildren ? (
+      ) : hasStaticInline ? (
         feedback.node
       ) : (
         fallback.node
