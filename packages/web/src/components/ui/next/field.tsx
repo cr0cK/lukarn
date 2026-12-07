@@ -21,6 +21,7 @@ import { cn } from '@/lib/cn';
 import { Label, type LabelProps } from './label';
 
 interface FieldMetaValue {
+  fieldScope: object;
   controlId: string;
   descriptionId: string;
   errorId: string;
@@ -30,6 +31,8 @@ interface FieldMetaValue {
   predictErrorId: (slotId: string, requestedId?: string) => string;
   error: string | null | undefined;
 }
+
+const SLOT_FIELD_SCOPES = new WeakMap<Element, object>();
 
 interface FieldControlValue {
   controlId: string;
@@ -165,8 +168,10 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
   }, [errorRegistry, errorId, resolvedDescriptionSet]);
   const activeErrorId = hasError ? registeredErrorIds : null;
 
+  const fieldScope = useMemo(() => ({}), []);
   const meta = useMemo<FieldMetaValue>(
     () => ({
+      fieldScope,
       controlId,
       descriptionId,
       errorId,
@@ -208,6 +213,7 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
       error,
     }),
     [
+      fieldScope,
       controlId,
       descriptionId,
       errorId,
@@ -554,10 +560,21 @@ function hasResolvedAccessibleLabel(
   if (el.getAttribute('aria-label')?.trim()) return true;
   const labelledBy = el.getAttribute('aria-labelledby')?.trim();
   if (!labelledBy || !el.ownerDocument) return false;
+  const selfScope = selfSlotContainer ? SLOT_FIELD_SCOPES.get(selfSlotContainer) : undefined;
   for (const token of labelledBy.split(/\s+/)) {
     if (!token) continue;
     const target = el.ownerDocument.getElementById(token);
     if (!target) continue;
+    if (
+      target !== selfSlotContainer &&
+      selfScope !== undefined &&
+      selfSlotIds?.has(token) &&
+      SLOT_FIELD_SCOPES.get(target) === selfScope
+    ) {
+      // `token` is our own candidate ID currently held by a colliding sibling slot in the same
+      // `Field`; activating this slot would claim `token` and drop that target label.
+      continue;
+    }
     // Per WAI-ARIA AccName 4.3.1, if the directly referenced target is hidden,
     // its hidden descendants also contribute; if visible, hidden descendants stay excluded.
     if (
@@ -914,6 +931,9 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
 
   return (
     <ContainerTag
+      ref={(node: Element | null) => {
+        if (node) SLOT_FIELD_SCOPES.set(node, ctx.fieldScope);
+      }}
       id={hasContent ? effectiveId : undefined}
       hidden={!hasContent}
       data-slot="field-description"
@@ -1246,6 +1266,9 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
 
   return (
     <ContainerTag
+      ref={(node: Element | null) => {
+        if (node) SLOT_FIELD_SCOPES.set(node, ctx.fieldScope);
+      }}
       id={hasContent ? effectiveId : undefined}
       role={hasContent ? 'alert' : undefined}
       hidden={!hasContent}

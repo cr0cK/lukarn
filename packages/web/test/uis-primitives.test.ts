@@ -2705,6 +2705,30 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           wrappedRetryView.getByLabelText('Rm desc id').getAttribute('aria-describedby'),
           'rm-desc-id-error rm-desc-id-description',
         );
+
+        // Caller-supplied description ID matching the error slot's fallback ID must not crash
+        // when the description's inline label references that colliding ID.
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              Field,
+              { id: 'claim-slot', error: 'Fallback' },
+              h(FieldLabel, null, 'Claim slot'),
+              h(FieldControl, null, h(Input)),
+              h(FieldError),
+              h(
+                FieldDescription,
+                { id: 'claim-slot-error' },
+                h('span', { role: 'img', 'aria-labelledby': 'claim-slot-error' }),
+              ),
+            ),
+          ),
+        );
+        assert.equal(
+          wrappedRetryView.getByLabelText('Claim slot').getAttribute('aria-describedby'),
+          'claim-slot-error',
+        );
+        assert.equal(document.getElementById('claim-slot-error')?.textContent, 'Fallback');
       } finally {
         Object.defineProperty(Object, 'hasOwn', { value: savedHasOwn, configurable: true });
       }
