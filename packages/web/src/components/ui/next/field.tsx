@@ -24,6 +24,8 @@ interface FieldMetaValue {
   controlId: string;
   descriptionId: string;
   errorId: string;
+  resolvedDescriptionIds: Map<string, string>;
+  resolvedErrorIds: Map<string, string>;
   error: string | null | undefined;
 }
 
@@ -35,14 +37,18 @@ interface FieldControlValue {
 }
 
 interface ErrorSlotRegistration {
-  id: string | null;
+  requestedId: string | null;
   hasInline: boolean;
 }
 
 interface FieldActionsValue {
   setControlIdOverride: (id: string | undefined) => void;
-  registerDescription: (slotId: string, domId: string | null) => void;
-  registerError: (slotId: string, domId: string | null, hasInline: boolean) => void;
+  registerDescription: (slotId: string, requestedId: string | null | undefined) => void;
+  registerError: (
+    slotId: string,
+    requestedId: string | null | undefined,
+    hasInline: boolean,
+  ) => void;
 }
 
 const FieldMetaContext = createContext<FieldMetaValue | null>(null);
@@ -81,11 +87,41 @@ export interface FieldProps extends HTMLAttributes<HTMLDivElement> {
   error?: string | null;
 }
 
+function resolveRegisteredIds(
+  registry: Map<string, string | null>,
+  defaultBaseId: string,
+): { resolvedIds: Map<string, string>; joined: string | null } {
+  const used = new Set<string>();
+  const resolvedIds = new Map<string, string>();
+  for (const [slotId, explicitId] of registry) {
+    if (explicitId) {
+      used.add(explicitId);
+      resolvedIds.set(slotId, explicitId);
+    }
+  }
+  let suffix = 2;
+  for (const [slotId, explicitId] of registry) {
+    if (explicitId) continue;
+    let candidate = defaultBaseId;
+    while (used.has(candidate)) {
+      candidate = `${defaultBaseId}-${suffix++}`;
+    }
+    used.add(candidate);
+    resolvedIds.set(slotId, candidate);
+  }
+  const ordered: string[] = [];
+  for (const slotId of registry.keys()) {
+    const resolved = resolvedIds.get(slotId);
+    if (resolved && !ordered.includes(resolved)) ordered.push(resolved);
+  }
+  return { resolvedIds, joined: ordered.length > 0 ? ordered.join(' ') : null };
+}
+
 /** Composable form field wrapper coordinating label association, hint/error descriptions, and invalid state. */
 export function Field({ id, error, className, children, ...props }: FieldProps): ReactElement {
   const generatedId = useId();
   const [controlIdOverride, setControlIdOverride] = useState<string | undefined>(undefined);
-  const [descriptionRegistry, setDescriptionRegistry] = useState<Map<string, string>>(
+  const [descriptionRegistry, setDescriptionRegistry] = useState<Map<string, string | null>>(
     () => new Map(),
   );
   const [errorRegistry, setErrorRegistry] = useState<Map<string, ErrorSlotRegistration>>(
@@ -102,27 +138,29 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
     return false;
   }, [errorRegistry]);
   const hasError = (typeof error === 'string' && error.trim().length > 0) || hasInlineError;
-  const activeDescriptionId = useMemo(() => {
-    const ids = [...new Set(descriptionRegistry.values())];
-    return ids.length > 0 ? ids.join(' ') : null;
-  }, [descriptionRegistry]);
-  const activeErrorId = useMemo(() => {
-    if (!hasError) return null;
-    const ids: string[] = [];
-    for (const entry of errorRegistry.values()) {
-      if (entry.id && !ids.includes(entry.id)) ids.push(entry.id);
+  const { resolvedIds: resolvedDescriptionIds, joined: activeDescriptionId } = useMemo(
+    () => resolveRegisteredIds(descriptionRegistry, descriptionId),
+    [descriptionRegistry, descriptionId],
+  );
+  const { resolvedIds: resolvedErrorIds, joined: registeredErrorIds } = useMemo(() => {
+    const activeEntries = new Map<string, string | null>();
+    for (const [slotId, entry] of errorRegistry) {
+      activeEntries.set(slotId, entry.requestedId);
     }
-    return ids.length > 0 ? ids.join(' ') : null;
-  }, [hasError, errorRegistry]);
+    return resolveRegisteredIds(activeEntries, errorId);
+  }, [errorRegistry, errorId]);
+  const activeErrorId = hasError ? registeredErrorIds : null;
 
   const meta = useMemo<FieldMetaValue>(
     () => ({
       controlId,
       descriptionId,
       errorId,
+      resolvedDescriptionIds,
+      resolvedErrorIds,
       error,
     }),
-    [controlId, descriptionId, errorId, error],
+    [controlId, descriptionId, errorId, resolvedDescriptionIds, resolvedErrorIds, error],
   );
 
   const control = useMemo<FieldControlValue>(
@@ -135,24 +173,39 @@ export function Field({ id, error, className, children, ...props }: FieldProps):
   const actions = useMemo<FieldActionsValue>(
     () => ({
       setControlIdOverride,
-      registerDescription: (slotId, domId) => {
+      registerDescription: (slotId, requestedId) => {
         setDescriptionRegistry((prev) => {
-          const existing = prev.get(slotId) ?? null;
-          if (existing === domId) return prev;
+          const had = prev.has(slotId);
+          if (requestedId === undefined) {
+            if (!had) return prev;
+            const next = new Map(prev);
+            next.delete(slotId);
+            return next;
+          }
+          if (had && prev.get(slotId) === requestedId) return prev;
           const next = new Map(prev);
-          if (domId === null) next.delete(slotId);
-          else next.set(slotId, domId);
+          next.set(slotId, requestedId);
           return next;
         });
       },
-      registerError: (slotId, domId, hasInline) => {
+      registerError: (slotId, requestedId, hasInline) => {
         setErrorRegistry((prev) => {
           const existing = prev.get(slotId);
-          if (existing && existing.id === domId && existing.hasInline === hasInline) return prev;
-          if (!existing && domId === null && !hasInline) return prev;
+          if (requestedId === undefined) {
+            if (!existing) return prev;
+            const next = new Map(prev);
+            next.delete(slotId);
+            return next;
+          }
+          if (
+            existing &&
+            existing.requestedId === requestedId &&
+            existing.hasInline === hasInline
+          ) {
+            return prev;
+          }
           const next = new Map(prev);
-          if (domId === null && !hasInline) next.delete(slotId);
-          else next.set(slotId, { id: domId, hasInline });
+          next.set(slotId, { requestedId, hasInline });
           return next;
         });
       },
@@ -458,12 +511,12 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
   const hasElement = hasStaticContent && containsElementNode(normalized.node);
   const elementPresence = useRenderedElementPresence(hasStaticContent, hasElement);
   const hasContent = elementPresence.present;
-  const effectiveId = id ?? ctx.descriptionId;
+  const effectiveId = id ?? ctx.resolvedDescriptionIds.get(slotId) ?? ctx.descriptionId;
 
   useLayoutEffect(() => {
-    actions.registerDescription(slotId, hasContent ? effectiveId : null);
-    return () => actions.registerDescription(slotId, null);
-  }, [slotId, hasContent, effectiveId, actions]);
+    actions.registerDescription(slotId, hasContent ? (id ?? null) : undefined);
+    return () => actions.registerDescription(slotId, undefined);
+  }, [slotId, hasContent, id, actions]);
 
   if (!hasStaticContent) return null;
 
@@ -625,9 +678,13 @@ function normalizeRenderableNode(
   }
   if (typeof value !== 'string' && isIterableNode(value)) {
     const iterator = value[Symbol.iterator]();
-    const isSinglePassIterator =
-      !(value instanceof Set || value instanceof Map) &&
-      ((iterator as unknown) === value || (value[Symbol.iterator]() as unknown) === iterator);
+    let isSinglePassIterator = (iterator as unknown) === value;
+    if (!isSinglePassIterator && !(value instanceof Set || value instanceof Map)) {
+      const secondIterator = value[Symbol.iterator]();
+      isSinglePassIterator =
+        (secondIterator as unknown) === iterator ||
+        (Object.hasOwn(iterator, 'next') && secondIterator.next === iterator.next);
+    }
     if (isSinglePassIterator) seenIterables?.add(value);
     const items: ReactNode[] = [];
     for (;;) {
@@ -661,20 +718,19 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
   const hasInlineChildren = inlinePresence.present;
   const fallback = normalizeRenderableNode(ctx.error);
   const hasContent = hasInlineChildren || fallback.hasContent;
-  const effectiveId = id ?? ctx.errorId;
+  const effectiveId = id ?? ctx.resolvedErrorIds.get(slotId) ?? ctx.errorId;
 
   useLayoutEffect(() => {
-    actions.registerError(slotId, hasContent ? effectiveId : null, hasInlineChildren);
-    return () => actions.registerError(slotId, null, false);
-  }, [slotId, hasInlineChildren, hasContent, effectiveId, actions]);
+    actions.registerError(slotId, hasContent ? (id ?? null) : undefined, hasInlineChildren);
+    return () => actions.registerError(slotId, undefined, false);
+  }, [slotId, hasInlineChildren, hasContent, id, actions]);
 
   if (!hasStaticInline && !fallback.hasContent) return null;
 
-  const ContainerTag = containsBlockElementNode(
-    hasInlineChildren ? normalizedInline.node : fallback.node,
-  )
-    ? 'div'
-    : 'p';
+  const ContainerTag =
+    containsBlockElementNode(normalizedInline.node) || containsBlockElementNode(fallback.node)
+      ? 'div'
+      : 'p';
 
   return (
     <ContainerTag

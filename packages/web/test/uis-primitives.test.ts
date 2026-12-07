@@ -1607,7 +1607,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           return { done: false, value: 'Next-only error' };
         },
       };
-      const wrappedNextOnly = { [Symbol.iterator]: () => nextOnlyCursor };
+      const wrappedNextOnly = { [Symbol.iterator]: () => ({ next: nextOnlyCursor.next }) };
       const NextOnlyHarness = () => {
         const [{ susp, node }, setState] = useState<{ susp: boolean; node: ReactNode }>(() => ({
           susp: false,
@@ -1660,6 +1660,52 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       assert.equal(multiAlert.textContent, 'Specific block error');
       assert.equal(multiInput.getAttribute('aria-invalid'), 'true');
       assert.equal(multiInput.getAttribute('aria-describedby'), 'specific-err hint-primary');
+
+      // Sibling populated slots without explicit IDs receive distinct fallback IDs so every
+      // error and description remains referenced, and hiding block children preserves child state.
+      let dismissBlock!: () => void;
+      const Dismissible = () => {
+        const [dismissed, setDismissed] = useState(false);
+        dismissBlock = () => setDismissed(true);
+        return dismissed ? null : h('button', { type: 'button' }, 'Dismissible error');
+      };
+      wrappedRetryView.rerender(
+        wrapTree(
+          h(
+            Field,
+            { id: 'multi-default' },
+            h(FieldLabel, null, 'Multi default'),
+            h(FieldControl, null, h(Input)),
+            h(FieldDescription, null, 'First hint'),
+            h(FieldDescription, null, 'Second hint'),
+            h(FieldError, null, h('div', null, h(Dismissible))),
+            h(FieldError, null, 'Second err'),
+          ),
+        ),
+      );
+      const multiDefaultInput = wrappedRetryView.getByLabelText('Multi default');
+      assert.equal(
+        multiDefaultInput.getAttribute('aria-describedby'),
+        'multi-default-error multi-default-error-2 multi-default-description multi-default-description-2',
+      );
+      assert.equal(document.getElementById('multi-default-error')?.tagName, 'DIV');
+      assert.equal(document.getElementById('multi-default-error-2')?.textContent, 'Second err');
+      assert.equal(
+        document.getElementById('multi-default-description-2')?.textContent,
+        'Second hint',
+      );
+      await act(async () => {
+        dismissBlock();
+      });
+      assert.equal(
+        wrappedRetryView.queryByRole('button', { name: 'Dismissible error' })?.outerHTML ?? null,
+        null,
+      );
+      assert.equal(
+        multiDefaultInput.getAttribute('aria-describedby'),
+        'multi-default-error multi-default-description multi-default-description-2',
+      );
+      assert.equal(document.getElementById('multi-default-error')?.textContent, 'Second err');
     }
   });
 
