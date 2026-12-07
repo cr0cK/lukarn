@@ -302,12 +302,23 @@ export function DateTimePicker({
     </div>
   );
 
+  const groupLabelId = label ? `${inputId}-label` : undefined;
+
   return (
     <Field>
-      {label && <FieldLabel htmlFor={isCoarse ? inputId : `${inputId}-custom`}>{label}</FieldLabel>}
+      {label && (
+        <span id={groupLabelId} className="text-sm leading-none font-medium text-foreground">
+          {label}
+        </span>
+      )}
 
       {/* Quick duration presets */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div
+        role="group"
+        aria-labelledby={groupLabelId}
+        aria-describedby={hintId}
+        className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+      >
         {(
           [
             ['7d', 'shares.expiry7Days'],
@@ -323,7 +334,6 @@ export function DateTimePicker({
             onClick={() => selectPreset(key)}
             disabled={disabled}
             aria-pressed={preset === key}
-            aria-describedby={hintId}
             className={preset === key ? 'border-primary bg-primary-soft text-primary' : undefined}
           >
             {t(labelKey)}
@@ -339,7 +349,6 @@ export function DateTimePicker({
             onClick={() => selectPreset('custom')}
             disabled={disabled}
             aria-pressed={preset === 'custom'}
-            aria-describedby={hintId}
             className={
               preset === 'custom' ? 'border-primary bg-primary-soft text-primary' : undefined
             }
@@ -362,7 +371,6 @@ export function DateTimePicker({
                 onClick={() => selectPreset('custom')}
                 disabled={disabled}
                 aria-pressed={preset === 'custom'}
-                aria-describedby={hintId}
                 className={
                   preset === 'custom' ? 'border-primary bg-primary-soft text-primary' : undefined
                 }
@@ -386,19 +394,22 @@ export function DateTimePicker({
       {/* Mobile touch devices fallback */}
       {isCoarse && preset === 'custom' && (
         <div className="mt-3 rounded-xl border border-ink-800 bg-ink-850 p-4">
-          <FieldControl>
-            <Input
-              id={inputId}
-              type="datetime-local"
-              value={toLocalDatetimeInput(value)}
-              onChange={(e) => {
-                const val = e.target.value ? new Date(e.target.value).toISOString() : null;
-                onChange(val);
-              }}
-              disabled={disabled}
-              aria-describedby={hintId}
-            />
-          </FieldControl>
+          <Field>
+            <FieldLabel htmlFor={inputId}>{t('shares.expiryCustom')}</FieldLabel>
+            <FieldControl>
+              <Input
+                id={inputId}
+                type="datetime-local"
+                value={toLocalDatetimeInput(value)}
+                onChange={(e) => {
+                  const val = e.target.value ? new Date(e.target.value).toISOString() : null;
+                  onChange(val);
+                }}
+                disabled={disabled}
+                aria-describedby={hintId}
+              />
+            </FieldControl>
+          </Field>
         </div>
       )}
 

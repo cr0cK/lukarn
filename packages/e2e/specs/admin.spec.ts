@@ -275,6 +275,13 @@ test.describe('Shares', () => {
     const shareModal = page.getByRole('dialog');
     await expect(shareModal).toBeVisible();
 
+    const existingTab = shareModal.getByRole('tab', { name: 'Add to an existing share' });
+    await expect(existingTab).toBeVisible();
+    await existingTab.click();
+    await expect(existingTab).toHaveAttribute('aria-selected', 'true');
+    await expect(shareModal.getByRole('combobox', { name: 'Existing share link' })).toBeVisible();
+    await shareModal.getByRole('tab', { name: 'Create a new link' }).click();
+
     await shareModal.locator('input#share-modal-label').fill('Friend on album page');
     await shareModal.getByRole('button', { name: 'Issue the link' }).click();
 

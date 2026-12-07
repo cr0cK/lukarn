@@ -1,5 +1,5 @@
 import { ALBUM_DESCRIPTION_MAX_LENGTH } from '@lukarn/shared';
-import { type FormEvent, type ReactElement, useState } from 'react';
+import { type FormEvent, type ReactElement, type RefObject, useState } from 'react';
 import { errorText } from '../api/client';
 import { useUpdateAlbum } from '../api/hooks';
 import { useT } from '../lib/i18n';
@@ -26,6 +26,7 @@ interface AlbumDescriptionProps {
   /** Optional controlled editing state (triggered from the TopBar `[⋮]` menu). */
   editing?: boolean;
   onEditingChange?: (editing: boolean) => void;
+  editorRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
 export function AlbumDescription({
@@ -34,6 +35,7 @@ export function AlbumDescription({
   editable,
   editing: controlledEditing,
   onEditingChange,
+  editorRef,
 }: AlbumDescriptionProps): ReactElement | null {
   const t = useT();
   const [internalEditing, setInternalEditing] = useState(false);
@@ -67,6 +69,7 @@ export function AlbumDescription({
         <DescriptionEditor
           albumId={albumId}
           description={description}
+          editorRef={editorRef}
           onClose={() => setEditing(false)}
         />
       )}
@@ -103,12 +106,14 @@ function EditButton({ label, onClick }: { label: string; onClick: () => void }):
 interface DescriptionEditorProps {
   albumId: string;
   description: string | null;
+  editorRef?: RefObject<HTMLTextAreaElement | null>;
   onClose: () => void;
 }
 
 function DescriptionEditor({
   albumId,
   description,
+  editorRef,
   onClose,
 }: DescriptionEditorProps): ReactElement {
   const t = useT();
@@ -133,6 +138,7 @@ function DescriptionEditor({
       className="absolute top-0 left-0 z-20 w-full max-w-prose space-y-2 rounded-xl border border-ink-700 bg-ink-900 p-3 shadow-xl"
     >
       <textarea
+        ref={editorRef}
         value={value}
         onChange={(event) => setValue(event.target.value)}
         maxLength={ALBUM_DESCRIPTION_MAX_LENGTH}

@@ -3,7 +3,15 @@ import {
   type AdminShareLink,
   type CreateShareItemInput,
 } from '@lukarn/shared';
-import { type FormEvent, type ReactElement, useEffect, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  type ReactElement,
+  type RefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { errorText } from '../api/client';
 import { useAddShareItems, useAdminAlbums, useAdminShares, useCreateShare } from '../api/hooks';
 import { useT } from '../lib/i18n';
@@ -37,6 +45,7 @@ interface ShareModalProps {
   initialMode?: 'new' | 'existing';
   isOpen: boolean;
   onClose: () => void;
+  openerRef?: RefObject<HTMLElement | null>;
 }
 
 type ExpiryOption = '7d' | '30d' | 'never';
@@ -54,6 +63,7 @@ export function ShareModal({
   initialMode = 'new',
   isOpen,
   onClose,
+  openerRef,
 }: ShareModalProps): ReactElement {
   const t = useT();
   const create = useCreateShare();
@@ -61,8 +71,12 @@ export function ShareModal({
   const { data: existingShares = [] } = useAdminShares();
   const { data: adminAlbums = [] } = useAdminAlbums();
 
-  const activeShares = existingShares.filter(
-    (s) => !s.revokedAt && (!s.expiresAt || new Date(s.expiresAt).getTime() > Date.now()),
+  const activeShares = useMemo(
+    () =>
+      existingShares.filter(
+        (s) => !s.revokedAt && (!s.expiresAt || new Date(s.expiresAt).getTime() > Date.now()),
+      ),
+    [existingShares],
   );
 
   const [mode, setMode] = useState<'new' | 'existing'>(initialMode);
@@ -76,10 +90,13 @@ export function ShareModal({
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isOpenRef = useRef(isOpen);
+  const wasOpenRef = useRef(isOpen);
   const submitEpochRef = useRef(0);
   isOpenRef.current = isOpen;
 
   useEffect(() => {
+    const justOpened = isOpen && !wasOpenRef.current;
+    wasOpenRef.current = isOpen;
     if (!isOpen) {
       submitEpochRef.current += 1;
       setMode(initialMode);
@@ -93,14 +110,20 @@ export function ShareModal({
       return;
     }
 
-    setMode(initialMode);
+    if (justOpened) {
+      setMode(initialMode);
+    }
+  }, [isOpen, initialMode]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     if (activeShares[0] && !targetShareToken) {
       setTargetShareToken(activeShares[0].token);
     }
     if (adminAlbums[0] && !selectedAlbumId) {
       setSelectedAlbumId(adminAlbums[0].id);
     }
-  }, [isOpen, initialMode, activeShares, adminAlbums, targetShareToken, selectedAlbumId]);
+  }, [isOpen, activeShares, adminAlbums, targetShareToken, selectedAlbumId]);
 
   const isSelection = Boolean(items && items.length > 0);
   const isMedia = Boolean(mediaId);
@@ -213,6 +236,7 @@ export function ShareModal({
     <ResponsiveDialog
       open={isOpen}
       onClose={handleClose}
+      openerRef={openerRef}
       title={modalTitle}
       description={targetName ?? undefined}
       maxWidthClass="md:max-w-md"

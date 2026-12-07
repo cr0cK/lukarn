@@ -136,7 +136,9 @@ export default function AlbumPage(): ReactElement {
   const [showShare, setShowShare] = useState(false);
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
   const actionsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const descriptionEditorRef = useRef<HTMLTextAreaElement | null>(null);
   const skipMenuReturnFocusRef = useRef(false);
+  const focusDescriptionAfterMenuRef = useRef(false);
   const [isSelecting, setIsSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [shareSelectionItems, setShareSelectionItems] = useState<CreateShareItemInput[] | null>(
@@ -424,8 +426,12 @@ export default function AlbumPage(): ReactElement {
                 align="end"
                 onCloseAutoFocus={(event) => {
                   if (skipMenuReturnFocusRef.current) {
-                    event.preventDefault();
                     skipMenuReturnFocusRef.current = false;
+                    event.preventDefault();
+                    if (focusDescriptionAfterMenuRef.current) {
+                      focusDescriptionAfterMenuRef.current = false;
+                      descriptionEditorRef.current?.focus();
+                    }
                   }
                 }}
               >
@@ -441,6 +447,7 @@ export default function AlbumPage(): ReactElement {
                 <DropdownMenuItem
                   onSelect={() => {
                     skipMenuReturnFocusRef.current = true;
+                    focusDescriptionAfterMenuRef.current = true;
                     setEditingDescription(true);
                   }}
                 >
@@ -458,9 +465,6 @@ export default function AlbumPage(): ReactElement {
                 <DropdownMenuItem
                   onSelect={() => {
                     skipMenuReturnFocusRef.current = true;
-                    // Move focus onto the persistent trigger before mounting ShareModal so
-                    // closing the dialog returns focus to the button rather than an unmounted item.
-                    actionsTriggerRef.current?.focus();
                     setShowShare(true);
                   }}
                 >
@@ -536,6 +540,7 @@ export default function AlbumPage(): ReactElement {
             editable={Boolean(me?.admin)}
             editing={editingDescription}
             onEditingChange={setEditingDescription}
+            editorRef={descriptionEditorRef}
           />
         )}
 
@@ -666,6 +671,7 @@ export default function AlbumPage(): ReactElement {
         albumTitle={album.data?.title}
         items={shareSelectionItems}
         isOpen={showShare}
+        openerRef={actionsTriggerRef}
         onClose={() => {
           setShowShare(false);
           if (shareSelectionItems) {

@@ -11,6 +11,7 @@ import {
   Fragment,
   type ReactElement,
   type ReactNode,
+  useRef,
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -230,6 +231,7 @@ const {
   toast,
 } = await import('../src/components/ui');
 const { Sheet: GallerySheet } = await import('../src/components/Sheet');
+const { DateTimePicker } = await import('../src/components/DateTimePicker');
 
 function Providers({ children }: { children: ReactNode }): ReactElement {
   return h(LocaleProvider, null, h(TooltipProvider, null, children));
@@ -5524,5 +5526,147 @@ describe('UIS-P3 Sheet.tsx Escape precedence and reduced-motion settlement', () 
     } finally {
       window.removeEventListener('keydown', onWindowKeyDown);
     }
+  });
+
+  it('keeps Custom date accessible name and ignores group label clicks in DateTimePicker', () => {
+    mediaController.setPhone(false);
+    let currentValue: string | null = null;
+    const view = render(
+      h(
+        Providers,
+        null,
+        h(DateTimePicker, {
+          id: 'test-expiry',
+          label: 'Expires on',
+          value: currentValue,
+          onChange: (next: string | null) => {
+            currentValue = next;
+          },
+          hint: 'Pick an expiry date.',
+        }),
+      ),
+    );
+
+    const group = view.getByRole('group', { name: 'Expires on' });
+    assert.ok(group, 'Presets must be grouped under the Expires on label');
+    const customButton = view.getByRole('button', { name: 'Custom date' });
+    assert.ok(customButton, 'Custom date button must keep its own accessible name');
+    fireEvent.click(view.getByText('Expires on'));
+    assert.equal(currentValue, null, 'Clicking the group label must not change expiry');
+  });
+
+  it('transfers focus from DropdownMenu to inline autofocus textarea and ResponsiveDialog opener across onCloseAutoFocus', async () => {
+    function Harness(): ReactElement {
+      const [editing, setEditing] = useState(false);
+      const [dialogOpen, setDialogOpen] = useState(false);
+      const triggerRef = useRef<HTMLButtonElement | null>(null);
+      const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+      const skipMenuReturnRef = useRef(false);
+      const focusTextareaRef = useRef(false);
+
+      return h(
+        Providers,
+        null,
+        h(
+          DropdownMenu,
+          null,
+          h(
+            DropdownMenuTrigger,
+            { asChild: true },
+            h(Button, { ref: triggerRef }, 'Album actions'),
+          ),
+          h(
+            DropdownMenuContent,
+            {
+              onCloseAutoFocus: (event: Event) => {
+                if (skipMenuReturnRef.current) {
+                  skipMenuReturnRef.current = false;
+                  event.preventDefault();
+                  if (focusTextareaRef.current) {
+                    focusTextareaRef.current = false;
+                    textareaRef.current?.focus();
+                  }
+                }
+              },
+            },
+            h(
+              DropdownMenuItem,
+              {
+                onSelect: () => {
+                  skipMenuReturnRef.current = true;
+                  focusTextareaRef.current = true;
+                  setEditing(true);
+                },
+              },
+              'Edit the album description',
+            ),
+            h(
+              DropdownMenuItem,
+              {
+                onSelect: () => {
+                  skipMenuReturnRef.current = true;
+                  setDialogOpen(true);
+                },
+              },
+              'Share album',
+            ),
+          ),
+        ),
+        editing &&
+          h('textarea', {
+            ref: textareaRef,
+            'aria-label': 'Album description',
+            autoFocus: true,
+          }),
+        h(ResponsiveDialog, {
+          open: dialogOpen,
+          onClose: () => setDialogOpen(false),
+          openerRef: triggerRef,
+          title: 'Share album',
+          children: h(Input, { 'aria-label': 'Share label', autoFocus: true }),
+        }),
+      );
+    }
+
+    const view = render(h(Harness));
+    const trigger = view.getByRole('button', { name: 'Album actions' });
+    trigger.focus();
+
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+    const editItem = view.getByRole('menuitem', { name: 'Edit the album description' });
+    editItem.focus();
+    fireEvent.click(editItem);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+
+    const textarea = view.getByRole('textbox', { name: 'Album description' });
+    assert.equal(
+      document.activeElement === textarea,
+      true,
+      `Inline textarea must hold focus after menu close (got ${document.activeElement?.tagName})`,
+    );
+
+    trigger.focus();
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+    const shareItem = view.getByRole('menuitem', { name: 'Share album' });
+    shareItem.focus();
+    fireEvent.click(shareItem);
+
+    const dialog = view.getByRole('dialog', { name: 'Share album' });
+    assert.ok(dialog, 'Share dialog must open');
+    const dialogInput = view.getByRole('textbox', { name: 'Share label' });
+    fireEvent.keyDown(dialogInput, { key: 'Escape', bubbles: true, cancelable: true });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+
+    assert.equal(
+      document.activeElement === trigger,
+      true,
+      `Closing Share dialog must return focus to Album actions trigger (got ${document.activeElement?.tagName})`,
+    );
   });
 });
