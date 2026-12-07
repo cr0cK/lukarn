@@ -219,16 +219,21 @@ name="theme-color">`, checks `--color-ink-*` ordering, and asserts numerical WCA
     keys (`Arrow*`, `Home`, `End`, `Enter`, `' '`), and single-letter lightbox shortcuts so
     `Lightbox`'s `window` keydown listener never navigates or closes the viewer underneath (`GAL`).
   - Strict `portalContainer` containment: when a caller passes a concrete non-null `HTMLElement` as
-    `portalContainer` to a tooltip (`TooltipContent`, `IconButton`) or modal primitive
-    (`DialogContent`, `AlertDialogContent`, `ui/sheet.tsx` `SheetContent`, `ResponsiveDialog`), the
-    primitive mounts strictly inside that container without reparenting to `document.body` or
-    mutating external page chrome's layout or stacking styles (temporary modal `aria-hidden`
-    background masking remains allowed; `null` or `undefined` resolves to `document.body`). Active
-    body-portaled modals stay at `>= z-50` above `BottomTabs` (`z-30`), foreground tooltips nested
-    under an active modal's overlay parent context layer above their dialog when default-portaled or
-    portaled into a stacking-compatible enclosing/shared container, and callers passing a concrete
-    `portalContainer` are responsible for ensuring its effective stacking context paints above
-    surrounding page chrome (as `Lightbox`'s `.theme-dark` island does inside its `z-50` viewer).
+    `portalContainer` to a tooltip (`TooltipContent`, or `IconButton` for its tooltip bubble) or
+    modal content primitive (`DialogContent`, `AlertDialogContent`, `ui/sheet.tsx` `SheetContent`,
+    `ResponsiveDialog`), the portaled overlay mounts strictly inside that container without
+    reparenting to `document.body` or mutating external page chrome's layout or stacking styles
+    (such as `BottomTabs` at `z-30`; managed stack layers like `[data-slot="toast-viewport"]` and
+    temporary modal `aria-hidden` background masking, `body` scroll locking, and `pointer-events`
+    blocking remain permitted; `null` or `undefined` resolves to `document.body`). Foreground
+    body-portaled modals stay at `>= z-50` above `BottomTabs`, foreground tooltips inside an active
+    modal's overlay parent context (`DialogContent`, `AlertDialogContent`, `SheetContent`, or
+    `ResponsiveDialog` `children`/`footer`, excluding `ResponsiveDialog`'s header `description`)
+    layer above their dialog when default-portaled or portaled into a stacking-compatible
+    enclosing/shared container, and callers passing a concrete `portalContainer` supply an
+    effective stacking context above surrounding chrome (or the owning dialog) whenever the
+    overlay needs to paint above it (as `Lightbox`'s `.theme-dark` island does inside its `z-50`
+    viewer).
   - `Tabs`: horizontal tab list with clear active state and keyboard arrow navigation.
   - `Table` (`Table`, `TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell`): uniform
     `54px` minimum row heights, `--color-border` hairlines, and `--color-tint` row hover.
