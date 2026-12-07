@@ -373,12 +373,25 @@ function isSelfInvisible(el: Element): boolean {
   return false;
 }
 
-function isElementHiddenForAccName(el: Element): boolean {
-  if (isSubtreeCollapsed(el) || isSelfInvisible(el)) return true;
+function isMeasurementWrapper(node: Element, measurementBoundary?: Element): boolean {
+  return (
+    measurementBoundary !== undefined &&
+    (node === measurementBoundary || node === measurementBoundary.parentElement)
+  );
+}
+
+function isElementHiddenForAccName(el: Element, measurementBoundary?: Element): boolean {
+  if (
+    !isMeasurementWrapper(el, measurementBoundary) &&
+    (isSubtreeCollapsed(el) || isSelfInvisible(el))
+  ) {
+    return true;
+  }
   const canUseComputed = el.isConnected && typeof getComputedStyle === 'function';
   let visibilityOverridden =
     canUseComputed || ('style' in el && (el as HTMLElement).style?.visibility === 'visible');
   for (let anc = el.parentElement; anc; anc = anc.parentElement) {
+    if (isMeasurementWrapper(anc, measurementBoundary)) continue;
     if (isSubtreeCollapsed(anc)) return true;
     if (!visibilityOverridden) {
       const vis = 'style' in anc ? (anc as HTMLElement).style?.visibility : undefined;
@@ -412,7 +425,11 @@ function hasLabelledByTargetContent(
   return false;
 }
 
-function hasResolvedAccessibleLabel(el: Element, visited: Set<Element>): boolean {
+function hasResolvedAccessibleLabel(
+  el: Element,
+  visited: Set<Element>,
+  measurementBoundary?: Element,
+): boolean {
   if (el.getAttribute('aria-label')?.trim()) return true;
   const labelledBy = el.getAttribute('aria-labelledby')?.trim();
   if (!labelledBy || !el.ownerDocument) return false;
@@ -422,7 +439,16 @@ function hasResolvedAccessibleLabel(el: Element, visited: Set<Element>): boolean
     if (!target) continue;
     // Per WAI-ARIA AccName 4.3.1, if the directly referenced target is hidden,
     // its hidden descendants also contribute; if visible, hidden descendants stay excluded.
-    if (hasLabelledByTargetContent(target, visited, isElementHiddenForAccName(target))) return true;
+    // Ignore our own measurement wrapper and its container so visibility cannot self-oscillate.
+    if (
+      hasLabelledByTargetContent(
+        target,
+        visited,
+        isElementHiddenForAccName(target, measurementBoundary),
+      )
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -472,6 +498,7 @@ function hasVisibleDomContent(
   root: Node,
   parentInvisible = false,
   visited: Set<Element> = new Set(),
+  measurementBoundary: Element | undefined = root.nodeType === 1 ? (root as Element) : undefined,
 ): boolean {
   const selfEl = root.nodeType === 1 ? (root as Element) : null;
   const currentInvisible = selfEl ? isSelfInvisible(selfEl) : parentInvisible;
@@ -484,13 +511,13 @@ function hasVisibleDomContent(
       const childInvisible = isSelfInvisible(el);
       if (
         !childInvisible &&
-        (hasResolvedAccessibleLabel(el, visited) ||
+        (hasResolvedAccessibleLabel(el, visited, measurementBoundary) ||
           (el.localName === 'svg' && Boolean(el.querySelector('title')?.textContent?.trim())) ||
           (el.localName === 'img' && Boolean(el.getAttribute('alt')?.trim())))
       ) {
         return true;
       }
-      if (hasVisibleDomContent(el, childInvisible, visited)) return true;
+      if (hasVisibleDomContent(el, childInvisible, visited, measurementBoundary)) return true;
     }
   }
   return false;
@@ -758,7 +785,7 @@ function useNormalizedChildren(allProps: { children?: ReactNode }): NormalizedNo
   const pendingCacheRef = useRef<
     WeakMap<object, { entry: NormalizedNode; iterables: Set<object> }> | undefined
   >(undefined);
-  const drainedIterablesRef = useRef<WeakMap<object, ReactNode[]> | undefined>(undefined);
+  const drainedIterablesRef = useRef<WeakMap<object, ReactNode[][]> | undefined>(undefined);
   if (!pendingCacheRef.current) {
     pendingCacheRef.current = new WeakMap();
   }
@@ -776,19 +803,26 @@ function useNormalizedChildren(allProps: { children?: ReactNode }): NormalizedNo
     iterablesForCommit = pendingEntry.iterables;
   } else {
     const seenIterables = new Set<object>();
-    const nextDrained = new Map<object, ReactNode[]>();
-    const replayedInPass = new WeakSet<object>();
+    const nextDrained = new Map<object, ReactNode[][]>();
+    const passCounts = new WeakMap<object, number>();
     try {
       resolved = normalizeRenderableNode(
         allProps.children,
         drainedIterablesRef.current,
         nextDrained,
-        replayedInPass,
+        passCounts,
         seenIterables,
       );
     } finally {
-      for (const [iterable, items] of nextDrained) {
-        drainedIterablesRef.current.set(iterable, items);
+      for (const [iterable, passes] of nextDrained) {
+        const existing = drainedIterablesRef.current.get(iterable);
+        if (existing) {
+          for (let idx = 0; idx < passes.length; idx++) {
+            if (passes[idx] !== undefined) existing[idx] = passes[idx]!;
+          }
+        } else {
+          drainedIterablesRef.current.set(iterable, passes);
+        }
       }
     }
     iterablesForCommit = seenIterables;
@@ -841,21 +875,30 @@ function isThenableNode(value: unknown): value is PromiseLike<ReactNode> {
   );
 }
 
+function recordIterablePass(
+  nextDrained: Map<object, ReactNode[][]> | undefined,
+  value: object,
+  occIndex: number,
+  items: ReactNode[],
+): void {
+  if (!nextDrained) return;
+  let passes = nextDrained.get(value);
+  if (!passes) {
+    passes = [];
+    nextDrained.set(value, passes);
+  }
+  passes[occIndex] = items;
+}
+
 function normalizeRenderableNode(
   value: ReactNode | PromiseLike<ReactNode> | undefined,
-  prevDrained?: WeakMap<object, ReactNode[]>,
-  nextDrained?: Map<object, ReactNode[]>,
-  replayedInPass?: WeakSet<object>,
+  prevDrained?: WeakMap<object, ReactNode[][]>,
+  nextDrained?: Map<object, ReactNode[][]>,
+  passCounts?: WeakMap<object, number>,
   seenIterables?: Set<object>,
 ): NormalizedNode {
   if (isThenableNode(value)) {
-    return normalizeRenderableNode(
-      use(value),
-      prevDrained,
-      nextDrained,
-      replayedInPass,
-      seenIterables,
-    );
+    return normalizeRenderableNode(use(value), prevDrained, nextDrained, passCounts, seenIterables);
   }
   if (value === null || value === undefined || typeof value === 'boolean' || value === '') {
     return { hasContent: false, node: null };
@@ -867,7 +910,7 @@ function normalizeRenderableNode(
   }
   if (Array.isArray(value)) {
     const items = value.map((item) =>
-      normalizeRenderableNode(item, prevDrained, nextDrained, replayedInPass, seenIterables),
+      normalizeRenderableNode(item, prevDrained, nextDrained, passCounts, seenIterables),
     );
     const hasContent = items.some((entry) => entry.hasContent);
     if (!hasContent) return { hasContent: false, node: null };
@@ -886,28 +929,31 @@ function normalizeRenderableNode(
       value.props.children,
       prevDrained,
       nextDrained,
-      replayedInPass,
+      passCounts,
       seenIterables,
     );
     if (value.type === Fragment && !normalized.hasContent) return { hasContent: false, node: null };
     return { hasContent: true, node: cloneElement(value, undefined, normalized.node) };
   }
   if (typeof value !== 'string' && isIterableNode(value)) {
-    // Cache only single-pass iterables (`iterator === value` or ES `%IteratorPrototype%` cursors,
-    // excluding `Set`/`Map`), consulting `prevDrained` before `value[Symbol.iterator]()` so
-    // single-acquisition self-iterators and generators never re-acquire or blank out on Suspense
-    // retries while repeatable collections reflect mutations when re-evaluated.
+    // Cache each occurrence of a single-pass iterable (`iterator === value` or ES
+    // `%IteratorPrototype%` cursor, excluding `Set`/`Map`) before calling `value[Symbol.iterator]()`
+    // so both first and repeated single-pass occurrences replay identically on Suspense retries
+    // without re-acquiring cursors, while custom repeatable factories still re-evaluate live.
     const canCacheForRetry = !(value instanceof Set || value instanceof Map);
-    if (canCacheForRetry && !replayedInPass?.has(value)) {
-      const cachedItems = prevDrained?.get(value);
-      if (cachedItems) {
-        replayedInPass?.add(value);
+    const occIndex = passCounts?.get(value) ?? 0;
+    if (canCacheForRetry && passCounts) passCounts.set(value, occIndex + 1);
+    if (canCacheForRetry) {
+      const prevPasses = prevDrained?.get(value);
+      if (prevPasses && occIndex < prevPasses.length) {
+        const cachedItems = prevPasses[occIndex]!;
         seenIterables?.add(value);
+        recordIterablePass(nextDrained, value, occIndex, cachedItems);
         return normalizeRenderableNode(
           cachedItems,
           prevDrained,
           nextDrained,
-          replayedInPass,
+          passCounts,
           seenIterables,
         );
       }
@@ -927,18 +973,11 @@ function normalizeRenderableNode(
       if (step.done) break;
       items.push(step.value);
     }
-    if (isSinglePass && !replayedInPass?.has(value)) {
-      nextDrained?.set(value, items);
-      replayedInPass?.add(value);
+    if (isSinglePass) {
+      recordIterablePass(nextDrained, value, occIndex, items);
     }
     if (items.length > 0) {
-      return normalizeRenderableNode(
-        items,
-        prevDrained,
-        nextDrained,
-        replayedInPass,
-        seenIterables,
-      );
+      return normalizeRenderableNode(items, prevDrained, nextDrained, passCounts, seenIterables);
     }
     return { hasContent: false, node: null };
   }

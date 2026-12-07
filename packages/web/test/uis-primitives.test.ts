@@ -1720,11 +1720,29 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
             null,
             node,
             node === singleRetrySelfIter ? ' + ' : null,
-            ...(node === singleRetrySelfIter ? [dupSuspenseGen, dupSuspenseGen] : []),
+            ...(node === singleRetrySelfIter
+              ? [dupSuspenseGen, dupSuspenseGen, twoAcqSelf, twoAcqSelf]
+              : []),
           ),
           susp ? h(NextOnlySuspender) : null,
         );
       };
+      let twoAcqCalls = 0;
+      const twoAcqSelf = {
+        [Symbol.iterator]() {
+          twoAcqCalls += 1;
+          if (twoAcqCalls > 2) throw new Error('Repeated single-pass cursor acquired >2 times');
+          return this;
+        },
+        next(): IteratorResult<string> {
+          if (twoAcqCalls === 1 && !twoAcqEmitted) {
+            twoAcqEmitted = true;
+            return { done: false, value: 'Two-acq error' };
+          }
+          return { done: true, value: undefined };
+        },
+      };
+      let twoAcqEmitted = false;
       wrappedRetryView.rerender(
         wrapTree(h(Suspense, { fallback: h('div', null, 'Busy next') }, h(NextOnlyHarness))),
       );
@@ -1740,9 +1758,10 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       });
       assert.equal(singleRetryCalls, 1);
       assert.equal(emptySelfCalls, 1);
+      assert.equal(twoAcqCalls, 2);
       assert.equal(
         wrappedRetryView.getByRole('alert').textContent,
-        'Self-iter Suspense error + Dup suspense error',
+        'Self-iter Suspense error + Dup suspense errorTwo-acq error',
       );
 
       let resolveBagRetry!: () => void;
@@ -2149,12 +2168,29 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   h(FieldControl, null, h(Input)),
                   h(FieldError, null, h('span', { role: 'img', 'aria-labelledby': 'move-target' })),
                 ),
+                h(
+                  Field,
+                  { id: 'self-slot-hidden-field', error: 'Self-slot fallback' },
+                  h(FieldLabel, null, 'Self slot hidden field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    null,
+                    h('span', { id: 'self-slot-lbl' }, h('span', { hidden: true }, 'Hidden')),
+                    h('span', { role: 'img', 'aria-labelledby': 'self-slot-lbl' }),
+                  ),
+                ),
               ),
             ),
           );
           assert.equal(
             document.getElementById('css-visible-field-error')?.textContent,
             'CSS override fallback',
+          );
+          assert.ok(
+            document
+              .getElementById('self-slot-hidden-field-error')
+              ?.textContent?.endsWith('Self-slot fallback'),
           );
           assert.equal(document.getElementById('move-ext-field-error')?.textContent, '');
           await act(async () => {
