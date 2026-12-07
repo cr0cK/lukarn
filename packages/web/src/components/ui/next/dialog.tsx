@@ -6,7 +6,6 @@ import {
   forwardRef,
   type HTMLAttributes,
   type ReactElement,
-  useState,
 } from 'react';
 import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
@@ -14,11 +13,13 @@ import {
   delegateEscapeToDescendant,
   getDefaultPortalContainer,
   hasFocusedDescendantOverlay,
+  injectSlotChildren,
   OverlayCloseProvider,
   stopOverlayKeyPropagation,
   useControllableOpen,
   useMergedRef,
   useOverlayClose,
+  useOverlayContentRef,
   useRegisterOverlayEscape,
 } from './overlay-keys';
 
@@ -26,15 +27,26 @@ import {
 export type DialogProps = ComponentPropsWithoutRef<typeof DialogPrimitive.Root>;
 
 /** Root modal state controller built on `@radix-ui/react-dialog`. */
-export function Dialog({ open, defaultOpen, onOpenChange, ...props }: DialogProps): ReactElement {
+export function Dialog({
+  open,
+  defaultOpen,
+  onOpenChange,
+  modal = true,
+  ...props
+}: DialogProps): ReactElement {
   const { resolvedOpen, handleOpenChange, close } = useControllableOpen(
     open,
     defaultOpen,
     onOpenChange,
   );
   return (
-    <OverlayCloseProvider value={{ open: resolvedOpen, close }}>
-      <DialogPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
+    <OverlayCloseProvider value={{ open: resolvedOpen, close, isModal: modal }}>
+      <DialogPrimitive.Root
+        open={resolvedOpen}
+        onOpenChange={handleOpenChange}
+        modal={modal}
+        {...props}
+      />
     </OverlayCloseProvider>
   );
 }
@@ -102,8 +114,8 @@ export const DialogContent = forwardRef<
 ): ReactElement {
   const t = useT();
   const overlay = useOverlayClose();
-  const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
-  const mergedRef = useMergedRef(ref, setContentEl);
+  const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
+  const mergedRef = useMergedRef(ref, attachContentRef);
 
   useRegisterOverlayEscape(
     (event) => {
@@ -114,6 +126,7 @@ export const DialogContent = forwardRef<
     },
     undefined,
     contentEl,
+    portalContainer,
   );
 
   const handleOpenAutoFocus = (event: Event): void => {
@@ -138,6 +151,15 @@ export const DialogContent = forwardRef<
     className,
   );
 
+  const closeButton = showCloseButton ? (
+    <DialogPrimitive.Close
+      aria-label={t('common.close')}
+      className="absolute top-4 right-4 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-tint hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
+    >
+      <X className="size-4" aria-hidden="true" />
+    </DialogPrimitive.Close>
+  ) : null;
+
   if (asChild) {
     return (
       <DialogPortal container={portalContainer ?? getDefaultPortalContainer()}>
@@ -152,7 +174,7 @@ export const DialogContent = forwardRef<
           className={sharedClassName}
           {...props}
         >
-          {children}
+          {injectSlotChildren(children, undefined, closeButton)}
         </DialogPrimitive.Content>
       </DialogPortal>
     );
@@ -171,14 +193,7 @@ export const DialogContent = forwardRef<
         {...props}
       >
         {children}
-        {showCloseButton && (
-          <DialogPrimitive.Close
-            aria-label={t('common.close')}
-            className="absolute top-4 right-4 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-tint hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
-          >
-            <X className="size-4" aria-hidden="true" />
-          </DialogPrimitive.Close>
-        )}
+        {closeButton}
       </DialogPrimitive.Content>
     </DialogPortal>
   );

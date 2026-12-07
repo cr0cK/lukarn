@@ -6,7 +6,6 @@ import {
   forwardRef,
   type HTMLAttributes,
   type ReactElement,
-  useState,
 } from 'react';
 import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
@@ -14,11 +13,13 @@ import {
   delegateEscapeToDescendant,
   getDefaultPortalContainer,
   hasFocusedDescendantOverlay,
+  injectSlotChildren,
   OverlayCloseProvider,
   stopOverlayKeyPropagation,
   useControllableOpen,
   useMergedRef,
   useOverlayClose,
+  useOverlayContentRef,
   useRegisterOverlayEscape,
 } from './overlay-keys';
 
@@ -26,15 +27,26 @@ import {
 export type SheetProps = ComponentPropsWithoutRef<typeof DialogPrimitive.Root>;
 
 /** Root modal drawer controller built on `@radix-ui/react-dialog`. */
-export function Sheet({ open, defaultOpen, onOpenChange, ...props }: SheetProps): ReactElement {
+export function Sheet({
+  open,
+  defaultOpen,
+  onOpenChange,
+  modal = true,
+  ...props
+}: SheetProps): ReactElement {
   const { resolvedOpen, handleOpenChange, close } = useControllableOpen(
     open,
     defaultOpen,
     onOpenChange,
   );
   return (
-    <OverlayCloseProvider value={{ open: resolvedOpen, close }}>
-      <DialogPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
+    <OverlayCloseProvider value={{ open: resolvedOpen, close, isModal: modal }}>
+      <DialogPrimitive.Root
+        open={resolvedOpen}
+        onOpenChange={handleOpenChange}
+        modal={modal}
+        {...props}
+      />
     </OverlayCloseProvider>
   );
 }
@@ -117,8 +129,8 @@ export const SheetContent = forwardRef<
 ): ReactElement {
   const t = useT();
   const overlay = useOverlayClose();
-  const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
-  const mergedRef = useMergedRef(ref, setContentEl);
+  const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
+  const mergedRef = useMergedRef(ref, attachContentRef);
 
   useRegisterOverlayEscape(
     (event) => {
@@ -129,6 +141,7 @@ export const SheetContent = forwardRef<
     },
     undefined,
     contentEl,
+    portalContainer,
   );
 
   const handleOpenAutoFocus = (event: Event): void => {
@@ -154,6 +167,28 @@ export const SheetContent = forwardRef<
     className,
   );
 
+  const dragHandle =
+    side === 'responsive' || side === 'bottom' ? (
+      <div
+        className={cn(
+          'flex justify-center pt-0.5',
+          side === 'responsive' ? 'md:hidden' : undefined,
+        )}
+        aria-hidden="true"
+      >
+        <span className="h-1 w-9 rounded-full bg-border" />
+      </div>
+    ) : null;
+
+  const closeButton = showCloseButton ? (
+    <DialogPrimitive.Close
+      aria-label={t('common.close')}
+      className="absolute top-4 right-4 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-tint hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
+    >
+      <X className="size-4" aria-hidden="true" />
+    </DialogPrimitive.Close>
+  ) : null;
+
   if (asChild) {
     return (
       <SheetPortal container={portalContainer ?? getDefaultPortalContainer()}>
@@ -168,7 +203,7 @@ export const SheetContent = forwardRef<
           className={sharedClassName}
           {...props}
         >
-          {children}
+          {injectSlotChildren(children, dragHandle, closeButton)}
         </DialogPrimitive.Content>
       </SheetPortal>
     );
@@ -186,26 +221,9 @@ export const SheetContent = forwardRef<
         className={sharedClassName}
         {...props}
       >
-        {(side === 'responsive' || side === 'bottom') && (
-          <div
-            className={cn(
-              'flex justify-center pt-0.5',
-              side === 'responsive' ? 'md:hidden' : undefined,
-            )}
-            aria-hidden="true"
-          >
-            <span className="h-1 w-9 rounded-full bg-border" />
-          </div>
-        )}
+        {dragHandle}
         {children}
-        {showCloseButton && (
-          <DialogPrimitive.Close
-            aria-label={t('common.close')}
-            className="absolute top-4 right-4 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-tint hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
-          >
-            <X className="size-4" aria-hidden="true" />
-          </DialogPrimitive.Close>
-        )}
+        {closeButton}
       </DialogPrimitive.Content>
     </SheetPortal>
   );

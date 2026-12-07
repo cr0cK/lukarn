@@ -5,7 +5,6 @@ import {
   forwardRef,
   type HTMLAttributes,
   type ReactElement,
-  useState,
 } from 'react';
 import { cn } from '@/lib/cn';
 import { buttonVariants } from './button';
@@ -18,6 +17,7 @@ import {
   useControllableOpen,
   useMergedRef,
   useOverlayClose,
+  useOverlayContentRef,
   useRegisterOverlayEscape,
 } from './overlay-keys';
 
@@ -37,7 +37,7 @@ export function AlertDialog({
     onOpenChange,
   );
   return (
-    <OverlayCloseProvider value={{ open: resolvedOpen, close }}>
+    <OverlayCloseProvider value={{ open: resolvedOpen, close, isModal: true }}>
       <AlertDialogPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
     </OverlayCloseProvider>
   );
@@ -94,8 +94,8 @@ export const AlertDialogContent = forwardRef<
   ref,
 ): ReactElement {
   const overlay = useOverlayClose();
-  const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
-  const mergedRef = useMergedRef(ref, setContentEl);
+  const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
+  const mergedRef = useMergedRef(ref, attachContentRef);
 
   useRegisterOverlayEscape(
     (event) => {
@@ -106,6 +106,7 @@ export const AlertDialogContent = forwardRef<
     },
     undefined,
     contentEl,
+    portalContainer,
   );
 
   return (

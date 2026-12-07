@@ -4,7 +4,6 @@ import {
   type ComponentRef,
   forwardRef,
   type ReactElement,
-  useState,
 } from 'react';
 import { cn } from '@/lib/cn';
 import {
@@ -15,6 +14,7 @@ import {
   useControllableOpen,
   useMergedRef,
   useOverlayClose,
+  useOverlayContentRef,
   useRegisterOverlayEscape,
 } from './overlay-keys';
 
@@ -72,8 +72,8 @@ export const PopoverContent = forwardRef<
   ref,
 ): ReactElement {
   const overlay = useOverlayClose();
-  const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
-  const mergedRef = useMergedRef(ref, setContentEl);
+  const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
+  const mergedRef = useMergedRef(ref, attachContentRef);
 
   useRegisterOverlayEscape(
     (event) => {
@@ -84,6 +84,7 @@ export const PopoverContent = forwardRef<
     },
     undefined,
     contentEl,
+    portalContainer,
   );
 
   return (

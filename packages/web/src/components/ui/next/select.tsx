@@ -26,6 +26,7 @@ import {
   OverlayCloseProvider,
   useMergedRef,
   useOverlayClose,
+  useOverlayContentRef,
   useRegisterOverlayEscape,
 } from './overlay-keys';
 
@@ -726,8 +727,8 @@ export const SelectContent = forwardRef<
   ref,
 ): ReactElement {
   const overlay = useOverlayClose();
-  const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
-  const mergedRef = useMergedRef(ref, setContentEl);
+  const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
+  const mergedRef = useMergedRef(ref, attachContentRef);
 
   useRegisterOverlayEscape(
     (event) => {
@@ -738,6 +739,7 @@ export const SelectContent = forwardRef<
     },
     undefined,
     contentEl,
+    portalContainer,
   );
 
   return (

@@ -169,8 +169,11 @@ const {
   DialogHeader,
   DialogTitle,
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -1759,7 +1762,7 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     assert.equal(document.querySelector('[data-slot="dropdown-menu-content"]') === null, true);
   });
 
-  it('supports asChild on PopoverContent, DropdownMenuContent, DropdownMenuSubContent, and AlertDialogContent without Slot errors', () => {
+  it('supports asChild on overlay contents, triggers, and menu items without Slot errors or losing close controls', () => {
     render(
       h(
         Providers,
@@ -1781,9 +1784,27 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
               'div',
               null,
               h(
+                DropdownMenuCheckboxItem,
+                { asChild: true, checked: true },
+                h('button', { type: 'button' }, 'Dark item'),
+              ),
+              h(
+                DropdownMenuRadioGroup,
+                { value: 'a' },
+                h(
+                  DropdownMenuRadioItem,
+                  { asChild: true, value: 'a' },
+                  h('button', { type: 'button' }, 'Radio A'),
+                ),
+              ),
+              h(
                 DropdownMenuSub,
                 { open: true },
-                h(DropdownMenuSubTrigger, null, 'More'),
+                h(
+                  DropdownMenuSubTrigger,
+                  { asChild: true },
+                  h('button', { type: 'button' }, 'More'),
+                ),
                 h(DropdownMenuSubContent, { asChild: true }, h('section', null, 'Sub Panel')),
               ),
             ),
@@ -1797,21 +1818,143 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
         h(
           Dialog,
           { open: true },
-          h(DialogContent, { asChild: true }, h('section', null, 'Dialog Panel')),
+          h(
+            DialogContent,
+            { asChild: true },
+            h('section', null, h(DialogTitle, null, 'Slotted Dlg'), 'Dialog Panel'),
+          ),
         ),
         h(
           Sheet,
           { open: true },
-          h(SheetContent, { asChild: true, side: 'right' }, h('section', null, 'Sheet Panel')),
+          h(
+            SheetContent,
+            { asChild: true, side: 'right' },
+            h('section', null, h(SheetTitle, null, 'Slotted Sheet'), 'Sheet Panel'),
+          ),
         ),
       ),
     );
 
     assert.match(document.body.textContent ?? '', /Popover Panel/);
+    assert.match(document.body.textContent ?? '', /Dark item/);
+    assert.match(document.body.textContent ?? '', /Radio A/);
     assert.match(document.body.textContent ?? '', /Sub Panel/);
     assert.match(document.body.textContent ?? '', /Alert Panel/);
     assert.match(document.body.textContent ?? '', /Dialog Panel/);
     assert.match(document.body.textContent ?? '', /Sheet Panel/);
+    assert.ok(
+      document.querySelector('[data-slot="dialog-content"] button[aria-label="Close"]'),
+      'asChild DialogContent with default showCloseButton keeps localized Close control',
+    );
+    assert.ok(
+      document.querySelector('[data-slot="sheet-content"] button[aria-label="Close"]'),
+      'asChild SheetContent with default showCloseButton keeps localized Close control',
+    );
+  });
+
+  it('preserves accessibility visibility across shared portal hosts, multiple popovers, and nested default modals', () => {
+    // 1. Concurrent default-portaled ResponsiveDialog + nested default-portaled Dialog:
+    //    nested Dialog and its focused control stay discoverable by ARIA role queries.
+    render(
+      h(
+        Providers,
+        null,
+        h(ResponsiveDialog, {
+          open: true,
+          title: 'Outer Default',
+          onClose: () => {},
+          children: h(
+            Dialog,
+            { open: true },
+            h(
+              DialogContent,
+              null,
+              h(DialogTitle, null, 'Inner Default'),
+              h('button', { type: 'button' }, 'Inside Nested'),
+            ),
+          ),
+        }),
+      ),
+    );
+    assert.ok(
+      screen.getByRole('button', { name: 'Inside Nested' }),
+      'Nested default-portaled Dialog mounted concurrently must stay exposed to ARIA role queries',
+    );
+
+    // 2. Shared body-level <main> containing a page button AND serving as portalContainer for Popover1 + Popover2:
+    //    background page button stays hidden while modal is open, AND closing Popover1 leaves Popover2 exposed.
+    cleanup();
+    const sharedMain = document.createElement('main');
+    const bgBtn = document.createElement('button');
+    bgBtn.type = 'button';
+    bgBtn.textContent = 'Background Page Action';
+    sharedMain.appendChild(bgBtn);
+    document.body.appendChild(sharedMain);
+
+    function SharedHostHarness(): ReactElement {
+      const [pop1Open, setPop1Open] = useState(true);
+      const [pop2Open, setPop2Open] = useState(true);
+      return h(
+        FragmentHost,
+        null,
+        h(ResponsiveDialog, {
+          open: true,
+          title: 'Modal Host',
+          onClose: () => {},
+          children: h(
+            FragmentHost,
+            null,
+            h(
+              Popover,
+              { open: pop1Open, onOpenChange: setPop1Open },
+              h(PopoverTrigger, null, 'T1'),
+              h(
+                PopoverContent,
+                {
+                  portalContainer: sharedMain,
+                  onInteractOutside: (e) => e.preventDefault(),
+                  onCloseAutoFocus: (e) => e.preventDefault(),
+                },
+                h('button', { type: 'button' }, 'First Popover Btn'),
+              ),
+            ),
+            h(
+              Popover,
+              { open: pop2Open, onOpenChange: setPop2Open },
+              h(PopoverTrigger, null, 'T2'),
+              h(
+                PopoverContent,
+                {
+                  portalContainer: sharedMain,
+                  onInteractOutside: (e) => e.preventDefault(),
+                },
+                h('button', { type: 'button' }, 'Second Popover Btn'),
+              ),
+            ),
+          ),
+        }),
+        h(Button, { id: 'close-pop-1', onClick: () => setPop1Open(false) }, 'Close P1'),
+      );
+    }
+
+    render(h(Providers, null, h(SharedHostHarness)));
+    assert.ok(screen.getByRole('button', { name: 'First Popover Btn' }));
+    assert.ok(screen.getByRole('button', { name: 'Second Popover Btn' }));
+    assert.equal(
+      screen.queryByRole('button', { name: 'Background Page Action' }) === null,
+      true,
+      'Background control inside shared portalContainer must stay aria-hidden while modal is active',
+    );
+
+    const secondBtn = screen.getByRole('button', { name: 'Second Popover Btn' });
+    secondBtn.focus();
+    fireEvent.click(document.querySelector('#close-pop-1')!);
+    assert.ok(
+      screen.getByRole('button', { name: 'Second Popover Btn' }),
+      'Closing first popover in shared host must not hide surviving second popover',
+    );
+    assert.equal(screen.queryByRole('button', { name: 'Background Page Action' }) === null, true);
   });
 
   it('invokes React 19 callback ref cleanup functions on PopoverContent and DialogContent unmount', () => {

@@ -1,7 +1,9 @@
 import {
+  cloneElement,
   createContext,
   createElement,
   type ForwardedRef,
+  isValidElement,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
   type ReactNode,
@@ -48,10 +50,13 @@ interface ActiveOverlayEntry {
   id: symbol;
   parentId: symbol | null;
   contentEl: HTMLElement | null;
+  isModal: boolean;
   onEscape: (event: KeyboardEvent) => void;
 }
 
 const activeOverlays: ActiveOverlayEntry[] = [];
+const managedHiddenEls = new Set<HTMLElement>();
+const managedRevealedEls = new Set<HTMLElement>();
 
 function collectOverlayDescendants(rootId: symbol): ActiveOverlayEntry[] {
   const subtreeIds = new Set<symbol>([rootId]);
@@ -68,11 +73,111 @@ function collectOverlayDescendants(rootId: symbol): ActiveOverlayEntry[] {
   return activeOverlays.filter((item) => item.id !== rootId && subtreeIds.has(item.id));
 }
 
+function syncOverlayAriaVisibility(): void {
+  for (const el of managedHiddenEls) {
+    if (el.isConnected && el.getAttribute('data-uis-hidden') === 'true') {
+      el.removeAttribute('aria-hidden');
+      el.removeAttribute('data-uis-hidden');
+    }
+  }
+  managedHiddenEls.clear();
+
+  for (const el of managedRevealedEls) {
+    if (el.isConnected) {
+      el.removeAttribute('data-uis-revealed');
+      if (el.getAttribute('data-aria-hidden') === 'true') {
+        el.setAttribute('aria-hidden', 'true');
+      }
+    }
+  }
+  managedRevealedEls.clear();
+
+  const topmost = activeOverlays[activeOverlays.length - 1];
+  if (!topmost || typeof document === 'undefined') return;
+
+  const byId = new Map(activeOverlays.map((entry) => [entry.id, entry]));
+  let rootId = topmost.id;
+  let cursor: ActiveOverlayEntry | undefined = topmost;
+  const visited = new Set<symbol>([rootId]);
+  while (cursor?.parentId !== null && cursor?.parentId !== undefined) {
+    if (visited.has(cursor.parentId)) break;
+    const parent = byId.get(cursor.parentId);
+    if (!parent) break;
+    visited.add(parent.id);
+    rootId = parent.id;
+    cursor = parent;
+  }
+
+  const rootEntry = byId.get(rootId);
+  const branchEntries = [...(rootEntry ? [rootEntry] : []), ...collectOverlayDescendants(rootId)];
+
+  let deepestModalIndex = -1;
+  for (let i = 0; i < branchEntries.length; i += 1) {
+    if (branchEntries[i]!.isModal) {
+      deepestModalIndex = i;
+    }
+  }
+  const exposedEntries =
+    deepestModalIndex !== -1 ? branchEntries.slice(deepestModalIndex) : branchEntries;
+
+  const revealedChain = new Set<HTMLElement>();
+  const rootsToHideSiblingsUnder = new Set<HTMLElement>();
+  const leafContentEls = new Set<HTMLElement>();
+
+  for (const entry of exposedEntries) {
+    const target = entry.contentEl;
+    if (!target || !target.isConnected) continue;
+    leafContentEls.add(target);
+
+    let highestHiddenAncestor: HTMLElement | null = null;
+    for (
+      let el: HTMLElement | null = target;
+      el && el !== document.body && el !== document.documentElement;
+      el = el.parentElement
+    ) {
+      revealedChain.add(el);
+      if (
+        el.getAttribute('aria-hidden') === 'true' &&
+        el.getAttribute('data-aria-hidden') === 'true'
+      ) {
+        el.removeAttribute('aria-hidden');
+        el.setAttribute('data-uis-revealed', 'true');
+        managedRevealedEls.add(el);
+        if (el !== target) {
+          highestHiddenAncestor = el;
+        }
+      }
+    }
+    if (highestHiddenAncestor) {
+      rootsToHideSiblingsUnder.add(highestHiddenAncestor);
+    }
+  }
+
+  // Re-hide non-overlay siblings inside revealed shared portal hosts so background
+  // controls inside the host remain inaccessible while the modal is active.
+  for (const host of rootsToHideSiblingsUnder) {
+    for (const el of revealedChain) {
+      if (el !== host && !host.contains(el)) continue;
+      if (leafContentEls.has(el)) continue;
+      for (const child of Array.from(el.children)) {
+        if (!(child instanceof HTMLElement)) continue;
+        if (revealedChain.has(child)) continue;
+        if (child.localName === 'script' || child.localName === 'style') continue;
+        if (child.getAttribute('aria-hidden') === 'true') continue;
+        child.setAttribute('aria-hidden', 'true');
+        child.setAttribute('data-uis-hidden', 'true');
+        managedHiddenEls.add(child);
+      }
+    }
+  }
+}
+
 interface OverlayControlValue {
   open: boolean;
   close: () => void;
   overlayId: symbol;
   parentId: symbol | null;
+  isModal: boolean;
 }
 
 const OverlayParentContext = createContext<symbol | null>(null);
@@ -91,14 +196,15 @@ export function OverlayCloseProvider({
   value,
   children,
 }: {
-  value: { open: boolean; close: () => void };
+  value: { open: boolean; close: () => void; isModal?: boolean };
   children: ReactNode;
 }): ReactElement {
   const parentId = useContext(OverlayParentContext);
   const [overlayId] = useState(() => Symbol('overlay'));
+  const isModal = value.isModal ?? false;
   const contextValue = useMemo<OverlayControlValue>(
-    () => ({ open: value.open, close: value.close, overlayId, parentId }),
-    [value.open, value.close, overlayId, parentId],
+    () => ({ open: value.open, close: value.close, overlayId, parentId, isModal }),
+    [value.open, value.close, overlayId, parentId, isModal],
   );
 
   return createElement(
@@ -106,6 +212,21 @@ export function OverlayCloseProvider({
     { value: contextValue },
     createElement(OverlayParentContext.Provider, { value: overlayId }, children),
   );
+}
+
+/**
+ * Places wrapper chrome inside a caller's `asChild` element so Radix `Slot`
+ * still receives one element while keeping icons, indicators, grips, and close controls.
+ */
+export function injectSlotChildren(
+  children: ReactNode,
+  before?: ReactNode,
+  after?: ReactNode,
+): ReactNode {
+  if (!isValidElement<{ children?: ReactNode }>(children)) {
+    return children;
+  }
+  return cloneElement(children, undefined, before ?? null, children.props.children, after ?? null);
 }
 
 /** Reads the enclosing overlay root's open state, close callback, and tree linkage. */
@@ -122,33 +243,101 @@ export function getDefaultPortalContainer(): HTMLElement | undefined {
   return typeof document !== 'undefined' ? document.body : undefined;
 }
 
-/** Merges an optional forwarded ref with an internal node setter, preserving React 19 ref cleanup. */
+/**
+ * Tracks a portaled overlay node via callback ref while ignoring transient
+ * detach/reattach pairs inside the same React commit so React 19 callback ref
+ * cleanups never trigger re-render loops.
+ */
+export function useOverlayContentRef<T extends HTMLElement = HTMLDivElement>(): [
+  T | null,
+  RefCallback<T>,
+] {
+  const [contentEl, setContentEl] = useState<T | null>(null);
+  const liveElRef = useRef<T | null>(null);
+  const settledElRef = useRef<T | null>(null);
+  const mountedRef = useRef(true);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (liveElRef.current !== settledElRef.current) {
+      settledElRef.current = liveElRef.current;
+      setContentEl(liveElRef.current);
+    }
+  });
+
+  const scheduleDetachCheck = useCallback(() => {
+    queueMicrotask(() => {
+      if (mountedRef.current && liveElRef.current !== settledElRef.current) {
+        settledElRef.current = liveElRef.current;
+        setContentEl(liveElRef.current);
+      }
+    });
+  }, []);
+
+  const attachRef = useCallback<RefCallback<T>>(
+    (node) => {
+      liveElRef.current = node;
+      if (node !== null) {
+        if (settledElRef.current !== node) {
+          settledElRef.current = node;
+          setContentEl(node);
+        }
+        return () => {
+          liveElRef.current = null;
+          scheduleDetachCheck();
+        };
+      }
+      scheduleDetachCheck();
+      return undefined;
+    },
+    [scheduleDetachCheck],
+  );
+
+  return [contentEl, attachRef];
+}
+
+/**
+ * Merges an optional forwarded ref with an internal callback ref, preserving
+ * React 19 ref cleanup functions without calling the forwarded ref with `null`
+ * when a cleanup function was returned.
+ */
 export function useMergedRef<T>(
   forwardedRef: ForwardedRef<T>,
-  onNode: (node: T | null) => void,
+  localRef: RefCallback<T>,
 ): RefCallback<T> {
   const forwardedRefLatest = useRef(forwardedRef);
+  const localRefLatest = useRef(localRef);
   useLayoutEffect(() => {
     forwardedRefLatest.current = forwardedRef;
-  });
-  const onNodeLatest = useRef(onNode);
-  useLayoutEffect(() => {
-    onNodeLatest.current = onNode;
+    localRefLatest.current = localRef;
   });
 
   return useCallback((node: T | null) => {
-    onNodeLatest.current(node);
+    const localCleanup = localRefLatest.current(node);
     const current = forwardedRefLatest.current;
-    let cleanup: (() => void) | void;
+    let forwardedCleanup: (() => void) | void;
     if (typeof current === 'function') {
-      cleanup = current(node);
+      forwardedCleanup = current(node);
     } else if (current) {
       current.current = node;
     }
+    if (node === null) {
+      return undefined;
+    }
     return () => {
-      onNodeLatest.current(null);
-      if (typeof cleanup === 'function') {
-        cleanup();
+      if (typeof localCleanup === 'function') {
+        localCleanup();
+      } else {
+        localRefLatest.current(null);
+      }
+      if (typeof forwardedCleanup === 'function') {
+        forwardedCleanup();
       } else if (typeof current === 'function') {
         current(null);
       } else if (current) {
@@ -202,7 +391,8 @@ export function useRegisterOverlayEscape(
   onEscape: (event: KeyboardEvent) => void,
   enabled?: boolean,
   contentEl?: HTMLElement | null,
-  explicitIdentity?: { id: symbol; parentId: symbol | null },
+  portalContainer?: HTMLElement | null,
+  explicitIdentity?: { id: symbol; parentId: symbol | null; isModal?: boolean },
 ): void {
   const overlay = useOverlayClose();
   const contextParentId = useContext(OverlayParentContext);
@@ -211,9 +401,12 @@ export function useRegisterOverlayEscape(
   const parentId =
     explicitIdentity !== undefined
       ? explicitIdentity.parentId
-      : (overlay?.parentId ?? contextParentId);
-  const isEnabled =
-    (enabled ?? overlay?.open ?? true) && contentEl !== null && contentEl !== undefined;
+      : overlay
+        ? overlay.parentId
+        : contextParentId;
+  const isModal = explicitIdentity?.isModal ?? overlay?.isModal ?? false;
+  const isEnabled = enabled ?? overlay?.open ?? true;
+  const resolvedPortalKey = portalContainer ?? getDefaultPortalContainer() ?? null;
   const onEscapeRef = useRef(onEscape);
   useLayoutEffect(() => {
     onEscapeRef.current = onEscape;
@@ -221,27 +414,12 @@ export function useRegisterOverlayEscape(
 
   useEffect(() => {
     if (!isEnabled || !contentEl) return;
-    // Unhide portal-host ancestors marked by Radix's aria-hidden hideOthers()
-    // so focused elements inside a nested custom-portaled overlay stay reachable.
-    const revealed: HTMLElement[] = [];
-    for (
-      let el = contentEl.parentElement;
-      el && el !== document.body && el !== document.documentElement;
-      el = el.parentElement
-    ) {
-      if (
-        el.getAttribute('aria-hidden') === 'true' &&
-        el.getAttribute('data-aria-hidden') === 'true'
-      ) {
-        el.removeAttribute('aria-hidden');
-        revealed.push(el);
-      }
-    }
 
     const entry: ActiveOverlayEntry = {
       id,
       parentId,
       contentEl,
+      isModal,
       onEscape: (event) => onEscapeRef.current(event),
     };
     const descendants = collectOverlayDescendants(id);
@@ -256,19 +434,16 @@ export function useRegisterOverlayEscape(
     } else {
       activeOverlays.push(entry);
     }
+    syncOverlayAriaVisibility();
 
     return () => {
       const index = activeOverlays.findIndex((item) => item.id === id);
       if (index !== -1) {
         activeOverlays.splice(index, 1);
       }
-      for (const el of revealed) {
-        if (el.isConnected && el.getAttribute('data-aria-hidden') === 'true') {
-          el.setAttribute('aria-hidden', 'true');
-        }
-      }
+      syncOverlayAriaVisibility();
     };
-  }, [id, parentId, isEnabled, contentEl]);
+  }, [id, parentId, isModal, isEnabled, contentEl, resolvedPortalKey]);
 }
 
 /**

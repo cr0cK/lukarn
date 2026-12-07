@@ -17,6 +17,7 @@ import {
   hasFocusedDescendantOverlay,
   OverlayParentProvider,
   stopOverlayKeyPropagation,
+  useOverlayContentRef,
   useOverlayParentId,
   useRegisterOverlayEscape,
   useRestoreOpenerFocus,
@@ -65,7 +66,7 @@ export function ResponsiveDialog({
   const restoreOpenerFocus = useRestoreOpenerFocus(open, openerRef);
   const parentId = useOverlayParentId();
   const [overlayId] = useState(() => Symbol('responsive-dialog'));
-  const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
+  const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
 
   useRegisterOverlayEscape(
     (event) => {
@@ -75,7 +76,8 @@ export function ResponsiveDialog({
     },
     open,
     contentEl,
-    { id: overlayId, parentId },
+    portalContainer,
+    { id: overlayId, parentId, isModal: true },
   );
 
   return (
@@ -88,7 +90,7 @@ export function ResponsiveDialog({
       <DialogPortal container={portalContainer ?? getDefaultPortalContainer()}>
         <DialogOverlay />
         <DialogPrimitive.Content
-          ref={setContentEl}
+          ref={attachContentRef}
           data-slot="responsive-dialog"
           aria-describedby={undefined}
           onOpenAutoFocus={(event) => {

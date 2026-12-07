@@ -6,17 +6,18 @@ import {
   forwardRef,
   type HTMLAttributes,
   type ReactElement,
-  useState,
 } from 'react';
 import { cn } from '@/lib/cn';
 import {
   delegateEscapeToDescendant,
   getDefaultPortalContainer,
+  injectSlotChildren,
   OverlayCloseProvider,
   stopOverlayKeyPropagation,
   useControllableOpen,
   useMergedRef,
   useOverlayClose,
+  useOverlayContentRef,
   useRegisterOverlayEscape,
 } from './overlay-keys';
 
@@ -101,10 +102,17 @@ export interface DropdownMenuSubTriggerProps extends ComponentPropsWithoutRef<
 export const DropdownMenuSubTrigger = forwardRef<
   ComponentRef<typeof DropdownMenuPrimitive.SubTrigger>,
   DropdownMenuSubTriggerProps
->(function DropdownMenuSubTrigger({ className, inset, children, ...props }, ref): ReactElement {
+>(function DropdownMenuSubTrigger(
+  { className, inset, asChild = false, children, ...props },
+  ref,
+): ReactElement {
+  const chevron = (
+    <ChevronRight className="ml-auto size-4 text-muted-foreground" aria-hidden="true" />
+  );
   return (
     <DropdownMenuPrimitive.SubTrigger
       ref={ref}
+      asChild={asChild}
       data-slot="dropdown-menu-sub-trigger"
       className={cn(
         'flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-sm text-popover-foreground outline-none select-none focus:bg-tint focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-tint',
@@ -113,8 +121,14 @@ export const DropdownMenuSubTrigger = forwardRef<
       )}
       {...props}
     >
-      {children}
-      <ChevronRight className="ml-auto size-4 text-muted-foreground" aria-hidden="true" />
+      {asChild ? (
+        injectSlotChildren(children, undefined, chevron)
+      ) : (
+        <>
+          {children}
+          {chevron}
+        </>
+      )}
     </DropdownMenuPrimitive.SubTrigger>
   );
 });
@@ -136,8 +150,8 @@ export const DropdownMenuSubContent = forwardRef<
   ref,
 ): ReactElement {
   const overlay = useOverlayClose();
-  const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
-  const mergedRef = useMergedRef(ref, setContentEl);
+  const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
+  const mergedRef = useMergedRef(ref, attachContentRef);
 
   useRegisterOverlayEscape(
     (event) => {
@@ -148,6 +162,7 @@ export const DropdownMenuSubContent = forwardRef<
     },
     undefined,
     contentEl,
+    portalContainer,
   );
 
   return (
@@ -197,8 +212,8 @@ export const DropdownMenuContent = forwardRef<
   ref,
 ): ReactElement {
   const overlay = useOverlayClose();
-  const [contentEl, setContentEl] = useState<HTMLElement | null>(null);
-  const mergedRef = useMergedRef(ref, setContentEl);
+  const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
+  const mergedRef = useMergedRef(ref, attachContentRef);
 
   useRegisterOverlayEscape(
     (event) => {
@@ -209,6 +224,7 @@ export const DropdownMenuContent = forwardRef<
     },
     undefined,
     contentEl,
+    portalContainer,
   );
 
   return (
@@ -284,11 +300,22 @@ export type DropdownMenuCheckboxItemProps = ComponentPropsWithoutRef<
 export const DropdownMenuCheckboxItem = forwardRef<
   ComponentRef<typeof DropdownMenuPrimitive.CheckboxItem>,
   DropdownMenuCheckboxItemProps
->(function DropdownMenuCheckboxItem({ className, children, checked, ...props }, ref): ReactElement {
+>(function DropdownMenuCheckboxItem(
+  { className, children, checked, asChild = false, ...props },
+  ref,
+): ReactElement {
+  const indicator = (
+    <span className="pointer-events-none absolute left-2.5 flex size-4 items-center justify-center">
+      <DropdownMenuPrimitive.ItemIndicator>
+        <Check className="size-4" aria-hidden="true" />
+      </DropdownMenuPrimitive.ItemIndicator>
+    </span>
+  );
   return (
     <DropdownMenuPrimitive.CheckboxItem
       ref={ref}
       checked={checked}
+      asChild={asChild}
       data-slot="dropdown-menu-checkbox-item"
       className={cn(
         'relative flex cursor-pointer items-center rounded-md py-2 pr-2.5 pl-8 text-sm text-popover-foreground outline-none select-none transition-colors focus:bg-tint focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[disabled]:pointer-events-none data-[disabled]:opacity-50 motion-reduce:transition-none',
@@ -296,12 +323,14 @@ export const DropdownMenuCheckboxItem = forwardRef<
       )}
       {...props}
     >
-      <span className="pointer-events-none absolute left-2.5 flex size-4 items-center justify-center">
-        <DropdownMenuPrimitive.ItemIndicator>
-          <Check className="size-4" aria-hidden="true" />
-        </DropdownMenuPrimitive.ItemIndicator>
-      </span>
-      {children}
+      {asChild ? (
+        injectSlotChildren(children, indicator)
+      ) : (
+        <>
+          {indicator}
+          {children}
+        </>
+      )}
     </DropdownMenuPrimitive.CheckboxItem>
   );
 });
@@ -315,10 +344,21 @@ export type DropdownMenuRadioItemProps = ComponentPropsWithoutRef<
 export const DropdownMenuRadioItem = forwardRef<
   ComponentRef<typeof DropdownMenuPrimitive.RadioItem>,
   DropdownMenuRadioItemProps
->(function DropdownMenuRadioItem({ className, children, ...props }, ref): ReactElement {
+>(function DropdownMenuRadioItem(
+  { className, children, asChild = false, ...props },
+  ref,
+): ReactElement {
+  const indicator = (
+    <span className="pointer-events-none absolute left-2.5 flex size-4 items-center justify-center">
+      <DropdownMenuPrimitive.ItemIndicator>
+        <Circle className="size-2 fill-current" aria-hidden="true" />
+      </DropdownMenuPrimitive.ItemIndicator>
+    </span>
+  );
   return (
     <DropdownMenuPrimitive.RadioItem
       ref={ref}
+      asChild={asChild}
       data-slot="dropdown-menu-radio-item"
       className={cn(
         'relative flex cursor-pointer items-center rounded-md py-2 pr-2.5 pl-8 text-sm text-popover-foreground outline-none select-none transition-colors focus:bg-tint focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[disabled]:pointer-events-none data-[disabled]:opacity-50 motion-reduce:transition-none',
@@ -326,12 +366,14 @@ export const DropdownMenuRadioItem = forwardRef<
       )}
       {...props}
     >
-      <span className="pointer-events-none absolute left-2.5 flex size-4 items-center justify-center">
-        <DropdownMenuPrimitive.ItemIndicator>
-          <Circle className="size-2 fill-current" aria-hidden="true" />
-        </DropdownMenuPrimitive.ItemIndicator>
-      </span>
-      {children}
+      {asChild ? (
+        injectSlotChildren(children, indicator)
+      ) : (
+        <>
+          {indicator}
+          {children}
+        </>
+      )}
     </DropdownMenuPrimitive.RadioItem>
   );
 });
