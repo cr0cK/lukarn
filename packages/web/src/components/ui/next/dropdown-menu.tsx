@@ -10,7 +10,6 @@ import {
 import { cn } from '@/lib/cn';
 import {
   delegateEscapeToDescendant,
-  getDefaultPortalContainer,
   injectSlotChildren,
   isHiddenBehindActiveModal,
   OverlayCloseProvider,
@@ -21,6 +20,7 @@ import {
   useOverlayClose,
   useOverlayContentRef,
   useRegisterOverlayEscape,
+  useStablePortalHost,
 } from './overlay-keys';
 
 /** Props accepted by `DropdownMenu`. */
@@ -160,6 +160,7 @@ export const DropdownMenuSubContent = forwardRef<
   const overlay = useOverlayClose();
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
+  const { host: portalHost, bridge: portalBridge } = useStablePortalHost(portalContainer);
 
   useRegisterOverlayEscape(
     (event) => {
@@ -174,29 +175,32 @@ export const DropdownMenuSubContent = forwardRef<
   );
 
   return (
-    <DropdownMenuPortal container={portalContainer ?? getDefaultPortalContainer()}>
-      <DropdownMenuPrimitive.SubContent
-        ref={mergedRef}
-        data-slot="dropdown-menu-sub-content"
-        onEscapeKeyDown={(event) => {
-          stopOverlayKeyPropagation(event);
-          if (delegateEscapeToDescendant(overlay?.overlayId, event)) {
-            event.preventDefault();
-            return;
-          }
-          onEscapeKeyDown?.(event);
-        }}
-        onKeyDown={(event) => {
-          stopOverlayKeyPropagation(event);
-          onKeyDown?.(event);
-        }}
-        className={cn(
-          'z-50 min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-popover outline-none motion-reduce:transition-none',
-          className,
-        )}
-        {...props}
-      />
-    </DropdownMenuPortal>
+    <>
+      {portalBridge}
+      <DropdownMenuPortal container={portalHost}>
+        <DropdownMenuPrimitive.SubContent
+          ref={mergedRef}
+          data-slot="dropdown-menu-sub-content"
+          onEscapeKeyDown={(event) => {
+            stopOverlayKeyPropagation(event);
+            if (delegateEscapeToDescendant(overlay?.overlayId, event)) {
+              event.preventDefault();
+              return;
+            }
+            onEscapeKeyDown?.(event);
+          }}
+          onKeyDown={(event) => {
+            stopOverlayKeyPropagation(event);
+            onKeyDown?.(event);
+          }}
+          className={cn(
+            'z-50 min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-popover outline-none motion-reduce:transition-none',
+            className,
+          )}
+          {...props}
+        />
+      </DropdownMenuPortal>
+    </>
   );
 });
 
@@ -235,6 +239,10 @@ export const DropdownMenuContent = forwardRef<
   );
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
+  const { host: portalHost, bridge: portalBridge } = useStablePortalHost(
+    portalContainer,
+    !hiddenBehindModal,
+  );
 
   useRegisterOverlayEscape(
     (event) => {
@@ -253,40 +261,43 @@ export const DropdownMenuContent = forwardRef<
   }
 
   return (
-    <DropdownMenuPortal container={portalContainer ?? getDefaultPortalContainer()}>
-      <DropdownMenuPrimitive.Content
-        ref={mergedRef}
-        sideOffset={sideOffset}
-        data-slot="dropdown-menu-content"
-        onCloseAutoFocus={(event) => {
-          if (
-            !overlay?.isModal &&
-            isHiddenBehindActiveModal(overlay?.overlayId, overlay?.ancestorIds)
-          ) {
-            event.preventDefault();
-            return;
-          }
-          onCloseAutoFocus?.(event);
-        }}
-        onEscapeKeyDown={(event) => {
-          stopOverlayKeyPropagation(event);
-          if (delegateEscapeToDescendant(overlay?.overlayId, event)) {
-            event.preventDefault();
-            return;
-          }
-          onEscapeKeyDown?.(event);
-        }}
-        onKeyDown={(event) => {
-          stopOverlayKeyPropagation(event);
-          onKeyDown?.(event);
-        }}
-        className={cn(
-          'z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[12rem] overflow-x-hidden overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-popover outline-none motion-reduce:transition-none',
-          className,
-        )}
-        {...props}
-      />
-    </DropdownMenuPortal>
+    <>
+      {portalBridge}
+      <DropdownMenuPortal container={portalHost}>
+        <DropdownMenuPrimitive.Content
+          ref={mergedRef}
+          sideOffset={sideOffset}
+          data-slot="dropdown-menu-content"
+          onCloseAutoFocus={(event) => {
+            if (
+              !overlay?.isModal &&
+              isHiddenBehindActiveModal(overlay?.overlayId, overlay?.ancestorIds)
+            ) {
+              event.preventDefault();
+              return;
+            }
+            onCloseAutoFocus?.(event);
+          }}
+          onEscapeKeyDown={(event) => {
+            stopOverlayKeyPropagation(event);
+            if (delegateEscapeToDescendant(overlay?.overlayId, event)) {
+              event.preventDefault();
+              return;
+            }
+            onEscapeKeyDown?.(event);
+          }}
+          onKeyDown={(event) => {
+            stopOverlayKeyPropagation(event);
+            onKeyDown?.(event);
+          }}
+          className={cn(
+            'z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[12rem] overflow-x-hidden overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-popover outline-none motion-reduce:transition-none',
+            className,
+          )}
+          {...props}
+        />
+      </DropdownMenuPortal>
+    </>
   );
 });
 

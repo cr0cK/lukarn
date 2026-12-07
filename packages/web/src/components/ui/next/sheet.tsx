@@ -11,7 +11,7 @@ import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
 import {
   delegateEscapeToDescendant,
-  getDefaultPortalContainer,
+  hasDescendantOverlay,
   hasFocusedDescendantOverlay,
   injectSlotChildren,
   OverlayAriaSync,
@@ -22,6 +22,7 @@ import {
   useOverlayClose,
   useOverlayContentRef,
   useRegisterOverlayEscape,
+  useStablePortalHost,
   useWaitForParentOverlay,
 } from './overlay-keys';
 
@@ -134,6 +135,10 @@ export const SheetContent = forwardRef<
   const parentOverlayReady = useWaitForParentOverlay(overlay?.parentId);
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
+  const { host: portalHost, bridge: portalBridge } = useStablePortalHost(
+    portalContainer,
+    parentOverlayReady,
+  );
 
   useRegisterOverlayEscape(
     (event) => {
@@ -152,7 +157,10 @@ export const SheetContent = forwardRef<
   }
 
   const handleOpenAutoFocus = (event: Event): void => {
-    if (hasFocusedDescendantOverlay(overlay?.overlayId)) {
+    if (
+      hasDescendantOverlay(overlay?.overlayId) ||
+      hasFocusedDescendantOverlay(overlay?.overlayId)
+    ) {
       event.preventDefault();
       return;
     }
@@ -198,11 +206,41 @@ export const SheetContent = forwardRef<
 
   if (asChild) {
     return (
-      <SheetPortal container={portalContainer ?? getDefaultPortalContainer()}>
+      <>
+        {portalBridge}
+        <SheetPortal container={portalHost}>
+          <SheetOverlay />
+          <DialogPrimitive.Content
+            ref={mergedRef}
+            asChild
+            data-slot="sheet-content"
+            aria-describedby={ariaDescribedby}
+            onOpenAutoFocus={handleOpenAutoFocus}
+            onEscapeKeyDown={handleEscape}
+            className={sharedClassName}
+            {...props}
+          >
+            {injectSlotChildren(
+              children,
+              dragHandle,
+              <>
+                <OverlayAriaSync />
+                {closeButton}
+              </>,
+            )}
+          </DialogPrimitive.Content>
+        </SheetPortal>
+      </>
+    );
+  }
+
+  return (
+    <>
+      {portalBridge}
+      <SheetPortal container={portalHost}>
         <SheetOverlay />
         <DialogPrimitive.Content
           ref={mergedRef}
-          asChild
           data-slot="sheet-content"
           aria-describedby={ariaDescribedby}
           onOpenAutoFocus={handleOpenAutoFocus}
@@ -210,37 +248,13 @@ export const SheetContent = forwardRef<
           className={sharedClassName}
           {...props}
         >
-          {injectSlotChildren(
-            children,
-            dragHandle,
-            <>
-              <OverlayAriaSync />
-              {closeButton}
-            </>,
-          )}
+          <OverlayAriaSync />
+          {dragHandle}
+          {children}
+          {closeButton}
         </DialogPrimitive.Content>
       </SheetPortal>
-    );
-  }
-
-  return (
-    <SheetPortal container={portalContainer ?? getDefaultPortalContainer()}>
-      <SheetOverlay />
-      <DialogPrimitive.Content
-        ref={mergedRef}
-        data-slot="sheet-content"
-        aria-describedby={ariaDescribedby}
-        onOpenAutoFocus={handleOpenAutoFocus}
-        onEscapeKeyDown={handleEscape}
-        className={sharedClassName}
-        {...props}
-      >
-        <OverlayAriaSync />
-        {dragHandle}
-        {children}
-        {closeButton}
-      </DialogPrimitive.Content>
-    </SheetPortal>
+    </>
   );
 });
 

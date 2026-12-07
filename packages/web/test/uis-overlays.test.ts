@@ -5,7 +5,14 @@ import { afterEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { JSDOM } from 'jsdom';
-import { createElement as h, createRef, type ReactElement, type ReactNode, useState } from 'react';
+import {
+  createElement as h,
+  createRef,
+  Fragment,
+  type ReactElement,
+  type ReactNode,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { MemoryRouter } from 'react-router-dom';
 
@@ -2197,7 +2204,9 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     assert.deepEqual(log, ['A-mount', 'A-cleanup', 'B-mount']);
     assert.equal(attachedA.length, 1);
     assert.equal(attachedB.length, 1);
-    assert.ok(attachedA[0] !== attachedB[0]);
+    assert.ok(attachedA[0] === attachedB[0]);
+    assert.equal(hostA.contains(attachedB[0]!), false);
+    assert.equal(hostB.contains(attachedB[0]!), true);
 
     view.unmount();
     assert.deepEqual(log, ['A-mount', 'A-cleanup', 'B-mount', 'B-cleanup']);
@@ -3065,6 +3074,231 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       true,
       'Interactive role="button" wrapping a status must stay masked during open modal',
     );
+
+    // Background contenteditable editor with aria-live must stay masked while modal is open.
+    const liveTextbox = document.createElement('div');
+    liveTextbox.setAttribute('contenteditable', 'true');
+    liveTextbox.setAttribute('role', 'textbox');
+    liveTextbox.setAttribute('aria-live', 'polite');
+    liveTextbox.setAttribute('aria-label', 'Live Caption Editor');
+    document.body.appendChild(liveTextbox);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(
+      screen.queryByRole('textbox', { name: 'Live Caption Editor' }) === null,
+      true,
+      'Contenteditable role="textbox" with aria-live must stay masked during open modal',
+    );
+    liveTextbox.remove();
+
+    // App-owned aria-hidden wrapper stays hidden even if a live region is appended while modal is open.
+    cleanup();
+    const appHiddenWrapper = document.createElement('aside');
+    appHiddenWrapper.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(appHiddenWrapper);
+    const sharedPortal = document.createElement('div');
+    document.body.appendChild(sharedPortal);
+
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: sharedPortal },
+            h(DialogTitle, null, 'Shared Host Modal'),
+            h(Button, null, 'Modal Action'),
+          ),
+        ),
+      ),
+    );
+    const hiddenStatus = document.createElement('span');
+    hiddenStatus.setAttribute('role', 'status');
+    hiddenStatus.textContent = 'Should stay hidden';
+    appHiddenWrapper.appendChild(hiddenStatus);
+
+    const sharedLiveStatus = document.createElement('span');
+    sharedLiveStatus.setAttribute('role', 'status');
+    sharedLiveStatus.textContent = 'Shared portal ready';
+    sharedPortal.appendChild(sharedLiveStatus);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    assert.equal(appHiddenWrapper.getAttribute('aria-hidden'), 'true');
+    assert.equal(
+      screen.queryByRole('status', { name: /Should stay hidden/ }) === null,
+      true,
+      'App-owned aria-hidden wrapper must not be revealed by appending a live region',
+    );
+    assert.ok(
+      screen.getAllByRole('status').some((el) => el.textContent?.includes('Shared portal ready')),
+      'Late live region inside a shared portal host must remain exposed',
+    );
+    cleanup();
+    appHiddenWrapper.remove();
+    sharedPortal.remove();
+
+    // ResponsiveDialog inside PopoverContent survives portalContainer swap, and disabled last focus falls back.
+    mediaController.setPhone(false);
+    const insideDesktop = document.createElement('div');
+    const insidePhone = document.createElement('div');
+    const outsideFocusTrap = document.createElement('button');
+    outsideFocusTrap.type = 'button';
+    outsideFocusTrap.textContent = 'Outside Trap';
+    document.body.append(insideDesktop, insidePhone, outsideFocusTrap);
+
+    function NestedInContentHarness(): ReactElement {
+      const isPhone = useMediaQuery(PHONE_QUERY);
+      return h(
+        Providers,
+        null,
+        h(
+          Popover,
+          { open: true, modal: false },
+          h(PopoverTrigger, null, 'Inside parent'),
+          h(
+            PopoverContent,
+            { portalContainer: isPhone ? insidePhone : insideDesktop },
+            h(ResponsiveDialog, {
+              open: true,
+              onClose: () => {},
+              title: 'Dialog Inside Content',
+              children: h(
+                Fragment,
+                null,
+                h(Input, { 'aria-label': 'Nested Draft', defaultValue: 'Start' }),
+                h(Button, null, 'Fallback Action'),
+              ),
+            }),
+          ),
+        ),
+      );
+    }
+    render(h(NestedInContentHarness));
+    const nestedDraftBefore = screen.getByRole<HTMLInputElement>('textbox', {
+      name: 'Nested Draft',
+    });
+    nestedDraftBefore.value = 'Edited inside popover';
+    nestedDraftBefore.focus();
+    act(() => {
+      mediaController.setPhone(true);
+    });
+    const nestedDraftAfter = screen.getByRole<HTMLInputElement>('textbox', {
+      name: 'Nested Draft',
+    });
+    assert.ok(nestedDraftBefore === nestedDraftAfter);
+    assert.equal(nestedDraftAfter.value, 'Edited inside popover');
+
+    nestedDraftAfter.disabled = true;
+    outsideFocusTrap.focus();
+    assert.ok(
+      document.activeElement?.textContent?.includes('Fallback Action') ||
+        document.activeElement?.closest('[data-slot="responsive-dialog"]') !== null,
+      'Focus trap must fall back to another enabled control when last focused control becomes disabled',
+    );
+    cleanup();
+    insideDesktop.remove();
+    insidePhone.remove();
+    outsideFocusTrap.remove();
+
+    // Modal DropdownMenu swapping portalContainer preserves child ResponsiveDialog draft & focus after effects flush.
+    mediaController.setPhone(false);
+    const menuDesktop = document.createElement('div');
+    const menuPhone = document.createElement('div');
+    const outsideMenuTrap = document.createElement('button');
+    outsideMenuTrap.type = 'button';
+    outsideMenuTrap.textContent = 'Outside Menu Trap';
+    document.body.append(menuDesktop, menuPhone, outsideMenuTrap);
+
+    function ModalMenuSwapHarness(): ReactElement {
+      const isPhone = useMediaQuery(PHONE_QUERY);
+      return h(
+        Providers,
+        null,
+        h(
+          DropdownMenu,
+          { open: true },
+          h(DropdownMenuTrigger, null, 'Menu trigger'),
+          h(
+            DropdownMenuContent,
+            { portalContainer: isPhone ? menuPhone : menuDesktop },
+            h(DropdownMenuItem, null, 'Parent Item'),
+          ),
+          h(ResponsiveDialog, {
+            open: true,
+            onClose: () => {},
+            title: 'Menu Child Dialog',
+            children: h(Input, { 'aria-label': 'Menu Child Draft', defaultValue: 'Init' }),
+          }),
+        ),
+      );
+    }
+    render(h(ModalMenuSwapHarness));
+    const menuDraftBefore = screen.getByRole<HTMLInputElement>('textbox', {
+      name: 'Menu Child Draft',
+    });
+    menuDraftBefore.value = 'Kept across menu swap';
+    menuDraftBefore.focus();
+    await act(async () => {
+      mediaController.setPhone(true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const menuDraftAfter = screen.getByRole<HTMLInputElement>('textbox', {
+      name: 'Menu Child Draft',
+    });
+    assert.ok(menuDraftBefore === menuDraftAfter);
+    assert.equal(menuDraftAfter.value, 'Kept across menu swap');
+    assert.ok(
+      document.activeElement?.closest('[data-slot="responsive-dialog"]') !== null,
+      'Modal parent menu swap must not steal settled focus from child dialog',
+    );
+    outsideMenuTrap.focus();
+    assert.ok(
+      document.activeElement?.closest('[data-slot="responsive-dialog"]') !== null,
+      'Focus leaving to background must return to child dialog rather than parent menu',
+    );
+    cleanup();
+    menuDesktop.remove();
+    menuPhone.remove();
+    outsideMenuTrap.remove();
+
+    // Same-tick removeAttribute + setAttribute('aria-hidden', 'true') before dialog close preserves 'true'.
+    const rehiddenSection = document.createElement('section');
+    rehiddenSection.textContent = 'Background Section';
+    document.body.appendChild(rehiddenSection);
+
+    function SameTickRehideHarness({ open }: { open: boolean }): ReactElement {
+      return h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open },
+          h(DialogContent, null, h(DialogTitle, null, 'Same Tick Test'), h(Button, null, 'Close')),
+        ),
+      );
+    }
+    const rehideView = render(h(SameTickRehideHarness, { open: true }));
+    await act(async () => {
+      rehiddenSection.removeAttribute('aria-hidden');
+      rehiddenSection.setAttribute('aria-hidden', 'true');
+      rehideView.rerender(h(SameTickRehideHarness, { open: false }));
+      await Promise.resolve();
+    });
+    assert.equal(
+      rehiddenSection.getAttribute('aria-hidden'),
+      'true',
+      'App removeAttribute + setAttribute("aria-hidden", "true") in same tick must persist after close',
+    );
+    cleanup();
+    rehiddenSection.remove();
   });
 });
 

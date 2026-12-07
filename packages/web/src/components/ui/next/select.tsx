@@ -22,12 +22,12 @@ import {
 import { createPortal, flushSync } from 'react-dom';
 import { cn } from '@/lib/cn';
 import {
-  getDefaultPortalContainer,
   OverlayCloseProvider,
   useMergedRef,
   useOverlayClose,
   useOverlayContentRef,
   useRegisterOverlayEscape,
+  useStablePortalHost,
 } from './overlay-keys';
 
 interface RegisteredOptionEntry {
@@ -731,6 +731,7 @@ export const SelectContent = forwardRef<
   const overlay = useOverlayClose();
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
+  const { host: portalHost, bridge: portalBridge } = useStablePortalHost(portalContainer);
 
   useRegisterOverlayEscape(
     (event) => {
@@ -745,30 +746,33 @@ export const SelectContent = forwardRef<
   );
 
   return (
-    <SelectPrimitive.Portal container={portalContainer ?? getDefaultPortalContainer()}>
-      <SelectPrimitive.Content
-        ref={mergedRef}
-        data-slot="select-content"
-        position={position}
-        sideOffset={4}
-        className={cn(
-          'relative z-50 max-h-[var(--radix-select-content-available-height)] min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-popover',
-          className,
-        )}
-        {...props}
-      >
-        <SelectScrollUpButton />
-        <SelectPrimitive.Viewport
+    <>
+      {portalBridge}
+      <SelectPrimitive.Portal container={portalHost}>
+        <SelectPrimitive.Content
+          ref={mergedRef}
+          data-slot="select-content"
+          position={position}
+          sideOffset={4}
           className={cn(
-            'p-1',
-            position === 'popper' && 'w-full min-w-[var(--radix-select-trigger-width)]',
+            'relative z-50 max-h-[var(--radix-select-content-available-height)] min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-popover',
+            className,
           )}
+          {...props}
         >
-          {children}
-        </SelectPrimitive.Viewport>
-        <SelectScrollDownButton />
-      </SelectPrimitive.Content>
-    </SelectPrimitive.Portal>
+          <SelectScrollUpButton />
+          <SelectPrimitive.Viewport
+            className={cn(
+              'p-1',
+              position === 'popper' && 'w-full min-w-[var(--radix-select-trigger-width)]',
+            )}
+          >
+            {children}
+          </SelectPrimitive.Viewport>
+          <SelectScrollDownButton />
+        </SelectPrimitive.Content>
+      </SelectPrimitive.Portal>
+    </>
   );
 });
 

@@ -78,6 +78,16 @@ function getLastFocusTrapModal(): ActiveOverlayEntry | undefined {
   return undefined;
 }
 
+const FOCUSABLE_IN_MODAL_SELECTOR = [
+  'button:not([disabled])',
+  '[href]',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+  '[contenteditable]:not([contenteditable="false"])',
+].join(', ');
+
 function syncModalFocusTrap(): void {
   if (typeof document === 'undefined' || restoringModalFocus) return;
   const activeModal = getLastFocusTrapModal();
@@ -103,14 +113,28 @@ function syncModalFocusTrap(): void {
         isInsideScope(lastModalFocusTarget)
       ) {
         lastModalFocusTarget.focus();
-        return;
+        if (isInsideScope(document.activeElement)) {
+          return;
+        }
       }
-      const container = activeModal.contentEl;
-      if (!container || !container.isConnected) return;
-      const candidate = container.querySelector<HTMLElement>(
-        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      );
-      (candidate ?? container).focus();
+      for (let i = focusScopeEntries.length - 1; i >= 0; i -= 1) {
+        const container = focusScopeEntries[i]!.contentEl;
+        if (!container || !container.isConnected) continue;
+        const candidates = container.querySelectorAll<HTMLElement>(FOCUSABLE_IN_MODAL_SELECTOR);
+        for (const candidate of candidates) {
+          if (candidate.getAttribute('aria-disabled') === 'true') continue;
+          candidate.focus();
+          if (isInsideScope(document.activeElement)) {
+            lastModalFocusTarget =
+              document.activeElement instanceof HTMLElement ? document.activeElement : candidate;
+            return;
+          }
+        }
+        container.focus();
+        if (isInsideScope(document.activeElement)) {
+          return;
+        }
+      }
     } finally {
       restoringModalFocus = false;
     }
@@ -173,8 +197,34 @@ function getLastActiveModal(): { id: symbol; ancestorIds: readonly symbol[] } | 
 }
 
 const LIVE_REGION_SELECTOR = '[aria-live], [role="status"], [role="alert"]';
-const INTERACTIVE_CONTROL_SELECTOR =
-  'button, a, input, select, textarea, [tabindex], [role="button"], [role="link"]';
+const INTERACTIVE_CONTROL_SELECTOR = [
+  'button',
+  'a',
+  'input',
+  'select',
+  'textarea',
+  'summary',
+  '[tabindex]',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[role="button"]',
+  '[role="link"]',
+  '[role="textbox"]',
+  '[role="searchbox"]',
+  '[role="combobox"]',
+  '[role="listbox"]',
+  '[role="option"]',
+  '[role="checkbox"]',
+  '[role="radio"]',
+  '[role="switch"]',
+  '[role="slider"]',
+  '[role="spinbutton"]',
+  '[role="menuitem"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
+  '[role="tab"]',
+  '[role="treeitem"]',
+  '[role="gridcell"]',
+].join(', ');
 
 function isLiveRegionEl(el: Element): boolean {
   return (
@@ -188,11 +238,35 @@ function hasLiveRegionDescendant(el: Element): boolean {
   return isLiveRegionEl(el) || el.querySelector(LIVE_REGION_SELECTOR) !== null;
 }
 
+function isInteractiveControl(el: Element): boolean {
+  return el.matches(INTERACTIVE_CONTROL_SELECTOR);
+}
+
 function isInteractiveControlSubtree(el: Element): boolean {
-  return (
-    el.matches(INTERACTIVE_CONTROL_SELECTOR) ||
-    el.querySelector(INTERACTIVE_CONTROL_SELECTOR) !== null
-  );
+  return isInteractiveControl(el) || el.querySelector(INTERACTIVE_CONTROL_SELECTOR) !== null;
+}
+
+function recordAppOwnedAriaHidden(el: Element): void {
+  if (
+    !managedHiddenEls.has(el) &&
+    !managedRevealedEls.has(el) &&
+    el.getAttribute('aria-hidden') === 'true' &&
+    el.getAttribute('data-uis-hidden') !== 'true' &&
+    el.getAttribute('data-aria-hidden') !== 'true'
+  ) {
+    appOwnedAriaHiddenEls.add(el);
+  }
+}
+
+function snapshotAppOwnedAriaHidden(): void {
+  if (typeof document === 'undefined' || !document.body) return;
+  for (const el of document.body.querySelectorAll(
+    '[aria-hidden="true"]:not([data-uis-hidden]):not([data-aria-hidden])',
+  )) {
+    if (!managedRevealedEls.has(el)) {
+      appOwnedAriaHiddenEls.add(el);
+    }
+  }
 }
 
 function maskElement(el: Element): void {
@@ -212,19 +286,49 @@ function maskNonLiveDescendants(
   for (const child of Array.from(el.children)) {
     if (revealedChain.has(child)) continue;
     if (child.localName === 'script' || child.localName === 'style') continue;
-    if (child.matches(INTERACTIVE_CONTROL_SELECTOR)) {
+    recordAppOwnedAriaHidden(child);
+    if (isInteractiveControl(child)) {
       maskElement(child);
       continue;
     }
     const childIsLive = isLiveRegionEl(child);
     const childHasLive = childIsLive || child.querySelector(LIVE_REGION_SELECTOR) !== null;
     if (childHasLive) {
+      if (
+        !appOwnedAriaHiddenEls.has(child) &&
+        child.getAttribute('aria-hidden') === 'true' &&
+        child.getAttribute('data-aria-hidden') === 'true'
+      ) {
+        child.removeAttribute('aria-hidden');
+        child.setAttribute('data-uis-revealed', 'true');
+        managedRevealedEls.add(child);
+      }
       maskNonLiveDescendants(child, insideLiveRegion || childIsLive, revealedChain);
     } else if (insideLiveRegion && isInteractiveControlSubtree(child)) {
       maskNonLiveDescendants(child, true, revealedChain);
     } else if (!insideLiveRegion || isInteractiveControlSubtree(child)) {
       maskElement(child);
     }
+  }
+}
+
+function maskBackgroundSubtree(el: Element, revealedChain: Set<Element>): void {
+  if (revealedChain.has(el)) return;
+  if (el.localName === 'script' || el.localName === 'style') return;
+  recordAppOwnedAriaHidden(el);
+  if (!isInteractiveControl(el) && hasLiveRegionDescendant(el)) {
+    if (
+      !appOwnedAriaHiddenEls.has(el) &&
+      el.getAttribute('aria-hidden') === 'true' &&
+      el.getAttribute('data-aria-hidden') === 'true'
+    ) {
+      el.removeAttribute('aria-hidden');
+      el.setAttribute('data-uis-revealed', 'true');
+      managedRevealedEls.add(el);
+    }
+    maskNonLiveDescendants(el, isLiveRegionEl(el), revealedChain);
+  } else {
+    maskElement(el);
   }
 }
 
@@ -243,7 +347,8 @@ function releaseExternalAriaHidden(mutations: MutationRecord[]): boolean {
         attr === 'aria-hidden' ||
         attr === 'role' ||
         attr === 'tabindex' ||
-        attr === 'aria-live'
+        attr === 'aria-live' ||
+        attr === 'contenteditable'
       ) {
         changed = true;
       }
@@ -271,13 +376,20 @@ function releaseExternalAriaHidden(mutations: MutationRecord[]): boolean {
     for (let i = 0; i < ariaRecords.length; i += 1) {
       const rec = ariaRecords[i]!;
       const nextAria = i + 1 < ariaRecords.length ? ariaRecords[i + 1]!.oldValue : liveAria;
-      if ((rec.oldValue === 'true' || rec.oldValue === 'false') && nextAria === 'true') {
-        appOwned = true;
+      const recIdx = list.indexOf(rec);
+      const nextAll = list[recIdx + 1];
+      if (nextAria === 'true') {
+        const isRadixHidePair =
+          rec.oldValue === null &&
+          nextAll?.attributeName === 'data-aria-hidden' &&
+          nextAll.oldValue === null &&
+          liveDataAria === 'true';
+        if (!isRadixHidePair) {
+          appOwned = true;
+        }
       } else if (nextAria === 'false') {
         appOwned = false;
       } else if (rec.oldValue === 'true' && nextAria === null) {
-        const recIdx = list.indexOf(rec);
-        const nextAll = list[recIdx + 1];
         const isRadixCleanupPair =
           nextAll?.attributeName === 'data-aria-hidden' &&
           nextAll.oldValue === 'true' &&
@@ -465,12 +577,7 @@ function syncOverlayAriaVisibility(): void {
       if (el !== host && !host.contains(el)) continue;
       if (leafContentEls.has(el)) continue;
       for (const child of Array.from(el.children)) {
-        if (revealedChain.has(child)) continue;
-        if (child.localName === 'script' || child.localName === 'style') continue;
-        if (child.getAttribute('aria-hidden') === 'true') continue;
-        child.setAttribute('aria-hidden', 'true');
-        child.setAttribute('data-uis-hidden', 'true');
-        managedHiddenEls.add(child);
+        maskBackgroundSubtree(child, revealedChain);
       }
     }
     const ObserverCtor =
@@ -485,7 +592,14 @@ function syncOverlayAriaVisibility(): void {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['aria-hidden', 'data-aria-hidden'],
+        attributeFilter: [
+          'aria-hidden',
+          'data-aria-hidden',
+          'role',
+          'tabindex',
+          'aria-live',
+          'contenteditable',
+        ],
         attributeOldValue: true,
       });
       managedHostObservers.push(observer);
@@ -507,24 +621,19 @@ function syncOverlayAriaVisibility(): void {
     for (const child of Array.from(document.body.children)) {
       if (revealedChain.has(child)) continue;
       if (child.localName === 'script' || child.localName === 'style') continue;
-      if (!child.matches(INTERACTIVE_CONTROL_SELECTOR) && hasLiveRegionDescendant(child)) {
-        if (
-          child.getAttribute('aria-hidden') === 'true' &&
-          child.getAttribute('data-aria-hidden') === 'true'
-        ) {
-          child.removeAttribute('aria-hidden');
-          child.setAttribute('data-uis-revealed', 'true');
-          managedRevealedEls.add(child);
-        }
-        maskNonLiveDescendants(child, isLiveRegionEl(child), revealedChain);
-      } else {
-        maskElement(child);
-      }
+      maskBackgroundSubtree(child, revealedChain);
       bodyChildObserver?.observe(child, {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['aria-hidden', 'data-aria-hidden', 'role', 'tabindex', 'aria-live'],
+        attributeFilter: [
+          'aria-hidden',
+          'data-aria-hidden',
+          'role',
+          'tabindex',
+          'aria-live',
+          'contenteditable',
+        ],
         attributeOldValue: true,
       });
     }
@@ -611,6 +720,9 @@ export function OverlayCloseProvider({
 
   useLayoutEffect(() => {
     if (!value.open || !isModal) return;
+    if (!getLastModalOverlay()) {
+      snapshotAppOwnedAriaHidden();
+    }
     const entry = { id: overlayId, ancestorIds };
     // Insert ancestor modals below any already-mounted descendant modals so
     // the deepest active modal stays topmost regardless of commit order.
@@ -667,6 +779,68 @@ export function useOverlayClose(): OverlayControlValue | null {
  */
 export function getDefaultPortalContainer(): HTMLElement | undefined {
   return typeof document !== 'undefined' ? document.body : undefined;
+}
+
+function PortalHostBridge({
+  host,
+  target,
+  active,
+}: {
+  host: HTMLDivElement | null;
+  target: HTMLElement | undefined;
+  active: boolean;
+}): null {
+  useLayoutEffect(() => {
+    if (!host || !target || !active) {
+      host?.remove();
+      return;
+    }
+    const activeEl = host.ownerDocument.activeElement;
+    const preserveFocus =
+      activeEl instanceof HTMLElement && host.contains(activeEl) ? activeEl : null;
+    if (host.parentElement !== target) {
+      target.appendChild(host);
+    }
+    if (preserveFocus && host.ownerDocument.activeElement !== preserveFocus) {
+      preserveFocus.focus({ preventScroll: true });
+    }
+  }, [host, target, active]);
+
+  useLayoutEffect(() => {
+    return () => {
+      host?.remove();
+    };
+  }, [host]);
+
+  return null;
+}
+
+/**
+ * Provides a persistent portal host attached inside `targetContainer` (or
+ * `document.body`) so changing `portalContainer` reparents the DOM host without
+ * remounting portaled children, inputs, or nested overlays.
+ */
+export function useStablePortalHost(
+  targetContainer?: HTMLElement | null,
+  active = true,
+): {
+  host: HTMLElement | undefined;
+  bridge: ReactElement | null;
+} {
+  const resolvedTarget = targetContainer ?? getDefaultPortalContainer();
+  const [host] = useState<HTMLDivElement | null>(() => {
+    if (typeof document === 'undefined') return null;
+    const el = document.createElement('div');
+    el.setAttribute('data-uis-portal-host', 'true');
+    el.style.display = 'contents';
+    return el;
+  });
+
+  const bridge = host
+    ? createElement(PortalHostBridge, { host, target: resolvedTarget, active })
+    : null;
+
+  return { host: host ?? resolvedTarget, bridge };
 }
 
 /**
@@ -737,34 +911,76 @@ export function useMergedRef<T>(
   forwardedRef: ForwardedRef<T>,
   localRef: RefCallback<T>,
 ): RefCallback<T> {
+  const localRefRef = useRef(localRef);
+  localRefRef.current = localRef;
+
+  const latestForwardedRef = useRef<ForwardedRef<T>>(forwardedRef);
+  latestForwardedRef.current = forwardedRef;
+
+  const attachedForwardedRef = useRef<ForwardedRef<T>>(null);
+  const activeNodeRef = useRef<T | null>(null);
+  const localCleanupRef = useRef<(() => void) | void>(undefined);
+  const forwardedCleanupRef = useRef<(() => void) | void>(undefined);
+
+  const detachForwarded = useCallback((prevRef: ForwardedRef<T>) => {
+    const cleanup = forwardedCleanupRef.current;
+    forwardedCleanupRef.current = undefined;
+    if (typeof cleanup === 'function') {
+      cleanup();
+    } else if (typeof prevRef === 'function') {
+      prevRef(null);
+    } else if (prevRef) {
+      prevRef.current = null;
+    }
+  }, []);
+
+  const attachForwarded = useCallback((nextRef: ForwardedRef<T>, node: T) => {
+    attachedForwardedRef.current = nextRef;
+    if (typeof nextRef === 'function') {
+      forwardedCleanupRef.current = nextRef(node);
+    } else if (nextRef) {
+      nextRef.current = node;
+      forwardedCleanupRef.current = undefined;
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    const node = activeNodeRef.current;
+    if (node !== null && attachedForwardedRef.current !== forwardedRef) {
+      detachForwarded(attachedForwardedRef.current);
+      attachForwarded(forwardedRef, node);
+    }
+  }, [forwardedRef, attachForwarded, detachForwarded]);
+
   return useCallback(
     (node: T | null) => {
-      const localCleanup = localRef(node);
-      let forwardedCleanup: (() => void) | void;
-      if (typeof forwardedRef === 'function') {
-        forwardedCleanup = forwardedRef(node);
-      } else if (forwardedRef) {
-        forwardedRef.current = node;
-      }
       if (node === null) {
+        activeNodeRef.current = null;
+        localCleanupRef.current = undefined;
+        const prevAttached = attachedForwardedRef.current;
+        attachedForwardedRef.current = null;
+        localRefRef.current(null);
+        detachForwarded(prevAttached);
         return undefined;
       }
+      activeNodeRef.current = node;
+      localCleanupRef.current = localRefRef.current(node);
+      attachForwarded(latestForwardedRef.current, node);
       return () => {
+        activeNodeRef.current = null;
+        const localCleanup = localCleanupRef.current;
+        localCleanupRef.current = undefined;
         if (typeof localCleanup === 'function') {
           localCleanup();
         } else {
-          localRef(null);
+          localRefRef.current(null);
         }
-        if (typeof forwardedCleanup === 'function') {
-          forwardedCleanup();
-        } else if (typeof forwardedRef === 'function') {
-          forwardedRef(null);
-        } else if (forwardedRef) {
-          forwardedRef.current = null;
-        }
+        const prevAttached = attachedForwardedRef.current;
+        attachedForwardedRef.current = null;
+        detachForwarded(prevAttached);
       };
     },
-    [forwardedRef, localRef],
+    [attachForwarded, detachForwarded],
   );
 }
 
@@ -842,6 +1058,10 @@ export function useRegisterOverlayEscape(
   useLayoutEffect(() => {
     if (!isEnabled || !contentEl) return;
 
+    if (isModal && !getLastModalOverlay()) {
+      snapshotAppOwnedAriaHidden();
+    }
+
     const entry: ActiveOverlayEntry = {
       id,
       parentId,
@@ -912,6 +1132,15 @@ export function hasFocusedDescendantOverlay(overlayId: symbol | undefined): bool
   return collectOverlayDescendants(overlayId).some(
     (entry) => entry.contentEl !== null && entry.contentEl.contains(active),
   );
+}
+
+/**
+ * Returns `true` when at least one descendant overlay is currently open inside
+ * `overlayId`.
+ */
+export function hasDescendantOverlay(overlayId: symbol | undefined): boolean {
+  if (!overlayId) return false;
+  return collectOverlayDescendants(overlayId).length > 0;
 }
 
 /**

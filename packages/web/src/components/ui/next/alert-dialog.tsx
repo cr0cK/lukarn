@@ -10,7 +10,7 @@ import { cn } from '@/lib/cn';
 import { buttonVariants } from './button';
 import {
   delegateEscapeToDescendant,
-  getDefaultPortalContainer,
+  hasDescendantOverlay,
   hasFocusedDescendantOverlay,
   injectSlotChildren,
   OverlayAriaSync,
@@ -21,6 +21,7 @@ import {
   useOverlayClose,
   useOverlayContentRef,
   useRegisterOverlayEscape,
+  useStablePortalHost,
   useWaitForParentOverlay,
 } from './overlay-keys';
 
@@ -102,6 +103,10 @@ export const AlertDialogContent = forwardRef<
   const parentOverlayReady = useWaitForParentOverlay(overlay?.parentId);
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
+  const { host: portalHost, bridge: portalBridge } = useStablePortalHost(
+    portalContainer,
+    parentOverlayReady,
+  );
 
   useRegisterOverlayEscape(
     (event) => {
@@ -120,44 +125,50 @@ export const AlertDialogContent = forwardRef<
   }
 
   return (
-    <AlertDialogPortal container={portalContainer ?? getDefaultPortalContainer()}>
-      <AlertDialogOverlay />
-      <AlertDialogPrimitive.Content
-        ref={mergedRef}
-        asChild={asChild}
-        data-slot="alert-dialog-content"
-        aria-describedby={ariaDescribedby}
-        onOpenAutoFocus={(event) => {
-          if (hasFocusedDescendantOverlay(overlay?.overlayId)) {
-            event.preventDefault();
-            return;
-          }
-          onOpenAutoFocus?.(event);
-        }}
-        onEscapeKeyDown={(event) => {
-          stopOverlayKeyPropagation(event);
-          if (delegateEscapeToDescendant(overlay?.overlayId, event)) {
-            event.preventDefault();
-            return;
-          }
-          onEscapeKeyDown?.(event);
-        }}
-        className={cn(
-          'fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-lg border border-border bg-card p-6 text-card-foreground shadow-dialog outline-none motion-reduce:transition-none',
-          className,
-        )}
-        {...props}
-      >
-        {asChild ? (
-          injectSlotChildren(children, <OverlayAriaSync />)
-        ) : (
-          <>
-            <OverlayAriaSync />
-            {children}
-          </>
-        )}
-      </AlertDialogPrimitive.Content>
-    </AlertDialogPortal>
+    <>
+      {portalBridge}
+      <AlertDialogPortal container={portalHost}>
+        <AlertDialogOverlay />
+        <AlertDialogPrimitive.Content
+          ref={mergedRef}
+          asChild={asChild}
+          data-slot="alert-dialog-content"
+          aria-describedby={ariaDescribedby}
+          onOpenAutoFocus={(event) => {
+            if (
+              hasDescendantOverlay(overlay?.overlayId) ||
+              hasFocusedDescendantOverlay(overlay?.overlayId)
+            ) {
+              event.preventDefault();
+              return;
+            }
+            onOpenAutoFocus?.(event);
+          }}
+          onEscapeKeyDown={(event) => {
+            stopOverlayKeyPropagation(event);
+            if (delegateEscapeToDescendant(overlay?.overlayId, event)) {
+              event.preventDefault();
+              return;
+            }
+            onEscapeKeyDown?.(event);
+          }}
+          className={cn(
+            'fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-lg border border-border bg-card p-6 text-card-foreground shadow-dialog outline-none motion-reduce:transition-none',
+            className,
+          )}
+          {...props}
+        >
+          {asChild ? (
+            injectSlotChildren(children, <OverlayAriaSync />)
+          ) : (
+            <>
+              <OverlayAriaSync />
+              {children}
+            </>
+          )}
+        </AlertDialogPrimitive.Content>
+      </AlertDialogPortal>
+    </>
   );
 });
 

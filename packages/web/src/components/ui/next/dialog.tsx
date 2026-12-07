@@ -11,7 +11,7 @@ import { cn } from '@/lib/cn';
 import { useT } from '@/lib/i18n';
 import {
   delegateEscapeToDescendant,
-  getDefaultPortalContainer,
+  hasDescendantOverlay,
   hasFocusedDescendantOverlay,
   injectSlotChildren,
   OverlayAriaSync,
@@ -22,6 +22,7 @@ import {
   useOverlayClose,
   useOverlayContentRef,
   useRegisterOverlayEscape,
+  useStablePortalHost,
   useWaitForParentOverlay,
 } from './overlay-keys';
 
@@ -119,6 +120,10 @@ export const DialogContent = forwardRef<
   const parentOverlayReady = useWaitForParentOverlay(overlay?.parentId);
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
+  const { host: portalHost, bridge: portalBridge } = useStablePortalHost(
+    portalContainer,
+    parentOverlayReady,
+  );
 
   useRegisterOverlayEscape(
     (event) => {
@@ -137,7 +142,10 @@ export const DialogContent = forwardRef<
   }
 
   const handleOpenAutoFocus = (event: Event): void => {
-    if (hasFocusedDescendantOverlay(overlay?.overlayId)) {
+    if (
+      hasDescendantOverlay(overlay?.overlayId) ||
+      hasFocusedDescendantOverlay(overlay?.overlayId)
+    ) {
       event.preventDefault();
       return;
     }
@@ -169,11 +177,41 @@ export const DialogContent = forwardRef<
 
   if (asChild) {
     return (
-      <DialogPortal container={portalContainer ?? getDefaultPortalContainer()}>
+      <>
+        {portalBridge}
+        <DialogPortal container={portalHost}>
+          <DialogOverlay />
+          <DialogPrimitive.Content
+            ref={mergedRef}
+            asChild
+            data-slot="dialog-content"
+            aria-describedby={ariaDescribedby}
+            onOpenAutoFocus={handleOpenAutoFocus}
+            onEscapeKeyDown={handleEscape}
+            className={sharedClassName}
+            {...props}
+          >
+            {injectSlotChildren(
+              children,
+              undefined,
+              <>
+                <OverlayAriaSync />
+                {closeButton}
+              </>,
+            )}
+          </DialogPrimitive.Content>
+        </DialogPortal>
+      </>
+    );
+  }
+
+  return (
+    <>
+      {portalBridge}
+      <DialogPortal container={portalHost}>
         <DialogOverlay />
         <DialogPrimitive.Content
           ref={mergedRef}
-          asChild
           data-slot="dialog-content"
           aria-describedby={ariaDescribedby}
           onOpenAutoFocus={handleOpenAutoFocus}
@@ -181,36 +219,12 @@ export const DialogContent = forwardRef<
           className={sharedClassName}
           {...props}
         >
-          {injectSlotChildren(
-            children,
-            undefined,
-            <>
-              <OverlayAriaSync />
-              {closeButton}
-            </>,
-          )}
+          <OverlayAriaSync />
+          {children}
+          {closeButton}
         </DialogPrimitive.Content>
       </DialogPortal>
-    );
-  }
-
-  return (
-    <DialogPortal container={portalContainer ?? getDefaultPortalContainer()}>
-      <DialogOverlay />
-      <DialogPrimitive.Content
-        ref={mergedRef}
-        data-slot="dialog-content"
-        aria-describedby={ariaDescribedby}
-        onOpenAutoFocus={handleOpenAutoFocus}
-        onEscapeKeyDown={handleEscape}
-        className={sharedClassName}
-        {...props}
-      >
-        <OverlayAriaSync />
-        {children}
-        {closeButton}
-      </DialogPrimitive.Content>
-    </DialogPortal>
+    </>
   );
 });
 

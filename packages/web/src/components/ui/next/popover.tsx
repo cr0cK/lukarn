@@ -8,7 +8,7 @@ import {
 import { cn } from '@/lib/cn';
 import {
   delegateEscapeToDescendant,
-  getDefaultPortalContainer,
+  hasDescendantOverlay,
   hasFocusedDescendantOverlay,
   isHiddenBehindActiveModal,
   OverlayCloseProvider,
@@ -19,6 +19,7 @@ import {
   useOverlayClose,
   useOverlayContentRef,
   useRegisterOverlayEscape,
+  useStablePortalHost,
 } from './overlay-keys';
 
 /** Props accepted by `Popover`. */
@@ -95,6 +96,10 @@ export const PopoverContent = forwardRef<
   );
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
+  const { host: portalHost, bridge: portalBridge } = useStablePortalHost(
+    portalContainer,
+    !hiddenBehindModal,
+  );
 
   useRegisterOverlayEscape(
     (event) => {
@@ -113,51 +118,55 @@ export const PopoverContent = forwardRef<
   }
 
   return (
-    <PopoverPortal container={portalContainer ?? getDefaultPortalContainer()}>
-      <PopoverPrimitive.Content
-        ref={mergedRef}
-        align={align}
-        sideOffset={sideOffset}
-        data-slot="popover-content"
-        onOpenAutoFocus={(event) => {
-          if (
-            hasFocusedDescendantOverlay(overlay?.overlayId) ||
-            (!overlay?.isModal &&
-              isHiddenBehindActiveModal(overlay?.overlayId, overlay?.ancestorIds))
-          ) {
-            event.preventDefault();
-            return;
-          }
-          onOpenAutoFocus?.(event);
-        }}
-        onCloseAutoFocus={(event) => {
-          if (
-            !overlay?.isModal &&
-            isHiddenBehindActiveModal(overlay?.overlayId, overlay?.ancestorIds)
-          ) {
-            event.preventDefault();
-            return;
-          }
-          onCloseAutoFocus?.(event);
-        }}
-        onEscapeKeyDown={(event) => {
-          stopOverlayKeyPropagation(event);
-          if (delegateEscapeToDescendant(overlay?.overlayId, event)) {
-            event.preventDefault();
-            return;
-          }
-          onEscapeKeyDown?.(event);
-        }}
-        onKeyDown={(event) => {
-          stopOverlayKeyPropagation(event);
-          onKeyDown?.(event);
-        }}
-        className={cn(
-          'z-50 w-72 rounded-md border border-border bg-popover p-4 text-popover-foreground shadow-popover outline-none motion-reduce:transition-none',
-          className,
-        )}
-        {...props}
-      />
-    </PopoverPortal>
+    <>
+      {portalBridge}
+      <PopoverPortal container={portalHost}>
+        <PopoverPrimitive.Content
+          ref={mergedRef}
+          align={align}
+          sideOffset={sideOffset}
+          data-slot="popover-content"
+          onOpenAutoFocus={(event) => {
+            if (
+              hasDescendantOverlay(overlay?.overlayId) ||
+              hasFocusedDescendantOverlay(overlay?.overlayId) ||
+              (!overlay?.isModal &&
+                isHiddenBehindActiveModal(overlay?.overlayId, overlay?.ancestorIds))
+            ) {
+              event.preventDefault();
+              return;
+            }
+            onOpenAutoFocus?.(event);
+          }}
+          onCloseAutoFocus={(event) => {
+            if (
+              !overlay?.isModal &&
+              isHiddenBehindActiveModal(overlay?.overlayId, overlay?.ancestorIds)
+            ) {
+              event.preventDefault();
+              return;
+            }
+            onCloseAutoFocus?.(event);
+          }}
+          onEscapeKeyDown={(event) => {
+            stopOverlayKeyPropagation(event);
+            if (delegateEscapeToDescendant(overlay?.overlayId, event)) {
+              event.preventDefault();
+              return;
+            }
+            onEscapeKeyDown?.(event);
+          }}
+          onKeyDown={(event) => {
+            stopOverlayKeyPropagation(event);
+            onKeyDown?.(event);
+          }}
+          className={cn(
+            'z-50 w-72 rounded-md border border-border bg-popover p-4 text-popover-foreground shadow-popover outline-none motion-reduce:transition-none',
+            className,
+          )}
+          {...props}
+        />
+      </PopoverPortal>
+    </>
   );
 });

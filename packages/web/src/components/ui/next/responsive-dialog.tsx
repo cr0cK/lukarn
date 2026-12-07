@@ -13,7 +13,7 @@ import {
 } from './dialog';
 import {
   delegateEscapeToDescendant,
-  getDefaultPortalContainer,
+  hasDescendantOverlay,
   hasFocusedDescendantOverlay,
   OverlayAriaSync,
   OverlayParentProvider,
@@ -22,6 +22,7 @@ import {
   useOverlayParentId,
   useRegisterOverlayEscape,
   useRestoreOpenerFocus,
+  useStablePortalHost,
   useWaitForParentOverlay,
 } from './overlay-keys';
 
@@ -70,6 +71,10 @@ export function ResponsiveDialog({
   const [overlayId] = useState(() => Symbol('responsive-dialog'));
   const parentOverlayReady = useWaitForParentOverlay(parentId);
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
+  const { host: portalHost, bridge: portalBridge } = useStablePortalHost(
+    portalContainer,
+    open && parentOverlayReady,
+  );
 
   useRegisterOverlayEscape(
     (event) => {
@@ -90,15 +95,16 @@ export function ResponsiveDialog({
         if (!nextOpen) onClose();
       }}
     >
+      {portalBridge}
       {parentOverlayReady ? (
-        <DialogPortal container={portalContainer ?? getDefaultPortalContainer()}>
+        <DialogPortal container={portalHost}>
           <DialogOverlay />
           <DialogPrimitive.Content
             ref={attachContentRef}
             data-slot="responsive-dialog"
             aria-describedby={undefined}
             onOpenAutoFocus={(event) => {
-              if (hasFocusedDescendantOverlay(overlayId)) {
+              if (hasDescendantOverlay(overlayId) || hasFocusedDescendantOverlay(overlayId)) {
                 event.preventDefault();
               }
             }}

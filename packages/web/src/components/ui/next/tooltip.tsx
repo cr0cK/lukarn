@@ -8,7 +8,11 @@ import {
   useContext,
 } from 'react';
 import { cn } from '@/lib/cn';
-import { dispatchEscapeToTopOverlay, stopOverlayKeyPropagation } from './overlay-keys';
+import {
+  dispatchEscapeToTopOverlay,
+  stopOverlayKeyPropagation,
+  useStablePortalHost,
+} from './overlay-keys';
 
 const HasTooltipProviderContext = createContext(false);
 
@@ -67,26 +71,31 @@ export const TooltipContent = forwardRef<
   { className, sideOffset = 6, portalContainer, onEscapeKeyDown, ...props },
   ref,
 ): ReactElement {
+  const { host: portalHost, bridge: portalBridge } = useStablePortalHost(portalContainer);
+
   return (
-    <TooltipPrimitive.Portal container={portalContainer ?? undefined}>
-      <TooltipPrimitive.Content
-        ref={ref}
-        sideOffset={sideOffset}
-        data-slot="tooltip-content"
-        onEscapeKeyDown={(event) => {
-          if (dispatchEscapeToTopOverlay(event)) {
-            stopOverlayKeyPropagation(event);
-            event.preventDefault();
-            return;
-          }
-          onEscapeKeyDown?.(event);
-        }}
-        className={cn(
-          'z-50 overflow-hidden rounded-md border border-border bg-popover px-2.5 py-1 text-xs font-medium text-popover-foreground shadow-popover select-none motion-reduce:transition-none',
-          className,
-        )}
-        {...props}
-      />
-    </TooltipPrimitive.Portal>
+    <>
+      {portalBridge}
+      <TooltipPrimitive.Portal container={portalHost}>
+        <TooltipPrimitive.Content
+          ref={ref}
+          sideOffset={sideOffset}
+          data-slot="tooltip-content"
+          onEscapeKeyDown={(event) => {
+            if (dispatchEscapeToTopOverlay(event)) {
+              stopOverlayKeyPropagation(event);
+              event.preventDefault();
+              return;
+            }
+            onEscapeKeyDown?.(event);
+          }}
+          className={cn(
+            'z-50 overflow-hidden rounded-md border border-border bg-popover px-2.5 py-1 text-xs font-medium text-popover-foreground shadow-popover select-none motion-reduce:transition-none',
+            className,
+          )}
+          {...props}
+        />
+      </TooltipPrimitive.Portal>
+    </>
   );
 });
