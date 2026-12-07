@@ -129,7 +129,8 @@ export function ShareModal({
   const isSelection = Boolean(items && items.length > 0);
   const isMedia = Boolean(mediaId);
   const hasContextTarget = Boolean(albumId || isMedia || isSelection);
-  const effectiveMode = hasContextTarget && activeShares.length > 0 ? mode : 'new';
+  const showModeTabs = hasContextTarget && (activeShares.length > 0 || mode === 'existing');
+  const effectiveMode = hasContextTarget ? mode : 'new';
   const modalTitle = t(
     isSelection
       ? 'shares.shareSelection'
@@ -168,7 +169,11 @@ export function ShareModal({
 
     if (effectiveMode === 'existing') {
       const shareToken = resolvedTargetToken;
-      if (!shareToken) {
+      const selectedShare = activeShares.find((s) => s.token === shareToken);
+      const isExpiredNow =
+        selectedShare?.expiresAt != null &&
+        new Date(selectedShare.expiresAt).getTime() <= Date.now();
+      if (!shareToken || !selectedShare || selectedShare.revokedAt || isExpiredNow) {
         setError(t('shares.updateFailed'));
         return;
       }
@@ -410,7 +415,7 @@ export function ShareModal({
                 </>
               );
 
-              if (hasContextTarget && activeShares.length > 0) {
+              if (showModeTabs) {
                 return (
                   <Tabs value={mode} onValueChange={(next) => setMode(next as 'new' | 'existing')}>
                     <TabsList className="grid w-full grid-cols-2">
