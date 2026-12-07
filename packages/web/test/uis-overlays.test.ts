@@ -3898,13 +3898,20 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       ?.closest<HTMLElement>('[data-uis-portal-host]');
     const childBtn = screen.getByRole('button', { name: 'Reachable Child Button' });
     const childHostEl = childBtn.closest<HTMLElement>('[data-uis-portal-host]');
-    assert.ok(parentHostEl && childHostEl);
+    const nestedTipHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Child Tooltip In 20'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.ok(parentHostEl && childHostEl && nestedTipHost);
     assert.notEqual(parentHostEl.style.visibility, 'hidden');
     assert.notEqual(childHostEl.style.visibility, 'hidden');
     assert.ok(
-      Number(childHostEl.style.zIndex || '50') > 50 &&
-        Number(parentHostEl.style.zIndex || '50') < 20,
-      'Parent Dialog A stays visible below z-20 Tooltip B while child Dialog B outranks A inside A',
+      Number(parentHostEl.style.zIndex || '50') >= 50 &&
+        Number(childHostEl.style.zIndex || '50') > 50 &&
+        nestedTipHost.parentElement === document.body &&
+        Number(nestedTipHost.style.zIndex || '0') > Number(childHostEl.style.zIndex || '50'),
+      'Parent Dialog A stays visible >= 50 above BottomTabs while trapped z-20 Tooltip B promotes onto document.body above Child Dialog B',
     );
     cleanup();
     nestedTipHost20.remove();
@@ -4051,25 +4058,259 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     )
       .find((el) => el.textContent?.includes('Covered Dialog A'))
       ?.closest<HTMLElement>('[data-uis-portal-host]');
-    assert.equal(
-      highTipAHost?.style.visibility,
-      'hidden',
-      'Covered Dialog A z-100 custom tooltip must be hidden so it cannot paint over B or Tooltip B',
-    );
+    const lowTipBHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Low custom tooltip B'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
     assert.ok(
-      activeDialogBHost &&
+      highTipAHost &&
+        activeDialogBHost &&
         coveredDialogAHost &&
-        Number(activeDialogBHost.style.zIndex || '50') < 20 &&
+        lowTipBHost &&
+        Number(activeDialogBHost.style.zIndex || '50') > 100 &&
         Number(coveredDialogAHost.style.zIndex || '50') <
-          Number(activeDialogBHost.style.zIndex || '50'),
-      'Dialog B must sit below its z-20 foreground tooltip while still outranking background Dialog A',
+          Number(activeDialogBHost.style.zIndex || '50') &&
+        lowTipBHost.parentElement === document.body &&
+        Number(lowTipBHost.style.zIndex || '0') > Number(activeDialogBHost.style.zIndex || '50'),
+      'Active Dialog B must rise above z-100 background Tooltip A (and stay >= 50) while trapped z-20 Tooltip B promotes above Dialog B',
     );
     cleanup();
+
+    // When active Dialog B itself is trapped inside outer z-40 while background Tooltip A sits in z-100,
+    // high background Tooltip A must be occluded (visibility: hidden).
+    const trappedOuter40 = document.createElement('div');
+    trappedOuter40.style.position = 'relative';
+    trappedOuter40.style.zIndex = '40';
+    document.body.appendChild(trappedOuter40);
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Covered Dialog A2'),
+            h(
+              Tooltip,
+              { open: true },
+              h(TooltipTrigger, { asChild: true }, h(Button, null, 'TipA2')),
+              h(TooltipContent, { portalContainer: tipHost100 }, 'Trapped High Tooltip A2'),
+            ),
+          ),
+        ),
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: trappedOuter40 },
+            h(DialogTitle, null, 'Outer 40 Modal B2'),
+            h(
+              Tooltip,
+              { open: true },
+              h(TooltipTrigger, { asChild: true }, h(Button, null, 'TipB2')),
+              h(TooltipContent, { portalContainer: tipHost20 }, 'Trapped Tip B2'),
+            ),
+          ),
+        ),
+      ),
+    );
+    const highTipA2Host = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Trapped High Tooltip A2'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    const tipB2Host = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Trapped Tip B2'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.equal(
+      highTipA2Host?.style.visibility,
+      'hidden',
+      'Covered Dialog A z-100 tooltip must hide when active Dialog B is trapped at z-40',
+    );
+    assert.ok(
+      tipB2Host &&
+        tipB2Host.parentElement === document.body &&
+        Number(tipB2Host.style.zIndex || '0') > 40,
+      'Foreground Tooltip B promotes above outer-40 Dialog B',
+    );
+    cleanup();
+    trappedOuter40.remove();
     tipHost100.remove();
     tipHost20.remove();
 
-    // Transform stacking context (z-index: auto) on B occludes body-portaled A,
-    // while outer context A=40 vs outer B=60 (even with inner B=1) keeps A visible below B.
+    // Separate outer-40 Dialog B vs z-20 Tooltip B (plus body Dialog B vs z-0 Tooltip B and later z-19 covered Dialog A):
+    // modal Dialog B stays >= 50 (or trapped in outer-40) while Tooltip B promotes onto document.body above outer-40/50.
+    const laterHost19 = document.createElement('div');
+    laterHost19.style.position = 'relative';
+    laterHost19.style.zIndex = '19';
+    const zeroTipHost = document.createElement('div');
+    zeroTipHost.style.position = 'relative';
+    zeroTipHost.style.zIndex = '0';
+    document.body.append(zeroTipHost, laterHost19);
+
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: laterHost19 },
+            h(DialogTitle, null, 'Later z19 Modal A'),
+            h(Button, null, 'A19'),
+          ),
+        ),
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Body Modal B Over 19'),
+            h(
+              Tooltip,
+              { open: true },
+              h(TooltipTrigger, { asChild: true }, h(Button, null, 'ZeroTipBtn')),
+              h(TooltipContent, { portalContainer: zeroTipHost }, 'Zero container tooltip B'),
+            ),
+          ),
+        ),
+      ),
+    );
+    const bodyOver19Host = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Body Modal B Over 19'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    const zeroTipHostEl = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Zero container tooltip B'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.ok(
+      bodyOver19Host &&
+        zeroTipHostEl &&
+        Number(bodyOver19Host.style.zIndex || '50') >= 50 &&
+        zeroTipHostEl.parentElement === document.body &&
+        Number(zeroTipHostEl.style.zIndex || '0') > Number(bodyOver19Host.style.zIndex || '50'),
+      'Body Modal B stays >= 50 above z-30 chrome and z-19 covered modal while z-0 Tooltip B promotes above Modal B',
+    );
+    cleanup();
+    zeroTipHost.remove();
+    laterHost19.remove();
+
+    const outerModal40 = document.createElement('div');
+    outerModal40.style.position = 'relative';
+    outerModal40.style.zIndex = '40';
+    const separateTip20 = document.createElement('div');
+    separateTip20.style.position = 'relative';
+    separateTip20.style.zIndex = '20';
+    document.body.append(outerModal40, separateTip20);
+
+    function Outer40TipHarness({ showModal }: { showModal: boolean }): ReactElement {
+      return h(
+        Providers,
+        null,
+        showModal
+          ? h(
+              Dialog,
+              { open: true },
+              h(
+                DialogContent,
+                { portalContainer: outerModal40 },
+                h(DialogTitle, null, 'Outer 40 Dialog'),
+                h(
+                  Tooltip,
+                  { open: true },
+                  h(TooltipTrigger, { asChild: true }, h(Button, null, 'TipTrigger40')),
+                  h(TooltipContent, { portalContainer: separateTip20 }, 'Tip Above Outer 40'),
+                ),
+              ),
+            )
+          : h(
+              Tooltip,
+              { open: true },
+              h(TooltipTrigger, { asChild: true }, h(Button, null, 'StandaloneTip')),
+              h(TooltipContent, { portalContainer: separateTip20 }, 'Standalone Restored Tip'),
+            ),
+      );
+    }
+    const outer40View = render(h(Outer40TipHarness, { showModal: true }));
+    const outer40TipHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Tip Above Outer 40'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.ok(
+      outer40TipHost &&
+        outer40TipHost.parentElement === document.body &&
+        Number(outer40TipHost.style.zIndex || '0') > 40,
+      'Tooltip B requested in z-20 must promote onto document.body above outer z-40 Dialog B scrim',
+    );
+    outer40View.rerender(h(Outer40TipHarness, { showModal: false }));
+    const restoredTipEl = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
+    ).find((el) => el.textContent?.includes('Standalone Restored Tip'));
+    assert.ok(
+      restoredTipEl && separateTip20.contains(restoredTipEl),
+      'Tooltip portal restores to its requested container once covering Dialog B closes',
+    );
+    cleanup();
+    outerModal40.remove();
+    separateTip20.remove();
+
+    // Plain container control stays visible; transform / individual translate / stylesheet flex z-20
+    // stacking contexts hide body-portaled A; static non-flex z-20 does not create a stacking context.
+    const plainWrapper = document.createElement('div');
+    document.body.appendChild(plainWrapper);
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Body Before Plain Wrapper'),
+            h(Button, null, 'Aplain'),
+          ),
+        ),
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: plainWrapper },
+            h(DialogTitle, null, 'Plain Wrapper B'),
+            h(Button, null, 'Bplain'),
+          ),
+        ),
+      ),
+    );
+    const bodyBeforePlainHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Body Before Plain Wrapper'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.notEqual(
+      bodyBeforePlainHost?.style.visibility,
+      'hidden',
+      'Control check: plain unstyled wrapper must NOT trigger false stacking-context occlusion on A',
+    );
+    cleanup();
+    plainWrapper.remove();
+
     const transformWrapper = document.createElement('div');
     transformWrapper.style.transform = 'translateZ(0)';
     document.body.appendChild(transformWrapper);
@@ -4112,6 +4353,144 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     );
     cleanup();
     transformWrapper.remove();
+
+    const translateWrapper = document.createElement('div');
+    translateWrapper.style.setProperty('translate', '1px');
+    document.body.appendChild(translateWrapper);
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Body Before Translate'),
+            h(Button, null, 'Atrans'),
+          ),
+        ),
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: translateWrapper },
+            h(DialogTitle, null, 'Translate B'),
+            h(Button, null, 'Btrans'),
+          ),
+        ),
+      ),
+    );
+    const bodyBeforeTranslateHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Body Before Translate'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.equal(
+      bodyBeforeTranslateHost?.style.visibility,
+      'hidden',
+      'Body-portaled Dialog A must hide when foreground Dialog B is trapped inside individual translate context',
+    );
+    cleanup();
+    translateWrapper.remove();
+
+    const flexCss = document.createElement('style');
+    flexCss.textContent =
+      '.uis-flex-parent { display: flex; } .uis-block-parent { display: block; } .uis-static-z20 { z-index: 20; }';
+    document.head.appendChild(flexCss);
+
+    const flexRow = document.createElement('div');
+    flexRow.className = 'uis-flex-parent';
+    const flexItemZ20 = document.createElement('div');
+    flexItemZ20.className = 'uis-static-z20';
+    flexRow.appendChild(flexItemZ20);
+    document.body.appendChild(flexRow);
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Body Before Flex Item'),
+            h(Button, null, 'Aflex'),
+          ),
+        ),
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: flexItemZ20 },
+            h(DialogTitle, null, 'Flex Item B'),
+            h(Button, null, 'Bflex'),
+          ),
+        ),
+      ),
+    );
+    const bodyBeforeFlexHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Body Before Flex Item'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.equal(
+      bodyBeforeFlexHost?.style.visibility,
+      'hidden',
+      'Body-portaled Dialog A must hide when foreground Dialog B is inside a static flex item with stylesheet z-index: 20',
+    );
+    cleanup();
+    flexRow.remove();
+
+    const blockBox = document.createElement('div');
+    blockBox.className = 'uis-block-parent';
+    const staticBlockZ20 = document.createElement('div');
+    staticBlockZ20.className = 'uis-static-z20';
+    blockBox.appendChild(staticBlockZ20);
+    document.body.appendChild(blockBox);
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Body Before Static Block'),
+            h(Button, null, 'Ablock'),
+          ),
+        ),
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: staticBlockZ20 },
+            h(DialogTitle, null, 'Static Block B'),
+            h(Button, null, 'Bblock'),
+          ),
+        ),
+      ),
+    );
+    const bodyBeforeBlockHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Body Before Static Block'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.notEqual(
+      bodyBeforeBlockHost?.style.visibility,
+      'hidden',
+      'Static non-flex/non-grid element with stylesheet z-index: 20 must NOT create a false stacking context',
+    );
+    cleanup();
+    blockBox.remove();
+    flexCss.remove();
 
     const outerBg40 = document.createElement('div');
     outerBg40.style.position = 'relative';
