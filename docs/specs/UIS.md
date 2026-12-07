@@ -218,6 +218,14 @@ name="theme-color">`, checks `--color-ink-*` ordering, and asserts numerical WCA
     `DropdownMenuContent` / `PopoverContent` call `e.stopPropagation()` on `Escape`, navigation
     keys (`Arrow*`, `Home`, `End`, `Enter`, `' '`), and single-letter lightbox shortcuts so
     `Lightbox`'s `window` keydown listener never navigates or closes the viewer underneath (`GAL`).
+  - Strict `portalContainer` containment: when a caller passes an explicit `portalContainer` to a
+    tooltip (`TooltipContent`, `IconButton`) or modal primitive (`Dialog`, `AlertDialog`, `Sheet`,
+    `ResponsiveDialog`), the primitive mounts strictly inside that container without reparenting to
+    `document.body` or mutating external page chrome such as `BottomTabs` (`z-30`). Active
+    body-portaled modals stay at `>= z-50` above `BottomTabs`, default-portaled and
+    enclosing/shared-parent tooltips layer above their dialog, and callers passing an explicit
+    `portalContainer` (such as `Lightbox`'s `z-50` `.theme-dark` island) provide a stacking context
+    at or above surrounding page chrome when overlays should paint above it.
   - `Tabs`: horizontal tab list with clear active state and keyboard arrow navigation.
   - `Table` (`Table`, `TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell`): uniform
     `54px` minimum row heights, `--color-border` hairlines, and `--color-tint` row hover.
