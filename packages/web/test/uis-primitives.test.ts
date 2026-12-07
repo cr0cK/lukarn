@@ -1811,6 +1811,65 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         null,
       );
 
+      // Heterogeneous same iterable `[mixed, mixed]` where occ 0 is a plain `{ next }` cursor
+      // and occ 1 is an ES Array Iterator must re-acquire occ 0 live while replaying occ 1.
+      let mixedFirstValue = 'Stale occ 1';
+      let mixedCall = 0;
+      const mixedIterable = {
+        [Symbol.iterator]() {
+          const callIndex = mixedCall % 2;
+          mixedCall += 1;
+          if (callIndex === 0) {
+            let emitted = false;
+            return {
+              next(): IteratorResult<string> {
+                if (emitted) return { done: true, value: undefined };
+                emitted = true;
+                return { done: false, value: mixedFirstValue };
+              },
+            };
+          }
+          return ['Occ 2'].values();
+        },
+      };
+      let resolveMixed!: () => void;
+      let mixedReady = false;
+      const mixedPromise = new Promise<void>((resolve) => {
+        resolveMixed = resolve;
+      });
+      const MixedSuspender = (): null => {
+        if (!mixedReady) throw mixedPromise;
+        return null;
+      };
+      let setMixedState!: (next: { susp: boolean; active: boolean }) => void;
+      const MixedHarness = () => {
+        const [{ susp, active }, setState] = useState({ susp: false, active: false });
+        setMixedState = setState;
+        return h(
+          Field,
+          { id: 'mixed-iter' },
+          h(FieldLabel, null, 'Mixed iter'),
+          h(FieldControl, null, h(Input)),
+          h(FieldError, null, ...(active ? [mixedIterable, ' + ', mixedIterable] : ['Idle mixed'])),
+          susp ? h(MixedSuspender) : null,
+        );
+      };
+      wrappedRetryView.rerender(
+        wrapTree(h(Suspense, { fallback: h('div', null, 'Busy mixed') }, h(MixedHarness))),
+      );
+      await act(async () => {
+        startTransition(() => {
+          setMixedState({ susp: true, active: true });
+        });
+      });
+      mixedFirstValue = 'Updated occ 1';
+      mixedReady = true;
+      await act(async () => {
+        resolveMixed();
+        await mixedPromise;
+      });
+      assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Updated occ 1 + Occ 2');
+
       // Sibling empty FieldError / FieldDescription slots must not wipe visible sibling registrations,
       // and block children (such as `<div>`) must switch outer tag from `<p>` to `<div>`.
       wrappedRetryView.rerender(
@@ -2180,6 +2239,17 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                     h('span', { role: 'img', 'aria-labelledby': 'self-slot-lbl' }),
                   ),
                 ),
+                h(
+                  Field,
+                  { id: 'self-ref-slot-field', error: 'Self-ref fallback' },
+                  h(FieldLabel, null, 'Self ref slot field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    { id: 'self-ref-slot-error' },
+                    h('span', { role: 'img', 'aria-labelledby': 'self-ref-slot-error' }),
+                  ),
+                ),
               ),
             ),
           );
@@ -2191,6 +2261,10 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
             document
               .getElementById('self-slot-hidden-field-error')
               ?.textContent?.endsWith('Self-slot fallback'),
+          );
+          assert.equal(
+            document.getElementById('self-ref-slot-error')?.textContent,
+            'Self-ref fallback',
           );
           assert.equal(document.getElementById('move-ext-field-error')?.textContent, '');
           await act(async () => {

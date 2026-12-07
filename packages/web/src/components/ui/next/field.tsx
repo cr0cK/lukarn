@@ -406,20 +406,33 @@ function hasLabelledByTargetContent(
   target: Element,
   visited: Set<Element>,
   includeHiddenSubtree: boolean,
+  measurementBoundary?: Element,
 ): boolean {
   if (visited.has(target)) return false;
-  if (!includeHiddenSubtree && isElementHiddenForAccName(target)) return false;
+  if (!includeHiddenSubtree && isElementHiddenForAccName(target, measurementBoundary)) return false;
   visited.add(target);
   if (target.getAttribute('aria-label')?.trim()) return true;
   if (target.localName === 'img' && target.getAttribute('alt')?.trim()) return true;
   if (target.localName === 'svg' && target.querySelector('title')?.textContent?.trim()) {
     return true;
   }
+  const slotContainer = measurementBoundary?.parentElement ?? null;
   for (let child = target.firstChild; child; child = child.nextSibling) {
+    // Ignore transient fallback nodes rendered outside `measurementBoundary` inside its container.
+    if (slotContainer && target === slotContainer && child !== measurementBoundary) continue;
     if (child.nodeType === 3) {
       if ((child.textContent?.trim().length ?? 0) > 0) return true;
     } else if (child.nodeType === 1) {
-      if (hasLabelledByTargetContent(child as Element, visited, includeHiddenSubtree)) return true;
+      if (
+        hasLabelledByTargetContent(
+          child as Element,
+          visited,
+          includeHiddenSubtree,
+          measurementBoundary,
+        )
+      ) {
+        return true;
+      }
     }
   }
   return false;
@@ -445,6 +458,7 @@ function hasResolvedAccessibleLabel(
         target,
         visited,
         isElementHiddenForAccName(target, measurementBoundary),
+        measurementBoundary,
       )
     ) {
       return true;
@@ -945,8 +959,8 @@ function normalizeRenderableNode(
     if (canCacheForRetry && passCounts) passCounts.set(value, occIndex + 1);
     if (canCacheForRetry) {
       const prevPasses = prevDrained?.get(value);
-      if (prevPasses && occIndex < prevPasses.length) {
-        const cachedItems = prevPasses[occIndex]!;
+      const cachedItems = prevPasses?.[occIndex];
+      if (cachedItems !== undefined) {
         seenIterables?.add(value);
         recordIterablePass(nextDrained, value, occIndex, cachedItems);
         return normalizeRenderableNode(
