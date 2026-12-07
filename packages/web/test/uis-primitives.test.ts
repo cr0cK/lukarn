@@ -2729,6 +2729,37 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           'claim-slot-error',
         );
         assert.equal(document.getElementById('claim-slot-error')?.textContent, 'Fallback');
+
+        // Icon-only feedback labeled via HTML `title` attribute (direct or via aria-labelledby)
+        // stays recognized cleanly without suppressing valid accessible errors/descriptions.
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              'div',
+              null,
+              h('span', { id: 'title-ref-lbl', role: 'img', title: 'Ref title label' }),
+              h(
+                Field,
+                { id: 'title-icon-field' },
+                h(FieldLabel, null, 'Title icon field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldDescription,
+                  null,
+                  h('span', { role: 'img', 'aria-labelledby': 'title-ref-lbl' }),
+                ),
+                h(FieldError, null, h('span', { role: 'img', title: 'Invalid format' })),
+              ),
+            ),
+          ),
+        );
+        const titleIconInput = wrappedRetryView.getByLabelText('Title icon field');
+        assert.equal(titleIconInput.getAttribute('aria-invalid'), 'true');
+        assert.equal(
+          titleIconInput.getAttribute('aria-describedby'),
+          'title-icon-field-error title-icon-field-description',
+        );
+        assert.ok(wrappedRetryView.getByRole('alert'));
       } finally {
         Object.defineProperty(Object, 'hasOwn', { value: savedHasOwn, configurable: true });
       }

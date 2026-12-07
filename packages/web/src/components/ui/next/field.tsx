@@ -519,6 +519,7 @@ function hasLabelledByTargetContent(
   }
   visited.add(target);
   if (target.getAttribute('aria-label')?.trim()) return true;
+  if (target.getAttribute('title')?.trim()) return true;
   if (target.localName === 'img' && target.getAttribute('alt')?.trim()) return true;
   if (target.localName === 'svg' && target.querySelector('title')?.textContent?.trim()) {
     return true;
@@ -654,6 +655,7 @@ function hasVisibleDomContent(
       if (
         !childInvisible &&
         (hasResolvedAccessibleLabel(el, visited, selfSlotContainer, selfSlotIds) ||
+          Boolean(el.getAttribute('title')?.trim()) ||
           (el.localName === 'svg' && Boolean(el.querySelector('title')?.textContent?.trim())) ||
           (el.localName === 'img' && Boolean(el.getAttribute('alt')?.trim())))
       ) {
