@@ -74,8 +74,8 @@ export const TooltipContent = forwardRef<
         sideOffset={sideOffset}
         data-slot="tooltip-content"
         onEscapeKeyDown={(event) => {
-          stopOverlayKeyPropagation(event);
           if (dispatchEscapeToTopOverlay(event)) {
+            stopOverlayKeyPropagation(event);
             event.preventDefault();
             return;
           }

@@ -32,7 +32,7 @@ export function DropdownMenu({
     onOpenChange,
   );
   return (
-    <OverlayCloseProvider value={close}>
+    <OverlayCloseProvider value={{ open: resolvedOpen, close }}>
       <DropdownMenuPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
     </OverlayCloseProvider>
   );
@@ -141,12 +141,12 @@ export const DropdownMenuContent = forwardRef<
   { className, sideOffset = 6, portalContainer, onEscapeKeyDown, onKeyDown, ...props },
   ref,
 ): ReactElement {
-  const closeOverlay = useOverlayClose();
+  const overlay = useOverlayClose();
 
   useRegisterOverlayEscape((event) => {
     onEscapeKeyDown?.(event);
     if (!event.defaultPrevented) {
-      closeOverlay?.();
+      overlay?.close();
     }
   });
 

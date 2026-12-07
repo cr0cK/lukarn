@@ -79,12 +79,23 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
     }
   }, [phone, sheetOpen]);
 
-  // Move initial focus into the phone Sheet's first menuitem so keyboard users
-  // stay inside the sheet's focus wrap and can arrow through menu items.
+  // Move initial focus into the phone Sheet's first menuitem and keep stray
+  // focus inside the modal sheet while open.
   useEffect(() => {
     if (!phone || !sheetOpen) return;
     const firstItem = phoneMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]');
     firstItem?.focus();
+
+    const onFocusIn = (event: FocusEvent): void => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      const dialog = phoneMenuRef.current?.closest('[role="dialog"]');
+      if (dialog && !dialog.contains(target)) {
+        phoneMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+      }
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
   }, [phone, sheetOpen]);
 
   const handleSignOut = (): void => {

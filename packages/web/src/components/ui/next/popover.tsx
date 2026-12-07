@@ -25,7 +25,7 @@ export function Popover({ open, defaultOpen, onOpenChange, ...props }: PopoverPr
     onOpenChange,
   );
   return (
-    <OverlayCloseProvider value={close}>
+    <OverlayCloseProvider value={{ open: resolvedOpen, close }}>
       <PopoverPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
     </OverlayCloseProvider>
   );
@@ -67,12 +67,12 @@ export const PopoverContent = forwardRef<
   },
   ref,
 ): ReactElement {
-  const closeOverlay = useOverlayClose();
+  const overlay = useOverlayClose();
 
   useRegisterOverlayEscape((event) => {
     onEscapeKeyDown?.(event);
     if (!event.defaultPrevented) {
-      closeOverlay?.();
+      overlay?.close();
     }
   });
 

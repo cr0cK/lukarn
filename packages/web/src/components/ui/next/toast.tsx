@@ -118,10 +118,10 @@ export function Toaster(): ReactElement {
             if (!open) dismissToast(item.id);
           }}
           onEscapeKeyDown={(event) => {
-            stopOverlayKeyPropagation(event);
-            // Delegate Escape back to the topmost active overlay so a toast never
-            // steals Escape or bypasses pending ConfirmDialog locks.
+            // Delegate Escape to an active overlay only when one is open; otherwise
+            // allow standalone Escape to reach underlying listeners such as Lightbox.
             if (dispatchEscapeToTopOverlay(event)) {
+              stopOverlayKeyPropagation(event);
               event.preventDefault();
             }
           }}

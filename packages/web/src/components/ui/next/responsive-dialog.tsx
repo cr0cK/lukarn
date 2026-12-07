@@ -60,7 +60,7 @@ export function ResponsiveDialog({
     if (!event.defaultPrevented && open) {
       onClose();
     }
-  });
+  }, open);
 
   return (
     <Dialog

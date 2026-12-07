@@ -44,13 +44,18 @@ interface ActiveOverlayEntry {
 
 const activeOverlays: ActiveOverlayEntry[] = [];
 
-const OverlayCloseContext = createContext<(() => void) | null>(null);
+interface OverlayControlValue {
+  open: boolean;
+  close: () => void;
+}
 
-/** Provider exposing the enclosing overlay root's close callback to its content layer. */
+const OverlayCloseContext = createContext<OverlayControlValue | null>(null);
+
+/** Provider exposing the enclosing overlay root's open state and close callback. */
 export const OverlayCloseProvider = OverlayCloseContext.Provider;
 
-/** Reads the enclosing overlay root's close callback when rendered under a UIS overlay root. */
-export function useOverlayClose(): (() => void) | null {
+/** Reads the enclosing overlay root's open state and close callback. */
+export function useOverlayClose(): OverlayControlValue | null {
   return useContext(OverlayCloseContext);
 }
 
@@ -93,13 +98,19 @@ export function useControllableOpen(
  * `Toast` or `Tooltip` layer delegates `Escape` back to the topmost overlay
  * instead of hijacking Escape priority.
  */
-export function useRegisterOverlayEscape(onEscape: (event: KeyboardEvent) => void): void {
+export function useRegisterOverlayEscape(
+  onEscape: (event: KeyboardEvent) => void,
+  enabled?: boolean,
+): void {
+  const overlay = useOverlayClose();
+  const isEnabled = enabled ?? overlay?.open ?? true;
   const onEscapeRef = useRef(onEscape);
   useLayoutEffect(() => {
     onEscapeRef.current = onEscape;
   });
 
   useEffect(() => {
+    if (!isEnabled) return;
     const id = Symbol('overlay');
     activeOverlays.push({
       id,
@@ -111,7 +122,7 @@ export function useRegisterOverlayEscape(onEscape: (event: KeyboardEvent) => voi
         activeOverlays.splice(index, 1);
       }
     };
-  }, []);
+  }, [isEnabled]);
 }
 
 /**
@@ -136,7 +147,7 @@ export function useRestoreOpenerFocus(open: boolean): (event?: Event) => void {
 
   if (open && !wasOpenRef.current && typeof document !== 'undefined') {
     const active = document.activeElement;
-    if (active instanceof HTMLElement && !active.closest('[role="dialog"], [role="alertdialog"]')) {
+    if (active instanceof HTMLElement) {
       openerRef.current = active;
     }
   }

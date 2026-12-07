@@ -28,7 +28,7 @@ export function Dialog({ open, defaultOpen, onOpenChange, ...props }: DialogProp
     onOpenChange,
   );
   return (
-    <OverlayCloseProvider value={close}>
+    <OverlayCloseProvider value={{ open: resolvedOpen, close }}>
       <DialogPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
     </OverlayCloseProvider>
   );
@@ -94,12 +94,12 @@ export const DialogContent = forwardRef<
   ref,
 ): ReactElement {
   const t = useT();
-  const closeOverlay = useOverlayClose();
+  const overlay = useOverlayClose();
 
   useRegisterOverlayEscape((event) => {
     onEscapeKeyDown?.(event);
     if (!event.defaultPrevented) {
-      closeOverlay?.();
+      overlay?.close();
     }
   });
 

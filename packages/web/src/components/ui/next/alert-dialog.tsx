@@ -32,7 +32,7 @@ export function AlertDialog({
     onOpenChange,
   );
   return (
-    <OverlayCloseProvider value={close}>
+    <OverlayCloseProvider value={{ open: resolvedOpen, close }}>
       <AlertDialogPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
     </OverlayCloseProvider>
   );
@@ -81,12 +81,12 @@ export const AlertDialogContent = forwardRef<
   { className, portalContainer, onEscapeKeyDown, 'aria-describedby': ariaDescribedby, ...props },
   ref,
 ): ReactElement {
-  const closeOverlay = useOverlayClose();
+  const overlay = useOverlayClose();
 
   useRegisterOverlayEscape((event) => {
     onEscapeKeyDown?.(event);
     if (!event.defaultPrevented) {
-      closeOverlay?.();
+      overlay?.close();
     }
   });
 

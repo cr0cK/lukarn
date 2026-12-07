@@ -3,6 +3,7 @@ import {
   type ReactElement,
   type ReactNode,
   type Ref,
+  useEffect,
   useState,
 } from 'react';
 import { cn } from '@/lib/cn';
@@ -96,6 +97,12 @@ export function IconButton({
   const stateClasses = active ? ACTIVE_TONE_CLASSES[activeTone] : SURFACE_CLASSES[surface];
   const showCount = typeof badgeCount === 'number' && badgeCount > 0;
   const suppressed = hideTooltip || !label;
+
+  useEffect(() => {
+    if (suppressed && tooltipOpen) {
+      setTooltipOpen(false);
+    }
+  }, [suppressed, tooltipOpen]);
 
   return (
     <Tooltip

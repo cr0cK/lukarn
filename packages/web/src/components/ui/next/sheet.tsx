@@ -28,7 +28,7 @@ export function Sheet({ open, defaultOpen, onOpenChange, ...props }: SheetProps)
     onOpenChange,
   );
   return (
-    <OverlayCloseProvider value={close}>
+    <OverlayCloseProvider value={{ open: resolvedOpen, close }}>
       <DialogPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props} />
     </OverlayCloseProvider>
   );
@@ -109,12 +109,12 @@ export const SheetContent = forwardRef<
   ref,
 ): ReactElement {
   const t = useT();
-  const closeOverlay = useOverlayClose();
+  const overlay = useOverlayClose();
 
   useRegisterOverlayEscape((event) => {
     onEscapeKeyDown?.(event);
     if (!event.defaultPrevented) {
-      closeOverlay?.();
+      overlay?.close();
     }
   });
 

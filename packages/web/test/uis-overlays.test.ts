@@ -607,7 +607,58 @@ describe('UIS-P2 SettingRow', () => {
     const triggers = document.querySelectorAll('button[aria-expanded]');
     assert.equal(triggers.length, 2);
     assert.equal(triggers[0]?.getAttribute('aria-expanded'), 'true');
+    assert.match(triggers[0]?.textContent ?? '', /Not set/);
     assert.equal(triggers[1]?.getAttribute('aria-expanded'), 'false');
+  });
+});
+
+describe('UIS-P2 nested ConfirmDialog inside ResponsiveDialog', () => {
+  it('restores focus to the parent dialog trigger when nested ConfirmDialog closes on Escape', async () => {
+    const nestedOpenerRef = createRef<HTMLButtonElement>();
+
+    function NestedHarness(): ReactElement {
+      const [confirmOpen, setConfirmOpen] = useState(false);
+      return h(
+        FragmentHost,
+        null,
+        h(ResponsiveDialog, {
+          open: true,
+          title: 'Edit user',
+          onClose: () => {},
+          children: h(
+            Button,
+            { ref: nestedOpenerRef, onClick: () => setConfirmOpen(true) },
+            'Revoke access',
+          ),
+        }),
+        h(ConfirmDialog, {
+          open: confirmOpen,
+          onOpenChange: setConfirmOpen,
+          title: 'Confirm revoke',
+          confirmLabel: 'Revoke',
+          onConfirm: () => {},
+        }),
+      );
+    }
+
+    render(h(Providers, null, h(NestedHarness)));
+
+    const nestedOpener = nestedOpenerRef.current!;
+    nestedOpener.focus();
+    fireEvent.click(nestedOpener);
+
+    const confirmDialog = document.querySelector('[role="alertdialog"]')!;
+    assert.ok(confirmDialog);
+    fireEvent.keyDown(confirmDialog, { key: 'Escape', bubbles: true });
+    assert.equal(document.querySelector('[role="alertdialog"]') === null, true);
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    assert.ok(
+      document.activeElement === nestedOpener,
+      'Nested ConfirmDialog must restore focus to its parent dialog opener',
+    );
   });
 });
 
@@ -774,6 +825,16 @@ describe('UIS-P2 AccountMenu', () => {
     fireEvent.keyDown(items[items.length - 1]!, { key: 'Home', bubbles: true });
     assert.ok(document.activeElement === items[0]);
 
+    // Attempting to focus a background control while Sheet is open is redirected back inside.
+    const bgButton = document.createElement('button');
+    bgButton.textContent = 'Background';
+    document.body.appendChild(bgButton);
+    bgButton.focus();
+    assert.ok(
+      sheetDialog.contains(document.activeElement),
+      'Phone AccountMenu Sheet must trap stray focus inside the modal dialog',
+    );
+
     // Crossing to desktop and back must not reopen the phone sheet.
     act(() => {
       mediaController.setPhone(false);
@@ -837,6 +898,28 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     );
     assert.ok(btnRef.current === initialBtn);
     assert.ok(document.activeElement === initialBtn);
+    assert.equal(portalHost.querySelector('[data-slot="tooltip-content"]') === null, true);
+
+    // Blur while suppressed, then clear hideTooltip: tooltip must stay closed.
+    const otherBtn = document.createElement('button');
+    document.body.appendChild(otherBtn);
+    otherBtn.focus();
+
+    view.rerender(
+      h(
+        Providers,
+        null,
+        h(IconButton, {
+          ref: btnRef,
+          label: 'Comments',
+          surface: 'stage',
+          badgeCount: 120,
+          hideTooltip: false,
+          portalContainer: portalHost,
+          children: h('span', null, 'C'),
+        }),
+      ),
+    );
     assert.equal(portalHost.querySelector('[data-slot="tooltip-content"]') === null, true);
   });
 
@@ -913,7 +996,7 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     }
   });
 
-  it('delegates Escape from Toast back to the active overlay without leaking to Lightbox', () => {
+  it('delegates Escape from Toast back to the active open overlay and allows standalone Lightbox Escape', () => {
     const leakedKeys: string[] = [];
     const onWindowKeyDown = (event: KeyboardEvent) => {
       leakedKeys.push(event.key);
@@ -921,25 +1004,32 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     window.addEventListener('keydown', onWindowKeyDown);
 
     try {
-      let open = true;
-      const view = render(
-        h(
-          Providers,
+      function OverlayHarness(): ReactElement {
+        const [popoverOpen, setPopoverOpen] = useState(true);
+        return h(
+          FragmentHost,
           null,
           h(
             Popover,
             {
-              open,
-              onOpenChange: (next) => {
-                open = next;
-              },
+              open: popoverOpen,
+              onOpenChange: setPopoverOpen,
             },
             h(PopoverTrigger, null, 'Pick'),
             h(PopoverContent, null, h('button', { type: 'button' }, 'Option')),
           ),
+          // Closed ResponsiveDialog mounted after Popover must not steal Escape.
+          h(ResponsiveDialog, {
+            open: false,
+            title: 'Closed',
+            onClose: () => {},
+            children: h('div', null, 'Hidden'),
+          }),
           h(Toaster),
-        ),
-      );
+        );
+      }
+
+      const view = render(h(Providers, null, h(OverlayHarness)));
 
       act(() => {
         toast.success('Copied link');
@@ -948,11 +1038,16 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       assert.ok(document.querySelector('[data-slot="popover-content"]'));
       assert.ok(document.querySelector('[data-slot="toast"]'));
 
-      // First Escape closes the Popover, keeps the Toast, and never reaches window.
+      // First Escape closes the active Popover (skipping closed ResponsiveDialog), keeps Toast, and never reaches window.
       fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
-      assert.equal(open, false);
+      assert.equal(document.querySelector('[data-slot="popover-content"]') === null, true);
       assert.deepEqual(leakedKeys, []);
       assert.ok(document.querySelector('[data-slot="toast"]'));
+
+      // With no overlay open, standalone Toast Escape lets Lightbox window listener handle Escape.
+      fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
+      assert.deepEqual(leakedKeys, ['Escape']);
+      leakedKeys.length = 0;
 
       view.rerender(
         h(
@@ -969,6 +1064,10 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
           h(Toaster),
         ),
       );
+
+      act(() => {
+        toast.error('Retry');
+      });
 
       // Pending ConfirmDialog + active Toast: Escape stays locked and never reaches window.
       fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
@@ -1045,13 +1144,17 @@ describe('UIS-P2 Toaster and toast', () => {
     const assertiveAnnouncer = await waitForAnnouncer('assertive', /Save failed/);
     assert.match(assertiveAnnouncer.textContent ?? '', /Try again later\./);
 
-    // Switch to French locale on a fresh LocaleProvider and verify localized close button label.
+    // Switch to French locale on a fresh LocaleProvider and verify localized labels.
+    toast.dismiss();
     cleanup();
     setActiveLocale('fr');
     render(h(Providers, null, h(Toaster)));
     act(() => {
       toast.success('Enregistré');
     });
+    const frRegion = document.querySelector('[role="region"][aria-label]')!;
+    assert.match(frRegion.getAttribute('aria-label') ?? '', /Notifications \(F8\)/);
+    await waitForAnnouncer('polite', /Notification.*Enregistré/);
     assert.ok(document.querySelector('button[aria-label="Fermer"]') !== null);
   });
 });

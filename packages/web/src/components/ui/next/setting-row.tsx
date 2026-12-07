@@ -107,11 +107,9 @@ export function SettingRow({
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-muted-foreground">
           {title}
         </span>
-        {!shown && (
-          <span className="max-w-[50%] shrink-0 truncate text-right text-sm text-foreground">
-            {value || t('admin.notSet')}
-          </span>
-        )}
+        <span className="max-w-[50%] shrink-0 truncate text-right text-sm text-foreground">
+          {value || t('admin.notSet')}
+        </span>
         <ChevronRight
           aria-hidden="true"
           className={cn(
