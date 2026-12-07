@@ -21,6 +21,7 @@ import {
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { cn } from '@/lib/cn';
+import { OverlayCloseProvider, useOverlayClose, useRegisterOverlayEscape } from './overlay-keys';
 
 interface RegisteredOptionEntry {
   slotId: string;
@@ -437,21 +438,28 @@ export function Select({
 
   return (
     <SelectDisabledSyncContext.Provider value={syncCtx}>
-      <SelectPrimitive.Root
-        value={resolvedValue}
-        disabled={effectiveDisabled}
-        open={effectiveOpen}
-        onOpenChange={handleOpenChange}
-        onValueChange={handleRadixValueChange}
-        autoComplete={autoComplete}
-        form={form}
-        {...props}
-      >
-        {children}
-        {isFormControl ? (
-          <span ref={radixBubbleMarkerRef} hidden aria-hidden="true" style={{ display: 'none' }} />
-        ) : null}
-      </SelectPrimitive.Root>
+      <OverlayCloseProvider value={{ open: effectiveOpen, close: () => handleOpenChange(false) }}>
+        <SelectPrimitive.Root
+          value={resolvedValue}
+          disabled={effectiveDisabled}
+          open={effectiveOpen}
+          onOpenChange={handleOpenChange}
+          onValueChange={handleRadixValueChange}
+          autoComplete={autoComplete}
+          form={form}
+          {...props}
+        >
+          {children}
+          {isFormControl ? (
+            <span
+              ref={radixBubbleMarkerRef}
+              hidden
+              aria-hidden="true"
+              style={{ display: 'none' }}
+            />
+          ) : null}
+        </SelectPrimitive.Root>
+      </OverlayCloseProvider>
       {isFormControl ? (
         <span ref={radixAfterMarkerRef} hidden aria-hidden="true" style={{ display: 'none' }} />
       ) : null}
@@ -711,6 +719,19 @@ export const SelectContent = forwardRef<
   { className, children, position = 'popper', portalContainer, asChild: _asChild, ...props },
   ref,
 ): ReactElement {
+  const overlay = useOverlayClose();
+
+  useRegisterOverlayEscape(
+    (event) => {
+      props.onEscapeKeyDown?.(event);
+      if (!event.defaultPrevented) {
+        overlay?.close();
+      }
+    },
+    undefined,
+    portalContainer,
+  );
+
   return (
     <SelectPrimitive.Portal container={portalContainer ?? undefined}>
       <SelectPrimitive.Content

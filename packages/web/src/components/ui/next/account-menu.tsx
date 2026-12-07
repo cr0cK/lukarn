@@ -68,6 +68,7 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const phoneMenuRef = useRef<HTMLDivElement>(null);
+  const closingSheetRef = useRef(false);
   const desktopContentRef = useRef<HTMLDivElement>(null);
   const desktopFooterRef = useRef<HTMLDivElement>(null);
 
@@ -75,6 +76,7 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
   // back never reopens a dismissed sheet unexpectedly.
   useEffect(() => {
     if (!phone && sheetOpen) {
+      closingSheetRef.current = true;
       setSheetOpen(false);
     }
   }, [phone, sheetOpen]);
@@ -83,10 +85,12 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
   // focus inside the modal sheet while open.
   useEffect(() => {
     if (!phone || !sheetOpen) return;
+    closingSheetRef.current = false;
     const firstItem = phoneMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]');
     firstItem?.focus();
 
     const onFocusIn = (event: FocusEvent): void => {
+      if (closingSheetRef.current) return;
       const target = event.target;
       if (!(target instanceof Node)) return;
       const dialog = phoneMenuRef.current?.closest('[role="dialog"]');
@@ -275,6 +279,7 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
             stops={SHEET_STOPS}
             stop={0}
             onStopChange={() => {
+              closingSheetRef.current = true;
               setSheetOpen(false);
               triggerRef.current?.focus();
             }}
@@ -300,6 +305,7 @@ export function AccountMenu({ trigger, triggerClassName }: AccountMenuProps): Re
                     type="button"
                     role="menuitem"
                     onClick={() => {
+                      closingSheetRef.current = true;
                       setSheetOpen(false);
                       entry.onSelect();
                     }}

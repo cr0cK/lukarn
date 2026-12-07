@@ -101,6 +101,7 @@ export function useControllableOpen(
 export function useRegisterOverlayEscape(
   onEscape: (event: KeyboardEvent) => void,
   enabled?: boolean,
+  layerKey?: unknown,
 ): void {
   const overlay = useOverlayClose();
   const isEnabled = enabled ?? overlay?.open ?? true;
@@ -122,7 +123,7 @@ export function useRegisterOverlayEscape(
         activeOverlays.splice(index, 1);
       }
     };
-  }, [isEnabled]);
+  }, [isEnabled, layerKey]);
 }
 
 /**

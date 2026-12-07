@@ -83,12 +83,16 @@ export const AlertDialogContent = forwardRef<
 ): ReactElement {
   const overlay = useOverlayClose();
 
-  useRegisterOverlayEscape((event) => {
-    onEscapeKeyDown?.(event);
-    if (!event.defaultPrevented) {
-      overlay?.close();
-    }
-  });
+  useRegisterOverlayEscape(
+    (event) => {
+      onEscapeKeyDown?.(event);
+      if (!event.defaultPrevented) {
+        overlay?.close();
+      }
+    },
+    undefined,
+    portalContainer,
+  );
 
   return (
     <AlertDialogPortal container={portalContainer ?? undefined}>

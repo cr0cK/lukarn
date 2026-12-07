@@ -33,7 +33,7 @@ export const fr: Messages = {
   'common.hide': 'masquer',
   'common.menu': 'Menu',
   'toast.providerLabel': 'Notification',
-  'toast.viewportLabel': 'Notifications ({hotkey})',
+  'toast.viewportLabel': 'Notifications (touche {hotkey})',
 
   /* ------------------------------------------------------- Dates and units */
 

@@ -111,12 +111,16 @@ export const SheetContent = forwardRef<
   const t = useT();
   const overlay = useOverlayClose();
 
-  useRegisterOverlayEscape((event) => {
-    onEscapeKeyDown?.(event);
-    if (!event.defaultPrevented) {
-      overlay?.close();
-    }
-  });
+  useRegisterOverlayEscape(
+    (event) => {
+      onEscapeKeyDown?.(event);
+      if (!event.defaultPrevented) {
+        overlay?.close();
+      }
+    },
+    undefined,
+    portalContainer,
+  );
 
   return (
     <SheetPortal container={portalContainer ?? undefined}>

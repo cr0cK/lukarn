@@ -56,11 +56,15 @@ export function ResponsiveDialog({
   const hasDescription = description !== undefined && description !== null && description !== false;
   const restoreOpenerFocus = useRestoreOpenerFocus(open);
 
-  useRegisterOverlayEscape((event) => {
-    if (!event.defaultPrevented && open) {
-      onClose();
-    }
-  }, open);
+  useRegisterOverlayEscape(
+    (event) => {
+      if (!event.defaultPrevented && open) {
+        onClose();
+      }
+    },
+    open,
+    portalContainer,
+  );
 
   return (
     <Dialog

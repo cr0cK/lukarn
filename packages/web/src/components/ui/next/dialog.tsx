@@ -96,12 +96,16 @@ export const DialogContent = forwardRef<
   const t = useT();
   const overlay = useOverlayClose();
 
-  useRegisterOverlayEscape((event) => {
-    onEscapeKeyDown?.(event);
-    if (!event.defaultPrevented) {
-      overlay?.close();
-    }
-  });
+  useRegisterOverlayEscape(
+    (event) => {
+      onEscapeKeyDown?.(event);
+      if (!event.defaultPrevented) {
+        overlay?.close();
+      }
+    },
+    undefined,
+    portalContainer,
+  );
 
   return (
     <DialogPortal container={portalContainer ?? undefined}>

@@ -177,6 +177,11 @@ const {
   PopoverContent,
   PopoverTrigger,
   ResponsiveDialog,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   SettingRow,
   Sheet,
   SheetContent,
@@ -835,7 +840,20 @@ describe('UIS-P2 AccountMenu', () => {
       'Phone AccountMenu Sheet must trap stray focus inside the modal dialog',
     );
 
-    // Crossing to desktop and back must not reopen the phone sheet.
+    // Dismissing with Escape must restore focus to the Account trigger button (not body).
+    fireEvent.keyDown(sheetDialog, { key: 'Escape', bubbles: true });
+    assert.equal(document.querySelector('[role="dialog"][aria-label="Account"]') === null, true);
+    assert.ok(
+      document.activeElement === trigger,
+      'Closing phone AccountMenu with Escape must restore focus to trigger',
+    );
+
+    // Reopen, then cross to desktop and back: must not reopen the phone sheet.
+    fireEvent.click(trigger);
+    assert.ok(document.querySelector('[role="dialog"][aria-label="Account"]'));
+    act(() => {
+      mediaController.setPhone(false);
+    });
     act(() => {
       mediaController.setPhone(false);
     });
@@ -1078,6 +1096,99 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       window.removeEventListener('keydown', onWindowKeyDown);
     }
   });
+
+  it('closes only Select listbox (not enclosing ResponsiveDialog) when Toast is active, and tracks portalContainer reorder', () => {
+    const portalA = document.createElement('div');
+    const portalB = document.createElement('div');
+    document.body.append(portalA, portalB);
+
+    function SelectInDialogHarness(): ReactElement {
+      const [dialogOpen, setDialogOpen] = useState(true);
+      return h(
+        FragmentHost,
+        null,
+        h(ResponsiveDialog, {
+          open: dialogOpen,
+          title: 'Choose role',
+          onClose: () => setDialogOpen(false),
+          children: h(
+            Select,
+            { defaultValue: 'viewer' },
+            h(SelectTrigger, { 'aria-label': 'Role' }, h(SelectValue, null)),
+            h(
+              SelectContent,
+              null,
+              h(SelectItem, { value: 'viewer' }, 'Viewer'),
+              h(SelectItem, { value: 'admin' }, 'Admin'),
+            ),
+          ),
+        }),
+        h(Toaster),
+      );
+    }
+
+    const view = render(h(Providers, null, h(SelectInDialogHarness)));
+    const trigger = document.querySelector('[role="combobox"]')!;
+    fireEvent.keyDown(trigger, { key: 'ArrowDown', bubbles: true });
+    assert.ok(document.querySelector('[role="listbox"]'));
+
+    act(() => {
+      toast.success('Updated');
+    });
+
+    // First Escape closes only the Select listbox while keeping ResponsiveDialog open.
+    fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
+    assert.equal(document.querySelector('[role="listbox"]') === null, true);
+    assert.ok(
+      document.querySelector('[data-slot="responsive-dialog"]'),
+      'Enclosing ResponsiveDialog must stay open after closing Select with Toast active',
+    );
+
+    // Next Escape closes ResponsiveDialog.
+    fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
+    assert.equal(document.querySelector('[data-slot="responsive-dialog"]') === null, true);
+
+    // Reorder test: Dialog A mounted before Dialog B, then A moves to portalB -> A becomes topmost.
+    toast.dismiss();
+    let openA = true;
+    let openB = true;
+    const renderDialogs = (containerA: HTMLElement) =>
+      view.rerender(
+        h(
+          Providers,
+          null,
+          h(ResponsiveDialog, {
+            open: openA,
+            title: 'Dialog A',
+            portalContainer: containerA,
+            onClose: () => {
+              openA = false;
+            },
+            children: h('div', null, 'A'),
+          }),
+          h(ResponsiveDialog, {
+            open: openB,
+            title: 'Dialog B',
+            portalContainer: portalA,
+            onClose: () => {
+              openB = false;
+            },
+            children: h('div', null, 'B'),
+          }),
+          h(Toaster),
+        ),
+      );
+
+    renderDialogs(portalA);
+    renderDialogs(portalB);
+    act(() => {
+      toast.success('Active');
+    });
+
+    fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
+    assert.equal(openA, false, 'Dialog A moved to a new portalContainer becomes topmost');
+    assert.equal(openB, true, 'Dialog B must remain open');
+  });
 });
 
 describe('UIS-P2 Toaster and toast', () => {
@@ -1153,7 +1264,7 @@ describe('UIS-P2 Toaster and toast', () => {
       toast.success('Enregistré');
     });
     const frRegion = document.querySelector('[role="region"][aria-label]')!;
-    assert.match(frRegion.getAttribute('aria-label') ?? '', /Notifications \(F8\)/);
+    assert.match(frRegion.getAttribute('aria-label') ?? '', /Notifications \(touche F8\)/);
     await waitForAnnouncer('polite', /Notification.*Enregistré/);
     assert.ok(document.querySelector('button[aria-label="Fermer"]') !== null);
   });
