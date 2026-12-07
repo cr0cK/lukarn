@@ -3257,6 +3257,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           '.pré\\a0 vu ~ [data-slot="field"] .nbsp-cls-feedback{display:none}' +
           '.état ~ [data-slot="field"] .nonascii-feedback{display:none}' +
           'p[id$="-error-2"]{display:none}' +
+          '[id$="-description-2"] .rich-desc-2-tip{display:none}' +
+          '[data-slot="field-error"].err-contents-hidden > .contents{display:none}' +
           '.contents .contents-tip{visibility:hidden}';
         document.head.appendChild(relStyle);
         const origRelGetComputedStyle = globalThis.getComputedStyle;
@@ -3449,6 +3451,31 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               return new Proxy(base, {
                 get(target, prop) {
                   if (prop === 'visibility') return 'hidden';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            if (elt.classList.contains('rich-desc-2-tip')) {
+              const p = elt.closest('[id]');
+              if (p?.id.endsWith('-description-2')) {
+                return new Proxy(base, {
+                  get(target, prop) {
+                    if (prop === 'display') return 'none';
+                    const v = Reflect.get(target, prop);
+                    return typeof v === 'function' ? v.bind(target) : v;
+                  },
+                });
+              }
+            }
+            if (
+              elt.classList.contains('contents') &&
+              elt.parentElement?.getAttribute('data-slot') === 'field-error' &&
+              elt.parentElement.classList.contains('err-contents-hidden')
+            ) {
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') return 'none';
                   const v = Reflect.get(target, prop);
                   return typeof v === 'function' ? v.bind(target) : v;
                 },
@@ -3704,6 +3731,48 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   h('img', { alt: 'Diagram', role: '\u00a0presentation' }),
                 ),
               ),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Two rich descriptions field'),
+                h(FieldControl, null, h(Input)),
+                h(FieldDescription, null, h('span', null, 'First rich desc')),
+                h(
+                  FieldDescription,
+                  null,
+                  h(
+                    'span',
+                    { className: 'rich-desc-2-tip' },
+                    'Second rich hidden by -description-2',
+                  ),
+                ),
+              ),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Inner contents collapsed error field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { className: 'err-contents-hidden' },
+                  h('span', null, 'Hidden by > .contents display none'),
+                ),
+              ),
+              h(
+                'details',
+                { id: 'details-summary-prep' },
+                h(
+                  'summary',
+                  null,
+                  h(
+                    Field,
+                    null,
+                    h(FieldLabel, null, 'Details first summary field'),
+                    h(FieldControl, null, h(Input)),
+                    h(FieldError, null, 'Summary active error'),
+                  ),
+                ),
+              ),
             ),
           );
           const disabledFieldInput = disabledAndResetView.getByLabelText('Disabled driver field');
@@ -3735,6 +3804,15 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
             'Contents selector tip field',
           );
           const nbspRoleInput = disabledAndResetView.getByLabelText('NBSP presentation role field');
+          const twoRichDescInput = disabledAndResetView.getByLabelText(
+            'Two rich descriptions field',
+          );
+          const errContentsInput = disabledAndResetView.getByLabelText(
+            'Inner contents collapsed error field',
+          );
+          const detailsSummaryInput = disabledAndResetView.getByLabelText(
+            'Details first summary field',
+          );
           assert.equal(explicitHiddenInput.getAttribute('aria-invalid'), null);
           assert.equal(explicitHiddenInput.getAttribute('aria-describedby'), null);
           assert.equal(cssHiddenInput.getAttribute('aria-invalid'), null);
@@ -3752,6 +3830,15 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           );
           assert.equal(contentsTipInput.getAttribute('aria-describedby'), null);
           assert.equal(nbspRoleInput.getAttribute('aria-describedby'), 'nbsp-role-desc');
+          assert.ok(twoRichDescInput.getAttribute('aria-describedby'));
+          assert.equal(
+            twoRichDescInput.getAttribute('aria-describedby')!.includes('-description-2'),
+            false,
+          );
+          assert.equal(errContentsInput.getAttribute('aria-invalid'), null);
+          assert.equal(errContentsInput.getAttribute('aria-describedby'), null);
+          assert.equal(detailsSummaryInput.getAttribute('aria-invalid'), 'true');
+          assert.ok(detailsSummaryInput.getAttribute('aria-describedby'));
           assert.equal(disabledFieldInput.getAttribute('aria-invalid'), 'true');
           await act(async () => {
             (document.getElementById('driver-disabled-input') as HTMLInputElement).disabled = true;
@@ -3830,6 +3917,14 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
             document.getElementById('nbsp-cls-sib')!.classList.remove('pré\u00a0vu');
           });
           assert.ok(nbspSibInput.getAttribute('aria-describedby'));
+
+          await act(async () => {
+            const extraSummary = document.createElement('summary');
+            extraSummary.textContent = 'New first summary';
+            document.getElementById('details-summary-prep')!.prepend(extraSummary);
+          });
+          assert.equal(detailsSummaryInput.getAttribute('aria-invalid'), null);
+          assert.equal(detailsSummaryInput.getAttribute('aria-describedby'), null);
           disabledAndResetView.unmount();
 
           // Reparenting a mounted Field portal container from a hidden parent to a visible parent re-evaluates presence.
@@ -4642,6 +4737,149 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
       false,
     );
     suspenseIsolateView.unmount();
+
+    // Cross-form stopPropagation isolation, disabled uncontrolled reset sync, declined controlled change sync,
+    // and Select root inside disabled fieldset with trigger inside first <legend>.
+    let setForm1Disabled!: (d: boolean) => void;
+    const TwoFormsResetHarness = () => {
+      const [dis1, setDis1] = useState(false);
+      setForm1Disabled = setDis1;
+      return h(
+        'div',
+        null,
+        h(
+          'form',
+          { id: 'select-form-1' },
+          h(
+            Select,
+            { name: 'p1', defaultValue: 'a', disabled: dis1 },
+            h(SelectTrigger, { 'aria-label': 'Picker 1' }, h(SelectValue, { placeholder: 'Pick' })),
+            h(
+              SelectContent,
+              null,
+              h(SelectItem, { value: 'a' }, 'Alpha'),
+              h(SelectItem, { value: 'b' }, 'Beta'),
+            ),
+          ),
+        ),
+        h(
+          'form',
+          {
+            id: 'select-form-2',
+            onChange: (e) => e.stopPropagation(),
+          },
+          h(
+            Select,
+            { name: 'p2', defaultValue: 'x' },
+            h(SelectTrigger, { 'aria-label': 'Picker 2' }, h(SelectValue, { placeholder: 'Pick' })),
+            h(
+              SelectContent,
+              null,
+              h(SelectItem, { value: 'x' }, 'Xray'),
+              h(SelectItem, { value: 'y' }, 'Yankee'),
+            ),
+          ),
+        ),
+      );
+    };
+    const twoFormsView = render(h(TwoFormsResetHarness));
+    const form1 = document.getElementById('select-form-1') as HTMLFormElement;
+    const form2 = document.getElementById('select-form-2') as HTMLFormElement;
+    const p1Trigger = twoFormsView.getByRole('combobox', { name: 'Picker 1' });
+    const p2Select = form2.querySelector('select[name="p2"]') as HTMLSelectElement;
+    await act(async () => {
+      const p1Select = form1.querySelector('select[name="p1"]') as HTMLSelectElement;
+      p1Select.value = 'b';
+      fireEvent.change(p1Select);
+    });
+    assert.equal(p1Trigger.textContent, 'Beta');
+    await act(async () => {
+      setForm1Disabled(true);
+    });
+    await act(async () => {
+      p2Select.value = 'y';
+      fireEvent.change(p2Select);
+    });
+    assert.equal(new window.FormData(form2).get('p2'), 'y');
+    await act(async () => {
+      form1.reset();
+    });
+    assert.equal(new window.FormData(form2).get('p2'), 'y');
+    await act(async () => {
+      setForm1Disabled(false);
+    });
+    assert.equal(p1Trigger.textContent, 'Alpha');
+    assert.equal(new window.FormData(form1).get('p1'), 'a');
+    twoFormsView.unmount();
+
+    const declinedControlledView = render(
+      h(
+        'form',
+        { id: 'select-declined-controlled-form' },
+        h(
+          Select,
+          { name: 'picker', value: 'a', onValueChange: () => {} },
+          h(
+            SelectTrigger,
+            { 'aria-label': 'Declined controlled picker' },
+            h(SelectValue, { placeholder: 'Pick' }),
+          ),
+          h(
+            SelectContent,
+            null,
+            h(SelectItem, { value: 'a' }, 'Alpha'),
+            h(SelectItem, { value: 'b' }, 'Beta'),
+          ),
+        ),
+      ),
+    );
+    const declinedCtrlForm = document.getElementById(
+      'select-declined-controlled-form',
+    ) as HTMLFormElement;
+    const declinedCtrlSelect = declinedCtrlForm.querySelector(
+      'select[name="picker"]',
+    ) as HTMLSelectElement;
+    await act(async () => {
+      declinedCtrlSelect.value = 'b';
+      fireEvent.change(declinedCtrlSelect);
+    });
+    assert.equal(new window.FormData(declinedCtrlForm).get('picker'), 'a');
+    assert.equal(
+      declinedControlledView.getByRole('combobox', { name: 'Declined controlled picker' })
+        .textContent,
+      'Alpha',
+    );
+    declinedControlledView.unmount();
+
+    const rootInsideFieldsetView = render(
+      h(
+        'form',
+        { id: 'select-root-inside-fs-form' },
+        h(
+          'fieldset',
+          { disabled: true },
+          h(
+            Select,
+            { name: 'picker', defaultValue: 'a' },
+            h(
+              'legend',
+              null,
+              h(
+                SelectTrigger,
+                { 'aria-label': 'Root inside fieldset legend picker' },
+                h(SelectValue, { placeholder: 'Pick' }),
+              ),
+            ),
+            h(SelectContent, null, h(SelectItem, { value: 'a' }, 'Alpha')),
+          ),
+        ),
+      ),
+    );
+    const rootInsideFsForm = document.getElementById(
+      'select-root-inside-fs-form',
+    ) as HTMLFormElement;
+    assert.equal(new window.FormData(rootInsideFsForm).get('picker'), 'a');
+    rootInsideFieldsetView.unmount();
   });
 });
 

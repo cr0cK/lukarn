@@ -1,52 +1,100 @@
 import * as SelectPrimitive from '@radix-ui/react-select';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react';
 import {
+  type ChangeEvent,
   type ComponentPropsWithoutRef,
   type ComponentRef,
   createContext,
+  type CSSProperties,
   type Dispatch,
   forwardRef,
   type ReactElement,
   type SetStateAction,
   useCallback,
   useContext,
+  useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { cn } from '@/lib/cn';
+
+interface RegisteredOptionEntry {
+  slotId: string;
+  value: string;
+  disabled: boolean;
+}
 
 interface SelectDisabledSyncContextValue {
   setTriggerDisabled: Dispatch<SetStateAction<boolean>>;
   setTriggerDoc: Dispatch<SetStateAction<Document | null>>;
+  setTriggerFormEl: Dispatch<SetStateAction<HTMLFormElement | null>>;
+  setTriggerHasFormControl: Dispatch<SetStateAction<boolean>>;
+  setLegendPortalTarget: Dispatch<SetStateAction<HTMLElement | null>>;
+  registerOption: (slotId: string, value: string | undefined, disabled: boolean) => void;
 }
 
 const noopSetTriggerDisabled: Dispatch<SetStateAction<boolean>> = () => {};
 const noopSetTriggerDoc: Dispatch<SetStateAction<Document | null>> = () => {};
+const noopSetTriggerFormEl: Dispatch<SetStateAction<HTMLFormElement | null>> = () => {};
+const noopSetTriggerHasFormControl: Dispatch<SetStateAction<boolean>> = () => {};
+const noopSetLegendPortalTarget: Dispatch<SetStateAction<HTMLElement | null>> = () => {};
+const noopRegisterOption = (): void => {};
 
 const SelectDisabledSyncContext = createContext<SelectDisabledSyncContextValue>({
   setTriggerDisabled: noopSetTriggerDisabled,
   setTriggerDoc: noopSetTriggerDoc,
+  setTriggerFormEl: noopSetTriggerFormEl,
+  setTriggerHasFormControl: noopSetTriggerHasFormControl,
+  setLegendPortalTarget: noopSetLegendPortalTarget,
+  registerOption: noopRegisterOption,
 });
+
+const VISUALLY_HIDDEN_SELECT_STYLE: CSSProperties = {
+  position: 'absolute',
+  border: 0,
+  width: '1px',
+  height: '1px',
+  padding: 0,
+  margin: '-1px',
+  overflow: 'hidden',
+  clip: 'rect(0px, 0px, 0px, 0px)',
+  whiteSpace: 'nowrap',
+  wordWrap: 'normal',
+};
+
+function getFirstLegendChild(fieldset: Element): Element | null {
+  for (const child of fieldset.children) {
+    if (child.localName === 'legend') return child;
+  }
+  return null;
+}
 
 function isDisabledByAncestorFieldset(el: Element): boolean {
   for (let p = el.parentElement; p; p = p.parentElement) {
     if (p.localName === 'fieldset' && p.hasAttribute('disabled')) {
-      let firstLegend: Element | null = null;
-      for (const child of p.children) {
-        if (child.localName === 'legend') {
-          firstLegend = child;
-          break;
-        }
-      }
+      const firstLegend = getFirstLegendChild(p);
       if (!firstLegend || !firstLegend.contains(el)) {
         return true;
       }
     }
   }
   return false;
+}
+
+function getDisabledFieldsetExemptionLegend(el: Element): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (p.localName === 'fieldset' && p.hasAttribute('disabled')) {
+      const firstLegend = getFirstLegendChild(p);
+      if (firstLegend instanceof HTMLElement && firstLegend.contains(el)) {
+        return firstLegend;
+      }
+    }
+  }
+  return null;
 }
 
 /** Props accepted by the UIS `Select` root, allowing `null` to reset controlled-empty pickers. */
@@ -67,6 +115,10 @@ export function Select({
   defaultOpen,
   onOpenChange,
   onValueChange,
+  name,
+  form,
+  required,
+  autoComplete,
   children,
   ...props
 }: SelectProps): ReactElement {
@@ -76,6 +128,10 @@ export function Select({
   const rootDisabled = Boolean(disabled);
   const [triggerDisabled, setTriggerDisabled] = useState(false);
   const [triggerDoc, setTriggerDoc] = useState<Document | null>(null);
+  const [triggerFormEl, setTriggerFormEl] = useState<HTMLFormElement | null>(null);
+  const [triggerHasFormControl, setTriggerHasFormControl] = useState(true);
+  const [legendPortalTarget, setLegendPortalTarget] = useState<HTMLElement | null>(null);
+  const [nativeOptions, setNativeOptions] = useState<RegisteredOptionEntry[]>([]);
   const effectiveDisabled = rootDisabled || triggerDisabled;
   const isOpenControlled = open !== undefined;
   const [uncontrolledOpen, setUncontrolledOpen] = useState(() =>
@@ -83,7 +139,15 @@ export function Select({
   );
   const effectiveOpen = effectiveDisabled ? false : isOpenControlled ? open : uncontrolledOpen;
   const prevOpenRef = useRef(effectiveOpen);
-  const changingSelectTargetRef = useRef<HTMLSelectElement | null>(null);
+  const ownSelectRef = useRef<HTMLSelectElement | null>(null);
+  const resolvedValueRef = useRef(resolvedValue);
+  resolvedValueRef.current = resolvedValue;
+  const isValueControlledRef = useRef(isValueControlled);
+  isValueControlledRef.current = isValueControlled;
+  const defaultValueRef = useRef(defaultValue);
+  defaultValueRef.current = defaultValue;
+  const isInternalSelectSyncRef = useRef(false);
+  const mountedSelectValueRef = useRef(resolvedValue);
 
   useLayoutEffect(() => {
     const wasOpen = prevOpenRef.current;
@@ -95,22 +159,75 @@ export function Select({
   }, [effectiveDisabled, effectiveOpen, isOpenControlled, onOpenChange]);
 
   useLayoutEffect(() => {
-    if (!effectiveDisabled || !triggerDoc) return;
-    const onCaptureChange = (event: Event) => {
-      changingSelectTargetRef.current =
-        event.target instanceof HTMLSelectElement ? event.target : null;
+    const selectEl = ownSelectRef.current;
+    if (!selectEl) return;
+    if (selectEl.value !== resolvedValue) {
+      selectEl.value = resolvedValue;
+    }
+  }, [resolvedValue, nativeOptions, legendPortalTarget]);
+
+  useEffect(() => {
+    const selectEl = ownSelectRef.current;
+    if (!selectEl) return;
+    if (mountedSelectValueRef.current === resolvedValue) return;
+    mountedSelectValueRef.current = resolvedValue;
+    isInternalSelectSyncRef.current = true;
+    try {
+      selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+    } finally {
+      isInternalSelectSyncRef.current = false;
+    }
+  }, [resolvedValue]);
+
+  useLayoutEffect(() => {
+    const formEl = form
+      ? triggerDoc?.getElementById(form)
+      : (ownSelectRef.current?.form ?? triggerFormEl);
+    if (!(formEl instanceof HTMLFormElement)) return undefined;
+    const onFormReset = () => {
+      if (!isValueControlledRef.current) {
+        setUncontrolledValue(defaultValueRef.current ?? '');
+      } else {
+        queueMicrotask(() => {
+          if (ownSelectRef.current) {
+            ownSelectRef.current.value = resolvedValueRef.current;
+          }
+        });
+      }
     };
-    const clearCaptureTarget = () => {
-      changingSelectTargetRef.current = null;
-    };
-    triggerDoc.addEventListener('change', onCaptureChange, true);
-    triggerDoc.addEventListener('change', clearCaptureTarget, false);
+    formEl.addEventListener('reset', onFormReset);
     return () => {
-      triggerDoc.removeEventListener('change', onCaptureChange, true);
-      triggerDoc.removeEventListener('change', clearCaptureTarget, false);
-      changingSelectTargetRef.current = null;
+      formEl.removeEventListener('reset', onFormReset);
     };
-  }, [effectiveDisabled, triggerDoc]);
+  }, [form, triggerDoc, triggerFormEl]);
+
+  const registerOption = useCallback(
+    (slotId: string, optValue: string | undefined, optDisabled: boolean) => {
+      setNativeOptions((prev) => {
+        const idx = prev.findIndex((o) => o.slotId === slotId);
+        if (optValue === undefined) {
+          if (idx === -1) return prev;
+          const next = prev.slice();
+          next.splice(idx, 1);
+          return next;
+        }
+        const existing = idx !== -1 ? prev[idx] : undefined;
+        if (existing && existing.value === optValue && existing.disabled === optDisabled) {
+          return prev;
+        }
+        const nextEntry: RegisteredOptionEntry = {
+          slotId,
+          value: optValue,
+          disabled: optDisabled,
+        };
+        if (idx === -1) return [...prev, nextEntry];
+        const next = prev.slice();
+        next[idx] = nextEntry;
+        return next;
+      });
+    },
+    [],
+  );
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
@@ -121,23 +238,68 @@ export function Select({
     [effectiveDisabled, isOpenControlled, onOpenChange],
   );
 
-  const handleValueChange = useCallback(
+  const handleRadixValueChange = useCallback(
     (nextValue: string) => {
+      if (effectiveDisabled) return;
+      if (!isValueControlled) setUncontrolledValue(nextValue);
+      onValueChange?.(nextValue);
+    },
+    [effectiveDisabled, isValueControlled, onValueChange],
+  );
+
+  const handleNativeSelectChange = useCallback(
+    (event: ChangeEvent<HTMLSelectElement>) => {
+      if (isInternalSelectSyncRef.current) return;
+      const nextValue = event.currentTarget.value;
       if (effectiveDisabled) {
-        // Guard uncontrolled selection state AND revert any direct change event dispatched on a disabled companion select.
-        if (changingSelectTargetRef.current) {
-          changingSelectTargetRef.current.value = resolvedValue;
-          changingSelectTargetRef.current = null;
-        }
+        event.currentTarget.value = resolvedValue;
         return;
       }
-      if (!isValueControlled) setUncontrolledValue(nextValue);
+      if (isValueControlled) {
+        event.currentTarget.value = resolvedValue;
+        onValueChange?.(nextValue);
+        return;
+      }
+      setUncontrolledValue(nextValue);
       onValueChange?.(nextValue);
     },
     [effectiveDisabled, isValueControlled, onValueChange, resolvedValue],
   );
 
-  const syncCtx = useMemo(() => ({ setTriggerDisabled, setTriggerDoc }), []);
+  const syncCtx = useMemo(
+    () => ({
+      setTriggerDisabled,
+      setTriggerDoc,
+      setTriggerFormEl,
+      setTriggerHasFormControl,
+      setLegendPortalTarget,
+      registerOption,
+    }),
+    [registerOption],
+  );
+
+  const hasEmptyOption = nativeOptions.some((o) => o.value === '');
+  const isFormControl = Boolean(form) || triggerHasFormControl;
+  const nativeSelectElement = isFormControl ? (
+    <select
+      ref={ownSelectRef}
+      aria-hidden="true"
+      required={required}
+      tabIndex={-1}
+      name={name}
+      autoComplete={autoComplete}
+      disabled={effectiveDisabled}
+      form={form}
+      value={resolvedValue}
+      onChange={handleNativeSelectChange}
+      style={VISUALLY_HIDDEN_SELECT_STYLE}
+    >
+      {resolvedValue === '' && !hasEmptyOption ? <option value="" /> : null}
+      {nativeOptions.map((opt) => (
+        <option key={opt.slotId} value={opt.value} disabled={opt.disabled} />
+      ))}
+    </select>
+  ) : null;
 
   return (
     <SelectDisabledSyncContext.Provider value={syncCtx}>
@@ -146,11 +308,16 @@ export function Select({
         disabled={effectiveDisabled}
         open={effectiveOpen}
         onOpenChange={handleOpenChange}
-        onValueChange={handleValueChange}
+        onValueChange={handleRadixValueChange}
+        autoComplete={autoComplete}
+        form={form}
         {...props}
       >
         {children}
       </SelectPrimitive.Root>
+      {nativeSelectElement && legendPortalTarget
+        ? createPortal(nativeSelectElement, legendPortalTarget)
+        : nativeSelectElement}
     </SelectDisabledSyncContext.Provider>
   );
 }
@@ -177,41 +344,67 @@ export const SelectTrigger = forwardRef<
   { className, children, disabled, asChild: _asChild, ...props },
   ref,
 ): ReactElement {
-  const { setTriggerDisabled, setTriggerDoc } = useContext(SelectDisabledSyncContext);
+  const {
+    setTriggerDisabled,
+    setTriggerDoc,
+    setTriggerFormEl,
+    setTriggerHasFormControl,
+    setLegendPortalTarget,
+  } = useContext(SelectDisabledSyncContext);
   const triggerElRef = useRef<HTMLButtonElement | null>(null);
   const lastDisabledRef = useRef<boolean | null>(null);
+  const lastLegendTargetRef = useRef<HTMLElement | null>(null);
   const ownDisabledProp = Boolean(disabled);
 
   useLayoutEffect(() => {
-    const computeDisabled = (): boolean => {
-      if (ownDisabledProp) return true;
+    const computeState = (): { disabled: boolean; legendTarget: HTMLElement | null } => {
+      if (ownDisabledProp) return { disabled: true, legendTarget: null };
       const button = triggerElRef.current;
-      return button ? isDisabledByAncestorFieldset(button) : false;
+      if (!button) return { disabled: false, legendTarget: null };
+      if (isDisabledByAncestorFieldset(button)) {
+        return { disabled: true, legendTarget: null };
+      }
+      return {
+        disabled: false,
+        legendTarget: getDisabledFieldsetExemptionLegend(button),
+      };
     };
 
-    const syncState = (next: boolean) => {
-      lastDisabledRef.current = next;
-      setTriggerDisabled((prev) => (prev === next ? prev : next));
+    const syncState = (next: { disabled: boolean; legendTarget: HTMLElement | null }) => {
+      lastDisabledRef.current = next.disabled;
+      lastLegendTargetRef.current = next.legendTarget;
+      setTriggerDisabled((prev) => (prev === next.disabled ? prev : next.disabled));
+      setLegendPortalTarget((prev) => (prev === next.legendTarget ? prev : next.legendTarget));
     };
 
-    syncState(computeDisabled());
+    syncState(computeState());
 
     const button = triggerElRef.current;
     const doc = button?.ownerDocument ?? null;
+    const triggerForm = button?.form ?? null;
     setTriggerDoc((prev) => (prev === doc ? prev : doc));
+    setTriggerFormEl((prev) => (prev === triggerForm ? prev : triggerForm));
+    setTriggerHasFormControl(Boolean(triggerForm));
     if (!button || !doc || typeof MutationObserver === 'undefined') {
       return undefined;
     }
 
     let trackedFieldsets: Element[] = [];
-    const fieldsetObserver = new MutationObserver(() => {
+    const handleStructuralChange = () => {
       if (!triggerElRef.current?.isConnected && !ownDisabledProp) return;
-      const next = computeDisabled();
-      if (next === lastDisabledRef.current) return;
+      const next = computeState();
+      if (
+        next.disabled === lastDisabledRef.current &&
+        next.legendTarget === lastLegendTargetRef.current
+      ) {
+        return;
+      }
       flushSync(() => {
         syncState(next);
       });
-    });
+    };
+
+    const fieldsetObserver = new MutationObserver(handleStructuralChange);
 
     const rebindFieldsets = () => {
       fieldsetObserver.disconnect();
@@ -247,11 +440,7 @@ export const SelectTrigger = forwardRef<
       });
       if (!moved) return;
       rebindFieldsets();
-      const next = computeDisabled();
-      if (next === lastDisabledRef.current) return;
-      flushSync(() => {
-        syncState(next);
-      });
+      handleStructuralChange();
     });
     moveObserver.observe(moveRoot, { childList: true, subtree: true });
 
@@ -265,8 +454,17 @@ export const SelectTrigger = forwardRef<
     return () => {
       setTriggerDisabled(false);
       setTriggerDoc(null);
+      setTriggerFormEl(null);
+      setTriggerHasFormControl(true);
+      setLegendPortalTarget(null);
     };
-  }, [setTriggerDisabled, setTriggerDoc]);
+  }, [
+    setTriggerDisabled,
+    setTriggerDoc,
+    setTriggerFormEl,
+    setTriggerHasFormControl,
+    setLegendPortalTarget,
+  ]);
 
   const mergedRef = useCallback(
     (node: HTMLButtonElement | null) => {
@@ -419,6 +617,16 @@ export type SelectItemProps = Omit<
 /** Selectable option row inside `SelectContent`. */
 export const SelectItem = forwardRef<ComponentRef<typeof SelectPrimitive.Item>, SelectItemProps>(
   function SelectItem({ className, children, asChild: _asChild, ...props }, ref): ReactElement {
+    const slotId = useId();
+    const { registerOption } = useContext(SelectDisabledSyncContext);
+    const itemValue = props.value;
+    const itemDisabled = Boolean(props.disabled);
+
+    useLayoutEffect(() => {
+      registerOption(slotId, itemValue, itemDisabled);
+      return () => registerOption(slotId, undefined, false);
+    }, [registerOption, slotId, itemValue, itemDisabled]);
+
     return (
       <SelectPrimitive.Item
         ref={ref}

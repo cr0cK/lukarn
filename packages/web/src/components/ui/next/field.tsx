@@ -937,6 +937,21 @@ function hasVisibleDomContent(
   return false;
 }
 
+function hasRawDomContent(root: Node): boolean {
+  for (let child = root.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType === 3) {
+      if ((child.textContent?.trim().length ?? 0) > 0) return true;
+    } else if (child.nodeType === 1) {
+      const el = child as Element;
+      if (el.localName === 'title' && el.closest('svg') !== null) continue;
+      if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') continue;
+      if (hasControlReachableElementLabel(el)) return true;
+      if (hasRawDomContent(el)) return true;
+    }
+  }
+  return false;
+}
+
 function isContainerSubtreeCollapsed(
   containerEl: Element,
   styleCache: StyleCache,
@@ -1058,6 +1073,9 @@ function isNodeAffected(
   }
   if (target.contains(fieldRoot)) {
     if (kind === 'mutation' && mutationType === 'childList') {
+      if (target.nodeType === 1 && isClosedDetailsElement(target as Element)) {
+        return true;
+      }
       if (addedNodes) {
         for (let i = 0; i < addedNodes.length; i++) {
           const added = addedNodes[i];
@@ -1526,6 +1544,7 @@ function useFeedbackContainerPresence({
           if (inlinePrevAriaHidden !== null) inlineEl.removeAttribute('aria-hidden');
           inlineEl.className = 'contents';
           try {
+            if (isSubtreeCollapsed(inlineEl, styleCache, hiddenRuleLoaded)) return false;
             return hasVisibleDomContent(inlineEl, parentInvisible, styleCache, hiddenRuleLoaded);
           } finally {
             if (inlineHadHidden) inlineEl.setAttribute('hidden', '');
@@ -1569,32 +1588,20 @@ function useFeedbackContainerPresence({
             }
             if (nextContainer) {
               nextReserveSlotId = true;
-            } else if (hasStaticInline && containerSelfInvisible) {
-              if (!hasInlineElement) {
-                nextReserveSlotId = true;
-              } else {
-                const prevInlineVis = containerEl.style.visibility;
-                containerEl.style.visibility = 'visible';
-                try {
-                  nextReserveSlotId = probeInlineElement(false, new Map(), hiddenRuleLoaded);
-                } finally {
-                  containerEl.style.visibility = prevInlineVis;
-                }
-              }
+            } else if (!hasInlineElement) {
+              nextReserveSlotId = hasStaticInline || hasFallback;
+            } else if (hasFallback) {
+              nextReserveSlotId = true;
+            } else if (hasStaticInline && inlineEl) {
+              nextReserveSlotId = hasRawDomContent(inlineEl);
             }
           } else {
             if (!hasInlineElement && (hasStaticInline || hasFallback)) {
               nextReserveSlotId = true;
             } else if (hasFallback) {
               nextReserveSlotId = true;
-            } else if (hasStaticInline && hasInlineElement) {
-              const prevInlineVis = containerEl.style.visibility;
-              containerEl.style.visibility = 'visible';
-              try {
-                nextReserveSlotId = probeInlineElement(false, new Map(), hiddenRuleLoaded);
-              } finally {
-                containerEl.style.visibility = prevInlineVis;
-              }
+            } else if (hasStaticInline && hasInlineElement && inlineEl) {
+              nextReserveSlotId = hasRawDomContent(inlineEl);
             }
           }
         } finally {
