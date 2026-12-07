@@ -221,19 +221,22 @@ name="theme-color">`, checks `--color-ink-*` ordering, and asserts numerical WCA
   - Strict `portalContainer` containment: when a caller passes a concrete non-null `HTMLElement` as
     `portalContainer` to a tooltip (`TooltipContent`, or `IconButton` for its tooltip bubble) or
     modal content primitive (`DialogContent`, `AlertDialogContent`, `ui/sheet.tsx` `SheetContent`,
-    `ResponsiveDialog`), the portaled overlay mounts strictly inside that container without
-    reparenting to `document.body` or mutating external page chrome's layout or stacking styles
-    (such as `BottomTabs` at `z-30`; managed stack layers like `[data-slot="toast-viewport"]` and
-    temporary modal `aria-hidden` background masking, `body` scroll locking, and `pointer-events`
-    blocking remain permitted; `null` or `undefined` resolves to `document.body`). Foreground
-    body-portaled modals stay at `>= z-50` above `BottomTabs`, foreground tooltips inside an active
-    modal's overlay parent context (`DialogContent`, `AlertDialogContent`, `SheetContent`, or
-    `ResponsiveDialog` `children`/`footer`, excluding `ResponsiveDialog`'s header `description`)
-    layer above their dialog when default-portaled or portaled into a stacking-compatible
-    enclosing/shared container, and callers passing a concrete `portalContainer` supply an
-    effective stacking context above surrounding chrome (or the owning dialog) whenever the
-    overlay needs to paint above it (as `Lightbox`'s `.theme-dark` island does inside its `z-50`
-    viewer).
+    `ResponsiveDialog`), the settled portaled overlay stays inside that container without
+    reparenting to `document.body` or mutating unrelated external page chrome such as `BottomTabs`
+    (`z-30`) (portal hosts append inside `portalContainer`, managed overlay layers such as
+    `[data-slot="toast-viewport"]` coordinate through the overlay stack, temporary modal
+    `aria-hidden` background masking and `body` scroll/pointer locking remain permitted, and `null`
+    or `undefined` resolves to `document.body`). With default styling (not overridden by caller
+    `style`/`className`), foreground body-portaled modals stay at `>= z-50` above `BottomTabs`, and
+    tooltips rendered inside an active modal's overlay parent context (`Dialog`, `AlertDialog`,
+    `ui/sheet.tsx` `Sheet`, or `ResponsiveDialog` `children`/`footer`, excluding
+    `ResponsiveDialog`'s header `description`) layer above that dialog when default-portaled or
+    portaled into a stacking-compatible enclosing/shared container whose ancestor stacking contexts
+    are not altered by external stylesheet-only rules. Callers supplying a concrete
+    `portalContainer` are responsible for its effective stacking context and containing-block
+    geometry (such as avoiding `transform` or `overflow: hidden` when viewport coverage or painting
+    above surrounding chrome or an owning dialog is required, as `Lightbox`'s `.theme-dark` island
+    does inside its `z-50` viewer).
   - `Tabs`: horizontal tab list with clear active state and keyboard arrow navigation.
   - `Table` (`Table`, `TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell`): uniform
     `54px` minimum row heights, `--color-border` hairlines, and `--color-tint` row hover.
