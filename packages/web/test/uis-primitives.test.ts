@@ -13,7 +13,9 @@ import {
 import { JSDOM } from 'jsdom';
 import {
   type CSSProperties,
+  type ReactElement,
   type ReactNode,
+  cloneElement,
   createElement as h,
   createRef,
   Fragment,
@@ -3242,7 +3244,9 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           '.driver-disabled:disabled ~ [data-slot="field"] .disabled-feedback{display:none}' +
           '.driver-reset:checked ~ [data-slot="field"] .reset-feedback{display:none}' +
           '.driver-inside-reset:checked ~ [data-slot="field-error"] .inside-reset-feedback{display:none}' +
-          '.driver-focus:focus-within ~ [data-slot="field"] .focus-within-feedback{display:none}';
+          '.driver-focus:focus-within ~ [data-slot="field"] .focus-within-feedback{display:none}' +
+          '.class-rm-driver ~ [data-slot="field"] .class-rm-feedback{display:none}' +
+          '.chained-driver[data-on] + .chained-spacer + [data-slot="field"] .chained-feedback{display:none}';
         document.head.appendChild(relStyle);
         const origRelGetComputedStyle = globalThis.getComputedStyle;
         let measuredStyleCalls = 0;
@@ -3317,6 +3321,28 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               return new Proxy(base, {
                 get(target, prop) {
                   if (prop === 'display') return focusWithinActive ? 'none' : 'inline';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            if (elt.classList.contains('class-rm-feedback')) {
+              const drv = document.getElementById('class-rm-sib');
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') {
+                    return drv?.classList.contains('class-rm-driver') ? 'none' : 'inline';
+                  }
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            if (elt.classList.contains('chained-feedback')) {
+              const drv = document.getElementById('chained-sib');
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') return drv?.hasAttribute('data-on') ? 'none' : 'inline';
                   const v = Reflect.get(target, prop);
                   return typeof v === 'function' ? v.bind(target) : v;
                 },
@@ -3442,6 +3468,23 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   h('span', { className: 'focus-within-feedback' }, 'Focus within err'),
                 ),
               ),
+              h('div', { id: 'class-rm-sib', className: 'class-rm-driver' }),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Class remove field'),
+                h(FieldControl, null, h(Input)),
+                h(FieldError, null, h('span', { className: 'class-rm-feedback' }, 'Class rm err')),
+              ),
+              h('div', { id: 'chained-sib', className: 'chained-driver', 'data-on': 'true' }),
+              h('div', { className: 'chained-spacer' }),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Chained sibling field'),
+                h(FieldControl, null, h(Input)),
+                h(FieldError, null, h('span', { className: 'chained-feedback' }, 'Chained err')),
+              ),
             ),
           );
           const disabledFieldInput = disabledAndResetView.getByLabelText('Disabled driver field');
@@ -3450,6 +3493,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
             'driver-inside-reset-cb',
           ) as HTMLInputElement;
           const focusWithinFieldInput = disabledAndResetView.getByLabelText('Focus within field');
+          const classRmInput = disabledAndResetView.getByLabelText('Class remove field');
+          const chainedInput = disabledAndResetView.getByLabelText('Chained sibling field');
           assert.equal(disabledFieldInput.getAttribute('aria-invalid'), 'true');
           await act(async () => {
             (document.getElementById('driver-disabled-input') as HTMLInputElement).disabled = true;
@@ -3484,6 +3529,20 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           });
           assert.equal(focusWithinFieldInput.getAttribute('aria-invalid'), null);
           assert.equal(focusWithinFieldInput.getAttribute('aria-describedby'), null);
+
+          assert.equal(classRmInput.getAttribute('aria-invalid'), null);
+          await act(async () => {
+            document.getElementById('class-rm-sib')!.classList.remove('class-rm-driver');
+          });
+          assert.equal(classRmInput.getAttribute('aria-invalid'), 'true');
+          assert.ok(classRmInput.getAttribute('aria-describedby'));
+
+          assert.equal(chainedInput.getAttribute('aria-invalid'), null);
+          await act(async () => {
+            document.getElementById('chained-sib')!.removeAttribute('data-on');
+          });
+          assert.equal(chainedInput.getAttribute('aria-invalid'), 'true');
+          assert.ok(chainedInput.getAttribute('aria-describedby'));
           disabledAndResetView.unmount();
 
           // Unrelated `<input>` BEFORE 50 rich fields with matching `.reset-feedback` RHS + spaced `~`: 0 calls.
@@ -3685,6 +3744,8 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
       document.activeElement === summerOption,
       `expected initial focus on Summer, got ${document.activeElement?.textContent}`,
     );
+    assert.ok(summerOption.className.includes('rounded-md'));
+    assert.equal(summerOption.className.includes('rounded-sm'), false);
 
     fireEvent.keyDown(summerOption, { key: 'ArrowDown' });
     await nextTick();
@@ -3873,6 +3934,37 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     const nativeHiddenSelect = disabledForm.querySelector('select');
     assert.equal(nativeHiddenSelect?.disabled, true);
     disabledFormView.unmount();
+
+    const CloneDisableWrapper = ({
+      children,
+    }: {
+      children: ReactElement<{ disabled?: boolean }>;
+    }) => cloneElement(children, { disabled: true });
+    const clonedView = render(
+      h(
+        'form',
+        { id: 'select-cloned-form' },
+        h(
+          Select,
+          { name: 'album', required: true, value: null },
+          h(
+            CloneDisableWrapper,
+            null,
+            h(
+              SelectTrigger,
+              { 'aria-label': 'Cloned disabled album picker' },
+              h(SelectValue, { placeholder: 'Pick album' }),
+            ),
+          ),
+          h(SelectContent, null, h(SelectItem, { value: 'a1' }, 'Summer')),
+        ),
+      ),
+    );
+    const clonedForm = document.getElementById('select-cloned-form') as HTMLFormElement;
+    assert.equal(clonedForm.checkValidity(), true);
+    assert.equal(new window.FormData(clonedForm).has('album'), false);
+    assert.equal(clonedForm.querySelector('select')?.disabled, true);
+    clonedView.unmount();
   });
 });
 

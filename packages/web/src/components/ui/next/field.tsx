@@ -325,6 +325,7 @@ export const FieldControl = forwardRef<HTMLElement, FieldControlProps>(function 
     </Slot>
   );
 });
+FieldControl.displayName = 'FieldControl';
 
 /** Props accepted by `FieldDescription`. */
 export type FieldDescriptionProps = HTMLAttributes<HTMLElement>;
@@ -344,7 +345,10 @@ function getCachedComputedStyle(el: Element, styleCache?: StyleCache): CSSStyleD
 
 interface RelationalTrigger {
   isHas: boolean;
-  lhsMatchSelector: string | null;
+  lhsMatchSelectors: string[];
+  lhsHasOpenSelector: boolean;
+  lhsClassNames: Set<string>;
+  lhsIds: Set<string>;
   rhsMatchSelector: string | null;
   watchedAttributes: Set<string>;
   watchesClasses: boolean;
@@ -391,6 +395,30 @@ function extractCompoundBeforeOp(part: string): string {
     }
   }
   return trimmed;
+}
+
+function extractCompoundsFromSelector(part: string): string[] {
+  const trimmed = part.trim();
+  if (!trimmed) return [];
+  const compounds: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === '(' || ch === '[') depth++;
+    else if ((ch === ')' || ch === ']') && depth > 0) depth--;
+    else if (
+      depth === 0 &&
+      (ch === '~' || ch === '+' || ch === '>' || ch === ' ' || ch === '\t' || ch === '\n')
+    ) {
+      const slice = trimmed.slice(start, i).trim();
+      if (slice) compounds.push(slice);
+      start = i + 1;
+    }
+  }
+  const tail = trimmed.slice(start).trim();
+  if (tail) compounds.push(tail);
+  return compounds;
 }
 
 function stripDynamicConditionsForMatching(
@@ -457,7 +485,6 @@ function collectRelationalTriggerText(selectorText: string, info: ExternalCssInf
     const rhsAll = hasHas
       ? part.slice(0, part.indexOf(':has(')).trim()
       : part.slice(lastSiblingOp + 1);
-    const lhsSubject = hasHas ? null : extractCompoundBeforeOp(lhsAll);
     const rhsLeafRaw = rhsAll ? extractCompoundBeforeOp(rhsAll) : '';
 
     const watchedAttributes = new Set<string>();
@@ -477,13 +504,41 @@ function collectRelationalTriggerText(selectorText: string, info: ExternalCssInf
       }
     }
 
+    const lhsClassNames = new Set<string>();
+    let clsMatch: RegExpExecArray | null;
+    const clsPattern = /(?:^|[^\\])\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g;
+    while ((clsMatch = clsPattern.exec(lhsAll)) !== null) {
+      if (clsMatch[1]) lhsClassNames.add(clsMatch[1]);
+    }
+    const lhsIds = new Set<string>();
+    let idMatch: RegExpExecArray | null;
+    const idPattern = /#([a-zA-Z_-][a-zA-Z0-9_-]*)/g;
+    while ((idMatch = idPattern.exec(lhsAll)) !== null) {
+      if (idMatch[1]) lhsIds.add(idMatch[1]);
+    }
+
+    const lhsCompounds = hasHas ? [] : extractCompoundsFromSelector(lhsAll);
+    const lhsMatchSelectors: string[] = [];
+    let lhsHasOpenSelector = false;
+    for (const compound of lhsCompounds) {
+      const stripped = stripDynamicConditionsForMatching(compound, true);
+      if (!stripped) {
+        lhsHasOpenSelector = true;
+        break;
+      }
+      lhsMatchSelectors.push(stripped);
+    }
+
     const trigger: RelationalTrigger = {
       isHas: hasHas,
-      lhsMatchSelector: lhsSubject ? stripDynamicConditionsForMatching(lhsSubject, true) : null,
+      lhsMatchSelectors,
+      lhsHasOpenSelector,
+      lhsClassNames,
+      lhsIds,
       rhsMatchSelector: rhsLeafRaw ? stripDynamicConditionsForMatching(rhsLeafRaw, false) : null,
       watchedAttributes,
-      watchesClasses: /(?:^|[^\\])\.[a-zA-Z_-]/.test(lhsAll),
-      watchesIds: lhsAll.includes('#'),
+      watchesClasses: lhsClassNames.size > 0,
+      watchesIds: lhsIds.size > 0,
       hasInputStatePseudo:
         /:(?:placeholder-shown|user-invalid|out-of-range|indeterminate|read-write|user-valid|read-only|in-range|disabled|required|optional|checked|enabled|default|invalid|blank|empty|valid)(?![a-zA-Z0-9_-])/i.test(
           lhsAll,
@@ -929,6 +984,28 @@ function entryMatchesRhsLeaf(entryEl: Element, rhsSelector: string | null): bool
   }
 }
 
+function candidateMatchesRelationalTrigger(
+  candidate: Element,
+  trigger: RelationalTrigger,
+  attributeName: string | null,
+  oldValue?: string | null,
+): boolean {
+  if (trigger.lhsHasOpenSelector || trigger.lhsMatchSelectors.length === 0) return true;
+  if (trigger.lhsMatchSelectors.some((sel) => safeMatchesSelector(candidate, sel))) return true;
+  if (oldValue != null && attributeName !== null) {
+    const attrLower = attributeName.toLowerCase();
+    if (attrLower === 'class' && trigger.lhsClassNames.size > 0) {
+      for (const token of oldValue.split(/\s+/)) {
+        if (token && trigger.lhsClassNames.has(token)) return true;
+      }
+    }
+    if (attrLower === 'id' && trigger.lhsIds.has(oldValue)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isNodeAffected(
   entry: PresenceCoordinatorEntry,
   target: Node,
@@ -936,6 +1013,7 @@ function isNodeAffected(
   kind: 'input' | 'focus' | 'toggle' | 'mutation' | 'reset',
   attributeName: string | null,
   mutationType?: MutationRecordType,
+  oldValue?: string | null,
 ): boolean {
   const fieldRoot = entry.el.closest('[data-slot="field"]') ?? entry.el;
   if (fieldRoot.contains(target)) {
@@ -1003,10 +1081,7 @@ function isNodeAffected(
       } else {
         if (!targetFollowsField || !sharesDirectSibling) continue;
       }
-      if (
-        trigger.lhsMatchSelector &&
-        !safeMatchesSelector(matchedCandidate, trigger.lhsMatchSelector)
-      ) {
+      if (!candidateMatchesRelationalTrigger(matchedCandidate, trigger, attributeName, oldValue)) {
         continue;
       }
       if (!entryMatchesRhsLeaf(entry.el, trigger.rhsMatchSelector)) {
@@ -1125,12 +1200,13 @@ function getDocumentCoordinator(doc: Document): DocumentPresenceCoordinator {
     kind: 'input' | 'focus' | 'toggle' | 'mutation' | 'reset',
     attributeName: string | null,
     mutationType?: MutationRecordType,
+    oldValue?: string | null,
   ): PresenceCoordinatorEntry[] => {
     const css = coordinator.getCssInfo();
     const affected: PresenceCoordinatorEntry[] = [];
     for (const entry of entries) {
       if (!entry.active || !entry.el.isConnected) continue;
-      if (isNodeAffected(entry, target, css, kind, attributeName, mutationType)) {
+      if (isNodeAffected(entry, target, css, kind, attributeName, mutationType, oldValue)) {
         affected.push(entry);
       }
     }
@@ -1178,6 +1254,7 @@ function getDocumentCoordinator(doc: Document): DocumentPresenceCoordinator {
         'mutation',
         mutation.attributeName,
         mutation.type,
+        mutation.oldValue,
       )) {
         if (entry !== excludeEntry) affectedSet.add(entry);
       }
@@ -1200,6 +1277,7 @@ function getDocumentCoordinator(doc: Document): DocumentPresenceCoordinator {
     observer.observe(doc.documentElement, {
       childList: true,
       attributes: true,
+      attributeOldValue: true,
       subtree: true,
     });
   }

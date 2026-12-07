@@ -6,6 +6,7 @@ import {
   type ComponentRef,
   createContext,
   forwardRef,
+  Fragment,
   isValidElement,
   type ReactElement,
   type ReactNode,
@@ -22,19 +23,30 @@ const SelectDisabledSyncContext = createContext<
   ((slotId: string, disabled: boolean) => void) | null
 >(null);
 
-function inspectSelectTriggerInChildren(nodes: ReactNode): { found: boolean; disabled: boolean } {
+function inspectSelectTriggerInChildren(
+  nodes: ReactNode,
+  inheritedDisabled = false,
+): { found: boolean; disabled: boolean } {
   let found = false;
   let disabled = false;
   Children.forEach(nodes, (child) => {
     if (!isValidElement<{ disabled?: boolean; children?: ReactNode }>(child)) return;
     if (child.type === SelectTrigger) {
       found = true;
-      if (child.props.disabled) disabled = true;
+      if (inheritedDisabled || child.props.disabled) disabled = true;
       return;
     }
     if (child.type === Select) return;
+    const isPassThrough =
+      typeof child.type === 'string' ||
+      child.type === Fragment ||
+      (child.type as { displayName?: string }).displayName === 'FieldControl';
+    if (!isPassThrough) return;
     if (child.props.children !== undefined) {
-      const nested = inspectSelectTriggerInChildren(child.props.children);
+      const nested = inspectSelectTriggerInChildren(
+        child.props.children,
+        inheritedDisabled || Boolean(child.props.disabled),
+      );
       if (nested.found) {
         found = true;
         if (nested.disabled) disabled = true;
@@ -68,12 +80,15 @@ export function Select({ value, disabled, children, ...props }: SelectProps): Re
   }, []);
   const inspectedTrigger = inspectSelectTriggerInChildren(children);
   const effectiveDisabled = Boolean(
-    disabled || (inspectedTrigger.found ? inspectedTrigger.disabled : hasDisabledTrigger),
+    disabled || hasDisabledTrigger || (inspectedTrigger.found && inspectedTrigger.disabled),
   );
+  const resolvedDisabled = inspectedTrigger.found
+    ? Boolean(disabled || inspectedTrigger.disabled)
+    : effectiveDisabled;
 
   return (
     <SelectDisabledSyncContext.Provider value={syncTriggerDisabled}>
-      <SelectPrimitive.Root value={rootValue} disabled={effectiveDisabled} {...props}>
+      <SelectPrimitive.Root value={rootValue} disabled={resolvedDisabled} {...props}>
         {children}
       </SelectPrimitive.Root>
     </SelectDisabledSyncContext.Provider>
@@ -248,7 +263,7 @@ export const SelectItem = forwardRef<ComponentRef<typeof SelectPrimitive.Item>, 
         ref={ref}
         data-slot="select-item"
         className={cn(
-          'relative flex w-full cursor-pointer items-center rounded-sm py-1.5 pr-8 pl-2 text-sm text-popover-foreground select-none focus:bg-tint focus:shadow-[inset_0_0_0_4px_var(--color-card)] focus:-outline-offset-3 focus:outline-ring [&:focus:not(:focus-visible)]:shadow-none focus-visible:outline-2 focus-visible:-outline-offset-3 focus-visible:outline-ring data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+          'relative flex w-full cursor-pointer items-center rounded-md py-1.5 pr-8 pl-2 text-sm text-popover-foreground select-none focus:bg-tint focus:shadow-[inset_0_0_0_4px_var(--color-card)] focus:-outline-offset-3 focus:outline-ring [&:focus:not(:focus-visible)]:shadow-none focus-visible:outline-2 focus-visible:-outline-offset-3 focus-visible:outline-ring data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
           className,
         )}
         {...props}
