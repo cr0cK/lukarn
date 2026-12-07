@@ -1685,17 +1685,35 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           };
         },
       };
+      let emptySelfCalls = 0;
+      const emptySingleSelfIter = {
+        [Symbol.iterator]() {
+          emptySelfCalls += 1;
+          if (emptySelfCalls > 1) throw new Error('Empty self-iterator acquired twice on retry');
+          return this;
+        },
+        next(): IteratorResult<string> {
+          return { done: true, value: undefined };
+        },
+      };
       const NextOnlyHarness = () => {
-        const [{ susp, node }, setState] = useState<{ susp: boolean; node: ReactNode }>(() => ({
+        const [{ susp, node, descNode }, setState] = useState<{
+          susp: boolean;
+          node: ReactNode;
+          descNode: ReactNode;
+        }>(() => ({
           susp: false,
           node: 'Committed next-only',
+          descNode: null,
         }));
-        setNextOnlyState = setState;
+        setNextOnlyState = ({ susp: nextSusp, node: nextNode }) =>
+          setState({ susp: nextSusp, node: nextNode, descNode: emptySingleSelfIter });
         return h(
           Field,
           { id: 'next-only' },
           h(FieldLabel, null, 'Next only'),
           h(FieldControl, null, h(Input)),
+          h(FieldDescription, null, descNode),
           h(FieldError, null, node),
           susp ? h(NextOnlySuspender) : null,
         );
@@ -1714,6 +1732,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         await nextOnlyPromise;
       });
       assert.equal(singleRetryCalls, 1);
+      assert.equal(emptySelfCalls, 1);
       assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Self-iter Suspense error');
 
       let resolveBagRetry!: () => void;
@@ -1726,6 +1745,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         return null;
       };
       let setBagState!: (next: { susp: boolean; node: ReactNode }) => void;
+      const reusedBagErrorSlot = h(FieldError, null, repeatableBag);
       const BagHarness = () => {
         const [{ susp, node }, setState] = useState<{ susp: boolean; node: ReactNode }>(() => ({
           susp: false,
@@ -1737,7 +1757,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           { id: 'repeatable-bag' },
           h(FieldLabel, null, 'Repeatable bag'),
           h(FieldControl, null, h(Input)),
-          h(FieldError, null, node),
+          node === repeatableBag ? reusedBagErrorSlot : h(FieldError, null, node),
           susp ? h(BagSuspender) : null,
         );
       };
@@ -1956,6 +1976,15 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                 { id: 'hidden-ref-label', hidden: true },
                 h('span', { hidden: true }, 'Valid hidden name'),
               ),
+              h(
+                'div',
+                { hidden: true },
+                h(
+                  'span',
+                  { id: 'ancestor-hidden-target' },
+                  h('span', { hidden: true }, 'Ancestor hidden name'),
+                ),
+              ),
               h('span', { id: 'aria-target-only', role: 'img', 'aria-label': 'Valid ARIA name' }),
               h('span', { id: 'live-ext-target' }, ''),
               h(
@@ -1967,6 +1996,17 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                   FieldError,
                   null,
                   h('span', { role: 'img', 'aria-labelledby': 'hidden-ref-label' }),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'ancestor-hidden-field' },
+                h(FieldLabel, null, 'Ancestor hidden field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  null,
+                  h('span', { role: 'img', 'aria-labelledby': 'ancestor-hidden-target' }),
                 ),
               ),
               h(
@@ -1999,6 +2039,10 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           'true',
         );
         assert.equal(
+          wrappedRetryView.getByLabelText('Ancestor hidden field').getAttribute('aria-invalid'),
+          'true',
+        );
+        assert.equal(
           wrappedRetryView.getByLabelText('ARIA target field').getAttribute('aria-invalid'),
           'true',
         );
@@ -2018,12 +2062,22 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           'Initial fallback',
         );
         await act(async () => {
+          const section = document.createElement('section');
+          section.id = 'late-ext-section';
           const lateTarget = document.createElement('span');
           lateTarget.id = 'late-ext-target';
           lateTarget.textContent = 'Late inserted name';
-          document.getElementById('ext-label-root')!.appendChild(lateTarget);
+          section.appendChild(lateTarget);
+          document.getElementById('ext-label-root')!.appendChild(section);
         });
         assert.equal(document.getElementById('live-ext-field-error')?.textContent, '');
+        await act(async () => {
+          document.getElementById('late-ext-section')!.remove();
+        });
+        assert.equal(
+          document.getElementById('live-ext-field-error')?.textContent,
+          'Initial fallback',
+        );
       } finally {
         Object.defineProperty(Object, 'hasOwn', { value: savedHasOwn, configurable: true });
       }

@@ -374,7 +374,17 @@ function isSelfInvisible(el: Element): boolean {
 }
 
 function isElementHiddenForAccName(el: Element): boolean {
-  return isSubtreeCollapsed(el) || isSelfInvisible(el);
+  if (isSubtreeCollapsed(el) || isSelfInvisible(el)) return true;
+  let visibilityOverridden = 'style' in el && (el as HTMLElement).style?.visibility === 'visible';
+  for (let anc = el.parentElement; anc; anc = anc.parentElement) {
+    if (isSubtreeCollapsed(anc)) return true;
+    if (!visibilityOverridden) {
+      const vis = 'style' in anc ? (anc as HTMLElement).style?.visibility : undefined;
+      if (vis === 'visible') visibilityOverridden = true;
+      else if (vis === 'hidden' || vis === 'collapse') return true;
+    }
+  }
+  return false;
 }
 
 function hasLabelledByTargetContent(
@@ -547,12 +557,11 @@ function useRenderedElementPresence(
           subtree: true,
           attributes: true,
         });
-        addObserveTarget(registrations, target.parentElement, {
-          childList: true,
-          attributes: true,
-        });
-        for (let anc = target.parentElement?.parentElement; anc; anc = anc.parentElement) {
-          addObserveTarget(registrations, anc, { attributes: true });
+        for (let anc = target.parentElement; anc; anc = anc.parentElement) {
+          addObserveTarget(registrations, anc, {
+            childList: true,
+            attributes: true,
+          });
         }
       }
       addObserveTarget(registrations, el.ownerDocument?.head, {
@@ -763,6 +772,14 @@ function useNormalizedChildren(allProps: { children?: ReactNode }): NormalizedNo
     }
     iterablesForCommit = seenIterables;
     pendingCacheRef.current.set(allProps, { entry: resolved, iterables: seenIterables });
+    if (seenIterables.size === 0) {
+      // Keep repeatable-iterable / callable-cursor cache only across synchronous same-turn
+      // StrictMode re-invocations; drop it before async Suspense retries so live mutations apply.
+      const pendingCache = pendingCacheRef.current;
+      const clearPending = () => pendingCache.delete(allProps);
+      if (typeof queueMicrotask === 'function') queueMicrotask(clearPending);
+      else void Promise.resolve().then(clearPending);
+    }
   }
 
   useLayoutEffect(() => {
@@ -890,11 +907,11 @@ function normalizeRenderableNode(
       if (step.done) break;
       items.push(step.value);
     }
+    if (isSinglePass) {
+      nextDrained?.set(value, items);
+      replayedInPass?.add(value);
+    }
     if (items.length > 0) {
-      if (isSinglePass) {
-        nextDrained?.set(value, items);
-        replayedInPass?.add(value);
-      }
       return normalizeRenderableNode(
         items,
         prevDrained,
