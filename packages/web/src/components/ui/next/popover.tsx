@@ -98,7 +98,7 @@ export const PopoverContent = forwardRef<
   const mergedRef = useMergedRef(ref, attachContentRef);
   const { host: portalHost, bridge: portalBridge } = useStablePortalHost(
     portalContainer,
-    !hiddenBehindModal,
+    (overlay ? overlay.open : Boolean(contentEl)) && !hiddenBehindModal,
   );
 
   useRegisterOverlayEscape(

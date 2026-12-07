@@ -160,7 +160,10 @@ export const DropdownMenuSubContent = forwardRef<
   const overlay = useOverlayClose();
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
-  const { host: portalHost, bridge: portalBridge } = useStablePortalHost(portalContainer);
+  const { host: portalHost, bridge: portalBridge } = useStablePortalHost(
+    portalContainer,
+    Boolean(contentEl),
+  );
 
   useRegisterOverlayEscape(
     (event) => {
@@ -241,7 +244,7 @@ export const DropdownMenuContent = forwardRef<
   const mergedRef = useMergedRef(ref, attachContentRef);
   const { host: portalHost, bridge: portalBridge } = useStablePortalHost(
     portalContainer,
-    !hiddenBehindModal,
+    (overlay ? overlay.open : Boolean(contentEl)) && !hiddenBehindModal,
   );
 
   useRegisterOverlayEscape(

@@ -196,7 +196,8 @@ function getLastActiveModal(): { id: symbol; ancestorIds: readonly symbol[] } | 
   return { id: entry.id, ancestorIds: ancestors };
 }
 
-const LIVE_REGION_SELECTOR = '[aria-live], [role="status"], [role="alert"]';
+const LIVE_REGION_ROLES: ReadonlySet<string> = new Set(['status', 'alert']);
+const LIVE_REGION_SELECTOR = '[aria-live], [role~="status"], [role~="alert"]';
 const INTERACTIVE_CONTROL_SELECTOR = [
   'button',
   'a',
@@ -206,32 +207,35 @@ const INTERACTIVE_CONTROL_SELECTOR = [
   'summary',
   '[tabindex]',
   '[contenteditable]:not([contenteditable="false"])',
-  '[role="button"]',
-  '[role="link"]',
-  '[role="textbox"]',
-  '[role="searchbox"]',
-  '[role="combobox"]',
-  '[role="listbox"]',
-  '[role="option"]',
-  '[role="checkbox"]',
-  '[role="radio"]',
-  '[role="switch"]',
-  '[role="slider"]',
-  '[role="spinbutton"]',
-  '[role="menuitem"]',
-  '[role="menuitemcheckbox"]',
-  '[role="menuitemradio"]',
-  '[role="tab"]',
-  '[role="treeitem"]',
-  '[role="gridcell"]',
+  '[role~="button"]',
+  '[role~="link"]',
+  '[role~="textbox"]',
+  '[role~="searchbox"]',
+  '[role~="combobox"]',
+  '[role~="listbox"]',
+  '[role~="option"]',
+  '[role~="checkbox"]',
+  '[role~="radio"]',
+  '[role~="switch"]',
+  '[role~="slider"]',
+  '[role~="spinbutton"]',
+  '[role~="menuitem"]',
+  '[role~="menuitemcheckbox"]',
+  '[role~="menuitemradio"]',
+  '[role~="tab"]',
+  '[role~="treeitem"]',
+  '[role~="gridcell"]',
 ].join(', ');
 
 function isLiveRegionEl(el: Element): boolean {
-  return (
-    el.hasAttribute('aria-live') ||
-    el.getAttribute('role') === 'status' ||
-    el.getAttribute('role') === 'alert'
-  );
+  if (el.hasAttribute('aria-live')) return true;
+  const roleAttr = el.getAttribute('role');
+  if (!roleAttr) return false;
+  return roleAttr
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .some((token) => LIVE_REGION_ROLES.has(token));
 }
 
 function hasLiveRegionDescendant(el: Element): boolean {
@@ -338,7 +342,7 @@ function releaseExternalAriaHidden(mutations: MutationRecord[]): boolean {
   const byTarget = new Map<Element, MutationRecord[]>();
 
   for (const mutation of mutations) {
-    if (mutation.addedNodes.length > 0) {
+    if (mutation.addedNodes.length > 0 || mutation.removedNodes.length > 0) {
       changed = true;
     }
     if (mutation.type === 'attributes' && mutation.target instanceof Element) {
@@ -486,7 +490,8 @@ function syncOverlayAriaVisibility(): void {
 
   if (typeof document === 'undefined') return;
   const exposedEntries = getExposedOverlays();
-  if (exposedEntries.length === 0) {
+  const activeModal = getLastModalOverlay();
+  if (!activeModal) {
     for (const el of Array.from(appOwnedAriaHiddenEls)) {
       if (el.getAttribute('aria-hidden') !== 'true') {
         el.setAttribute('aria-hidden', 'true');
@@ -496,7 +501,8 @@ function syncOverlayAriaVisibility(): void {
         const ObserverCtor =
           el.ownerDocument.defaultView?.MutationObserver ?? globalThis.MutationObserver;
         if (typeof ObserverCtor === 'function') {
-          const pendingCleanupObserver = new ObserverCtor(() => {
+          const pendingCleanupObserver = new ObserverCtor((mutations) => {
+            releaseExternalAriaHidden(mutations);
             if (el.getAttribute('data-aria-hidden') !== 'true') {
               if (appOwnedAriaHiddenEls.has(el) && el.getAttribute('aria-hidden') !== 'true') {
                 el.setAttribute('aria-hidden', 'true');
@@ -508,6 +514,7 @@ function syncOverlayAriaVisibility(): void {
           pendingCleanupObserver.observe(el, {
             attributes: true,
             attributeFilter: ['aria-hidden', 'data-aria-hidden'],
+            attributeOldValue: true,
           });
           managedHostObservers.push(pendingCleanupObserver);
           continue;
@@ -515,6 +522,8 @@ function syncOverlayAriaVisibility(): void {
       }
       appOwnedAriaHiddenEls.delete(el);
     }
+  }
+  if (exposedEntries.length === 0) {
     return;
   }
 
@@ -527,7 +536,6 @@ function syncOverlayAriaVisibility(): void {
   const revealedChain = new Set<Element>();
   const rootsToHideSiblingsUnder = new Set<Element>();
   const leafContentEls = new Set<Element>();
-  const activeModal = getLastModalOverlay();
 
   for (const entry of exposedEntries) {
     const target = entry.contentEl;
@@ -642,7 +650,11 @@ function syncOverlayAriaVisibility(): void {
     }
     if (typeof ObserverCtor === 'function') {
       const bodyObserver = new ObserverCtor((mutations) => {
-        if (mutations.some((mutation) => mutation.addedNodes.length > 0)) {
+        if (
+          mutations.some(
+            (mutation) => mutation.addedNodes.length > 0 || mutation.removedNodes.length > 0,
+          )
+        ) {
           syncOverlayAriaVisibility();
         }
       });
@@ -1091,7 +1103,7 @@ export function useRegisterOverlayEscape(
       }
       notifyOverlayVisibility();
     };
-  }, [id, parentId, isModal, trapsFocus, isEnabled, contentEl, resolvedPortalKey]);
+  }, [id, parentId, isModal, trapsFocus, isEnabled, contentEl]);
 
   useEffect(() => {
     if (!isEnabled || !contentEl) return;

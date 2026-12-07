@@ -731,7 +731,10 @@ export const SelectContent = forwardRef<
   const overlay = useOverlayClose();
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
-  const { host: portalHost, bridge: portalBridge } = useStablePortalHost(portalContainer);
+  const { host: portalHost, bridge: portalBridge } = useStablePortalHost(
+    portalContainer,
+    overlay ? overlay.open : Boolean(contentEl),
+  );
 
   useRegisterOverlayEscape(
     (event) => {

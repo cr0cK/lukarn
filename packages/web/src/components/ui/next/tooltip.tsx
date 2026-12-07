@@ -11,6 +11,8 @@ import { cn } from '@/lib/cn';
 import {
   dispatchEscapeToTopOverlay,
   stopOverlayKeyPropagation,
+  useMergedRef,
+  useOverlayContentRef,
   useStablePortalHost,
 } from './overlay-keys';
 
@@ -71,14 +73,19 @@ export const TooltipContent = forwardRef<
   { className, sideOffset = 6, portalContainer, onEscapeKeyDown, ...props },
   ref,
 ): ReactElement {
-  const { host: portalHost, bridge: portalBridge } = useStablePortalHost(portalContainer);
+  const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
+  const mergedRef = useMergedRef(ref, attachContentRef);
+  const { host: portalHost, bridge: portalBridge } = useStablePortalHost(
+    portalContainer,
+    Boolean(contentEl),
+  );
 
   return (
     <>
       {portalBridge}
       <TooltipPrimitive.Portal container={portalHost}>
         <TooltipPrimitive.Content
-          ref={ref}
+          ref={mergedRef}
           sideOffset={sideOffset}
           data-slot="tooltip-content"
           onEscapeKeyDown={(event) => {

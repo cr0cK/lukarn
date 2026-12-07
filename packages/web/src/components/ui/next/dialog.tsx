@@ -122,7 +122,7 @@ export const DialogContent = forwardRef<
   const mergedRef = useMergedRef(ref, attachContentRef);
   const { host: portalHost, bridge: portalBridge } = useStablePortalHost(
     portalContainer,
-    parentOverlayReady,
+    (overlay ? overlay.open : Boolean(contentEl)) && parentOverlayReady,
   );
 
   useRegisterOverlayEscape(

@@ -1475,8 +1475,12 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     });
 
     fireEvent.keyDown(document.body, { key: 'Escape', bubbles: true });
-    assert.equal(openA, false, 'Dialog A moved to a new portalContainer becomes topmost');
-    assert.equal(openB, true, 'Dialog B must remain open');
+    assert.equal(
+      openB,
+      false,
+      'Dialog B must remain topmost when background Dialog A swaps portalContainer',
+    );
+    assert.equal(openA, true, 'Dialog A must remain open underneath foreground Dialog B');
 
     // Explicit-portal Dialog moving containers while nested default-portal Select is open keeps Select on top.
     toast.dismiss();
@@ -3299,6 +3303,168 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     );
     cleanup();
     rehiddenSection.remove();
+
+    // Reverse open order ([A, B] closed -> open B then A) places A's portal host after B in DOM order,
+    // and swapping A's portalContainer while independent B is open keeps B foregrounded and exposed.
+    const hostA1 = document.createElement('div');
+    const hostA2 = document.createElement('div');
+    document.body.append(hostA1, hostA2);
+
+    function MultiDialogStackHarness({
+      openA,
+      openB,
+      portalA,
+    }: {
+      openA: boolean;
+      openB: boolean;
+      portalA?: HTMLElement;
+    }): ReactElement {
+      return h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: openA },
+          h(
+            DialogContent,
+            { portalContainer: portalA },
+            h(DialogTitle, null, 'Dialog Alpha'),
+            h(Button, null, 'Alpha Action'),
+          ),
+        ),
+        h(
+          Dialog,
+          { open: openB },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Dialog Beta'),
+            h(Button, null, 'Beta Action'),
+          ),
+        ),
+      );
+    }
+    const multiView = render(h(MultiDialogStackHarness, { openA: false, openB: false }));
+    multiView.rerender(h(MultiDialogStackHarness, { openA: false, openB: true }));
+    multiView.rerender(h(MultiDialogStackHarness, { openA: true, openB: true }));
+
+    const allDialogs = Array.from(document.querySelectorAll('[data-slot="dialog-content"]'));
+    const alphaNode = allDialogs.find((el) => el.textContent?.includes('Dialog Alpha'))!;
+    const betaNode = allDialogs.find((el) => el.textContent?.includes('Dialog Beta'))!;
+    assert.ok(alphaNode && betaNode);
+    assert.ok(
+      Boolean(betaNode.compareDocumentPosition(alphaNode) & Node.DOCUMENT_POSITION_FOLLOWING),
+      'Opening A after B must append A portal host after B for top visual paint order',
+    );
+    cleanup();
+
+    const fgView = render(
+      h(MultiDialogStackHarness, { openA: true, openB: false, portalA: hostA1 }),
+    );
+    fgView.rerender(h(MultiDialogStackHarness, { openA: true, openB: true, portalA: hostA1 }));
+    fgView.rerender(h(MultiDialogStackHarness, { openA: true, openB: true, portalA: hostA2 }));
+    assert.ok(screen.getByRole('button', { name: 'Beta Action' }));
+    assert.equal(screen.queryByRole('button', { name: 'Alpha Action' }) === null, true);
+    cleanup();
+    hostA1.remove();
+    hostA2.remove();
+
+    // Closing modal inside nonmodal Popover cleans/monitors app-owned aria-hidden while Popover stays open.
+    const appHiddenOutside = document.createElement('section');
+    appHiddenOutside.setAttribute('aria-hidden', 'true');
+    appHiddenOutside.textContent = 'App controlled section';
+    document.body.appendChild(appHiddenOutside);
+
+    function PopoverModalCleanupHarness({
+      popOpen,
+      dlgOpen,
+    }: {
+      popOpen: boolean;
+      dlgOpen: boolean;
+    }): ReactElement {
+      return h(
+        Providers,
+        null,
+        h(
+          Popover,
+          { open: popOpen, modal: false },
+          h(PopoverTrigger, null, 'Pop'),
+          h(PopoverContent, null, h(Button, null, 'PopBtn')),
+          h(
+            Dialog,
+            { open: dlgOpen },
+            h(DialogContent, null, h(DialogTitle, null, 'Inner Modal'), h(Button, null, 'Ok')),
+          ),
+        ),
+      );
+    }
+    const popCleanupView = render(h(PopoverModalCleanupHarness, { popOpen: true, dlgOpen: true }));
+    popCleanupView.rerender(h(PopoverModalCleanupHarness, { popOpen: true, dlgOpen: false }));
+    appHiddenOutside.removeAttribute('aria-hidden');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    popCleanupView.rerender(h(PopoverModalCleanupHarness, { popOpen: false, dlgOpen: false }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(
+      appHiddenOutside.getAttribute('aria-hidden'),
+      null,
+      'Clearing app aria-hidden while Popover stays open must not be reverted on Popover close',
+    );
+    cleanup();
+    appHiddenOutside.remove();
+
+    // Removing the last live region re-masks its background section, and multi-token role widgets stay masked.
+    const namedRegion = document.createElement('section');
+    namedRegion.setAttribute('aria-label', 'Background Updates');
+    const fallbackWidget = document.createElement('div');
+    fallbackWidget.setAttribute('role', 'checkbox button');
+    fallbackWidget.setAttribute('aria-checked', 'false');
+    fallbackWidget.setAttribute('aria-live', 'polite');
+    fallbackWidget.textContent = 'Live Fallback Checkbox';
+    document.body.append(namedRegion, fallbackWidget);
+
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(DialogContent, null, h(DialogTitle, null, 'Region Test'), h(Button, null, 'Stay')),
+        ),
+      ),
+    );
+    assert.equal(screen.queryByRole('region', { name: 'Background Updates' }) === null, true);
+    assert.equal(
+      screen.queryByRole('checkbox', { name: 'Live Fallback Checkbox' }) === null,
+      true,
+      'Element with token-list role="checkbox button" and aria-live must stay masked',
+    );
+
+    const tempStatus = document.createElement('span');
+    tempStatus.setAttribute('role', 'status');
+    tempStatus.textContent = 'Temporary live update';
+    namedRegion.appendChild(tempStatus);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.ok(screen.getByRole('region', { name: 'Background Updates' }));
+
+    tempStatus.remove();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(
+      screen.queryByRole('region', { name: 'Background Updates' }) === null,
+      true,
+      'Removing the last live region must re-mask its background container',
+    );
+    cleanup();
+    namedRegion.remove();
+    fallbackWidget.remove();
   });
 });
 
