@@ -409,8 +409,52 @@ const PSEUDO_TO_ATTRS: Record<string, string[]> = {
   'popover-open': ['popover'],
 };
 
-const DYNAMIC_PSEUDO_PATTERN =
-  /:(?:placeholder-shown|focus-visible|focus-within|user-invalid|out-of-range|popover-open|indeterminate|read-write|user-valid|read-only|in-range|disabled|required|optional|checked|enabled|default|invalid|blank|empty|valid|focus|open|hover|active|target)(?![a-zA-Z0-9_-])/gi;
+const DYNAMIC_PSEUDO_AT_START =
+  /^:(?:placeholder-shown|focus-visible|focus-within|user-invalid|out-of-range|popover-open|indeterminate|read-write|user-valid|read-only|in-range|disabled|required|optional|checked|enabled|default|invalid|blank|empty|valid|focus|open|hover|active|target)(?![a-zA-Z0-9_-])/i;
+
+function advancePastCssEscape(str: string, backslashIdx: number): number {
+  let i = backslashIdx + 1;
+  if (i >= str.length) return backslashIdx;
+  if (/[0-9a-fA-F]/.test(str[i]!)) {
+    let hexCount = 0;
+    while (i < str.length && hexCount < 6 && /[0-9a-fA-F]/.test(str[i]!)) {
+      i++;
+      hexCount++;
+    }
+    // CSS syntax consumes a single optional whitespace terminator after a hex escape.
+    if (
+      i < str.length &&
+      (str[i] === ' ' || str[i] === '\t' || str[i] === '\n' || str[i] === '\r' || str[i] === '\f')
+    ) {
+      i++;
+    }
+    return i - 1;
+  }
+  return i;
+}
+
+function hasUnescapedPseudo(str: string, pseudoPatternAtStart: RegExp): boolean {
+  let bracketDepth = 0;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === '\\') {
+      i = advancePastCssEscape(str, i);
+      continue;
+    }
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '[') bracketDepth++;
+    else if (ch === ']' && bracketDepth > 0) bracketDepth--;
+    else if (bracketDepth === 0 && ch === ':' && pseudoPatternAtStart.test(str.slice(i))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function extractCompoundBeforeOp(part: string): string {
   // Walk right-to-left outside (...) and [...] to extract the subject compound before `~` or `+`.
@@ -455,9 +499,69 @@ function stripDynamicConditionsForMatching(
   compound: string,
   stripAllAttrs: boolean,
 ): string | null {
-  let cleaned = compound.replace(DYNAMIC_PSEUDO_PATTERN, '');
-  if (stripAllAttrs) {
-    cleaned = cleaned.replace(/\[[^\]]*\]/g, '');
+  let cleaned = '';
+  let bracketDepth = 0;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < compound.length; i++) {
+    const ch = compound[i]!;
+    if (ch === '\\') {
+      const end = advancePastCssEscape(compound, i);
+      const rawEsc = compound.slice(i, end + 1);
+      if (quote === null && bracketDepth === 0) {
+        const hexMatch = /^\\([0-9a-fA-F]{1,6})[ \t\n\r\f]?$/.exec(rawEsc);
+        if (hexMatch) {
+          const cp = Number.parseInt(hexMatch[1]!, 16);
+          if (cp > 0 && cp <= 0x10ffff) {
+            const decoded = String.fromCodePoint(cp);
+            if (/^[a-zA-Z_-\u0080-\uFFFF]$/.test(decoded)) {
+              cleaned += decoded;
+              i = end;
+              continue;
+            }
+            if (cp >= 0x21 && cp <= 0x7e && !/^[0-9]$/.test(decoded)) {
+              cleaned += `\\${decoded}`;
+              i = end;
+              continue;
+            }
+          }
+        }
+      }
+      cleaned += rawEsc;
+      i = end;
+      continue;
+    }
+    if (quote !== null) {
+      cleaned += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cleaned += ch;
+      continue;
+    }
+    if (ch === '[') {
+      bracketDepth++;
+      if (!stripAllAttrs) cleaned += ch;
+      continue;
+    }
+    if (ch === ']' && bracketDepth > 0) {
+      bracketDepth--;
+      if (!stripAllAttrs) cleaned += ch;
+      continue;
+    }
+    if (bracketDepth > 0) {
+      if (!stripAllAttrs) cleaned += ch;
+      continue;
+    }
+    if (ch === ':') {
+      const m = DYNAMIC_PSEUDO_AT_START.exec(compound.slice(i));
+      if (m) {
+        i += m[0].length - 1;
+        continue;
+      }
+    }
+    cleaned += ch;
   }
   cleaned = cleaned
     .replace(/:not\(\s*\)/gi, '')
@@ -585,7 +689,7 @@ function splitTopLevelCompounds(selector: string): string[] {
     const ch = selector[i]!;
     if (ch === '\\') {
       if (tokenStart === -1) tokenStart = i;
-      i++;
+      i = advancePastCssEscape(selector, i);
       continue;
     }
     if (quote !== null) {
@@ -628,7 +732,7 @@ function extractBalancedGroupArg(
   for (let i = openParenIdx; i < compound.length; i++) {
     const ch = compound[i];
     if (ch === '\\') {
-      i++;
+      i = advancePastCssEscape(compound, i);
       continue;
     }
     if (quote !== null) {
@@ -657,7 +761,7 @@ function findNextTopLevelOpenParen(compound: string, fromIdx: number): number {
   for (let i = fromIdx; i < compound.length; i++) {
     const ch = compound[i];
     if (ch === '\\') {
-      i++;
+      i = advancePastCssEscape(compound, i);
       continue;
     }
     if (quote !== null) {
@@ -672,23 +776,60 @@ function findNextTopLevelOpenParen(compound: string, fromIdx: number): number {
   return -1;
 }
 
+const HOVER_PSEUDO_AT_START = /^:hover(?![a-zA-Z0-9_-])/i;
+const FOCUS_WITHIN_PSEUDO_AT_START = /^:focus-within(?![a-zA-Z0-9_-])/i;
+const INTERACTIVE_PSEUDO_AT_START = /^:(?:hover|focus-within)(?![a-zA-Z0-9_-])/i;
+
 function stripInteractiveFunctionalWrappers(compound: string): string | null {
   let result = '';
+  let bracketDepth = 0;
+  let quote: '"' | "'" | null = null;
   let i = 0;
   while (i < compound.length) {
-    if (compound[i] === ':') {
+    const ch = compound[i]!;
+    if (ch === '\\') {
+      const end = advancePastCssEscape(compound, i);
+      result += compound.slice(i, end + 1);
+      i = end + 1;
+      continue;
+    }
+    if (quote !== null) {
+      result += ch;
+      if (ch === quote) quote = null;
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      result += ch;
+      i++;
+      continue;
+    }
+    if (ch === '[') {
+      bracketDepth++;
+      result += ch;
+      i++;
+      continue;
+    }
+    if (ch === ']' && bracketDepth > 0) {
+      bracketDepth--;
+      result += ch;
+      i++;
+      continue;
+    }
+    if (bracketDepth === 0 && ch === ':') {
       const rest = compound.slice(i);
       const fnMatch = /^:(?:is|where|not|has)\(/i.exec(rest);
       if (fnMatch) {
         const openIdx = i + fnMatch[0].length - 1;
         const { arg, nextIdx } = extractBalancedGroupArg(compound, openIdx);
-        if (/:(?:hover|focus-within)(?![a-zA-Z0-9_-])/i.test(arg)) {
+        if (hasUnescapedPseudo(arg, INTERACTIVE_PSEUDO_AT_START)) {
           i = nextIdx;
           continue;
         }
       }
     }
-    result += compound[i];
+    result += ch;
     i++;
   }
   return stripDynamicConditionsForMatching(result, false);
@@ -706,7 +847,7 @@ function collectAncestorInteractiveTriggers(
   for (let i = 0; i < selectorText.length; i++) {
     const ch = selectorText[i];
     if (ch === '\\') {
-      i++;
+      i = advancePastCssEscape(selectorText, i);
       continue;
     }
     if (quote !== null) {
@@ -736,10 +877,10 @@ function collectAncestorInteractiveTriggers(
     for (let i = 0; i < compounds.length - 1; i++) {
       const c = compounds[i]!;
       const ancestorSelector = stripInteractiveFunctionalWrappers(c);
-      if (/:hover(?![a-zA-Z0-9_-])/i.test(c)) {
+      if (hasUnescapedPseudo(c, HOVER_PSEUDO_AT_START)) {
         info.ancestorTriggers.push({ kind: 'hover', ancestorSelector, rhsMatchSelector });
       }
-      if (/:focus-within(?![a-zA-Z0-9_-])/i.test(c)) {
+      if (hasUnescapedPseudo(c, FOCUS_WITHIN_PSEUDO_AT_START)) {
         info.ancestorTriggers.push({ kind: 'focus', ancestorSelector, rhsMatchSelector });
       }
     }
@@ -754,7 +895,7 @@ function collectAncestorInteractiveTriggers(
         if (parenIdx === -1) break;
         const { arg, nextIdx } = extractBalancedGroupArg(c, parenIdx);
         cursor = nextIdx;
-        if (/:(?:hover|focus-within)(?![a-zA-Z0-9_-])/i.test(arg)) {
+        if (hasUnescapedPseudo(arg, INTERACTIVE_PSEUDO_AT_START)) {
           collectAncestorInteractiveTriggers(arg, info, rhsMatchSelector);
         }
       }

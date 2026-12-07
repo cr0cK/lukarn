@@ -4244,6 +4244,56 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       assert.equal(negatedDesc.hidden, true);
       assert.equal(negatedInput.getAttribute('aria-describedby'), null);
       negatedHoverView.unmount();
+
+      // Literal `:hover` inside attribute quotes, escaped `\:hover` class name, and CSS hex escape `\2d `.
+      for (const [label, selector, groupProps] of [
+        [
+          'literal hover attr',
+          '.help:is([data-label=":hover"]:hover *) { display: block; }',
+          { 'data-label': ':hover' },
+        ],
+        [
+          'escaped colon hover class',
+          '.foo\\:hover:hover .help { display: block; }',
+          { className: 'foo:hover' },
+        ],
+        [
+          'hex escape class',
+          '.hover\\2d group:hover .help { display: block; }',
+          { className: 'hover-group' },
+        ],
+      ] as const) {
+        hoverStyleTag.textContent = selector;
+        hoverActive = false;
+        const escapeView = render(
+          h(
+            'div',
+            groupProps,
+            h('button', { type: 'button', className: 'escape-hover-btn' }, label),
+            h(
+              Field,
+              null,
+              h(FieldControl, null, h(Input)),
+              h(FieldDescription, { className: 'help' }, `${label} help`),
+            ),
+          ),
+        );
+        const escDesc = document.querySelector('[data-slot="field-description"]') as HTMLElement;
+        const escInput = escapeView.getByRole('textbox');
+        assert.equal(escDesc.hidden, true);
+        hoverActive = true;
+        await act(async () => {
+          fireEvent.mouseOver(document.querySelector('.escape-hover-btn') as Element);
+        });
+        assert.equal(escDesc.hidden, false);
+        assert.ok(escInput.getAttribute('aria-describedby')?.includes('description'));
+        hoverActive = false;
+        await act(async () => {
+          fireEvent.mouseOut(document.querySelector('.escape-hover-btn') as Element);
+        });
+        assert.equal(escDesc.hidden, true);
+        escapeView.unmount();
+      }
     } finally {
       hoverStyleTag.remove();
       window.getComputedStyle = savedHoverGcs;
