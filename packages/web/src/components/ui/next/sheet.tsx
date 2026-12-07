@@ -14,6 +14,7 @@ import {
   getDefaultPortalContainer,
   hasFocusedDescendantOverlay,
   injectSlotChildren,
+  OverlayAriaSync,
   OverlayCloseProvider,
   stopOverlayKeyPropagation,
   useControllableOpen,
@@ -21,6 +22,7 @@ import {
   useOverlayClose,
   useOverlayContentRef,
   useRegisterOverlayEscape,
+  useWaitForParentOverlay,
 } from './overlay-keys';
 
 /** Props accepted by `Sheet`. */
@@ -126,9 +128,10 @@ export const SheetContent = forwardRef<
     ...props
   },
   ref,
-): ReactElement {
+): ReactElement | null {
   const t = useT();
   const overlay = useOverlayClose();
+  const parentOverlayReady = useWaitForParentOverlay(overlay?.parentId);
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
 
@@ -139,10 +142,14 @@ export const SheetContent = forwardRef<
         overlay?.close();
       }
     },
-    undefined,
+    parentOverlayReady ? undefined : false,
     contentEl,
     portalContainer,
   );
+
+  if (!parentOverlayReady) {
+    return null;
+  }
 
   const handleOpenAutoFocus = (event: Event): void => {
     if (hasFocusedDescendantOverlay(overlay?.overlayId)) {
@@ -203,7 +210,14 @@ export const SheetContent = forwardRef<
           className={sharedClassName}
           {...props}
         >
-          {injectSlotChildren(children, dragHandle, closeButton)}
+          {injectSlotChildren(
+            children,
+            dragHandle,
+            <>
+              <OverlayAriaSync />
+              {closeButton}
+            </>,
+          )}
         </DialogPrimitive.Content>
       </SheetPortal>
     );
@@ -221,6 +235,7 @@ export const SheetContent = forwardRef<
         className={sharedClassName}
         {...props}
       >
+        <OverlayAriaSync />
         {dragHandle}
         {children}
         {closeButton}

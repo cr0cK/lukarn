@@ -2668,6 +2668,164 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     render(h(NonmodalMenuWithChildDialog));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Open Dialog From Menu' }));
     assert.ok(screen.getByRole('button', { name: 'Inside Menu Child Dialog' }));
+
+    // Same-commit open child Dialog inside nonmodal Popover and DropdownMenu keeps focus trap.
+    cleanup();
+    const sameCommitBg = document.createElement('button');
+    sameCommitBg.type = 'button';
+    sameCommitBg.textContent = 'Same Commit BG';
+    document.body.appendChild(sameCommitBg);
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Popover,
+          { open: true, modal: false },
+          h(PopoverTrigger, null, 'Trigger'),
+          h(
+            PopoverContent,
+            null,
+            h(Button, null, 'Popover Button'),
+            h(
+              Dialog,
+              { open: true },
+              h(
+                DialogContent,
+                null,
+                h(DialogTitle, null, 'Same Commit Pop Child'),
+                h(Button, null, 'Same Commit Dialog Action'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    assert.ok(
+      document.activeElement?.textContent?.includes('Same Commit Dialog Action'),
+      'Same-commit child Dialog must receive initial focus over parent Popover',
+    );
+    sameCommitBg.focus();
+    assert.ok(
+      document.activeElement?.closest('[data-slot="dialog-content"]') !== null,
+      'Same-commit child Dialog FocusScope must trap background focus inside Popover',
+    );
+
+    cleanup();
+    document.body.appendChild(sameCommitBg);
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          DropdownMenu,
+          { open: true, modal: false },
+          h(DropdownMenuTrigger, null, 'Menu Trigger'),
+          h(
+            DropdownMenuContent,
+            null,
+            h(DropdownMenuItem, null, 'Menu Item'),
+            h(
+              Dialog,
+              { open: true },
+              h(
+                DialogContent,
+                null,
+                h(DialogTitle, null, 'Same Commit Menu Child'),
+                h(Button, null, 'Same Commit Menu Dialog Action'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    assert.ok(
+      document.activeElement?.textContent?.includes('Same Commit Menu Dialog Action'),
+      'Same-commit child Dialog must receive initial focus over parent nonmodal DropdownMenu',
+    );
+    sameCommitBg.focus();
+    assert.ok(
+      document.activeElement?.closest('[data-slot="dialog-content"]') !== null,
+      'Same-commit child Dialog FocusScope must trap background focus inside nonmodal DropdownMenu',
+    );
+
+    // Body-level live region wrapper loses exemption as soon as an interactive button is added.
+    cleanup();
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(DialogContent, null, h(DialogTitle, null, 'Live Guard'), h(Button, null, 'Ok')),
+        ),
+      ),
+    );
+    const liveWrapper = document.createElement('div');
+    const liveSpan = document.createElement('span');
+    liveSpan.setAttribute('role', 'status');
+    liveSpan.textContent = 'Initial status';
+    liveWrapper.appendChild(liveSpan);
+    document.body.appendChild(liveWrapper);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.ok(screen.getByRole('status'));
+    const lateMixedBtn = document.createElement('button');
+    lateMixedBtn.type = 'button';
+    lateMixedBtn.textContent = 'Late Live Sibling Button';
+    liveWrapper.appendChild(lateMixedBtn);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(
+      screen.queryByRole('button', { name: 'Late Live Sibling Button' }) === null,
+      true,
+      'Interactive button appended to a body live-region wrapper during modal must be masked',
+    );
+
+    // Pre-Dialog body host masked by Radix preserves app-owned aria-hidden="true" on close.
+    cleanup();
+    const preHost = document.createElement('main');
+    const preHostBtn = document.createElement('button');
+    preHostBtn.type = 'button';
+    preHostBtn.textContent = 'Pre-Dialog App Control';
+    preHost.appendChild(preHostBtn);
+    document.body.appendChild(preHost);
+    let preModalOpen = true;
+    const renderPreHostModal = () =>
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          {
+            open: preModalOpen,
+            onOpenChange: (next) => {
+              preModalOpen = next;
+            },
+          },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Pre Host Modal'),
+            h(Button, null, 'ModalOk'),
+          ),
+        ),
+      );
+    const preHostView = render(renderPreHostModal());
+    preHost.setAttribute('aria-hidden', 'true');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    preModalOpen = false;
+    preHostView.rerender(renderPreHostModal());
+    assert.equal(
+      screen.queryByRole('button', { name: 'Pre-Dialog App Control' }) === null,
+      true,
+      'App-owned aria-hidden="true" written to Radix-masked body host must survive modal close',
+    );
   });
 });
 

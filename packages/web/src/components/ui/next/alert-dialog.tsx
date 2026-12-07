@@ -12,6 +12,8 @@ import {
   delegateEscapeToDescendant,
   getDefaultPortalContainer,
   hasFocusedDescendantOverlay,
+  injectSlotChildren,
+  OverlayAriaSync,
   OverlayCloseProvider,
   stopOverlayKeyPropagation,
   useControllableOpen,
@@ -19,6 +21,7 @@ import {
   useOverlayClose,
   useOverlayContentRef,
   useRegisterOverlayEscape,
+  useWaitForParentOverlay,
 } from './overlay-keys';
 
 /** Props accepted by `AlertDialog`. */
@@ -85,6 +88,8 @@ export const AlertDialogContent = forwardRef<
 >(function AlertDialogContent(
   {
     className,
+    children,
+    asChild = false,
     portalContainer,
     onOpenAutoFocus,
     onEscapeKeyDown,
@@ -92,8 +97,9 @@ export const AlertDialogContent = forwardRef<
     ...props
   },
   ref,
-): ReactElement {
+): ReactElement | null {
   const overlay = useOverlayClose();
+  const parentOverlayReady = useWaitForParentOverlay(overlay?.parentId);
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
 
@@ -104,16 +110,21 @@ export const AlertDialogContent = forwardRef<
         overlay?.close();
       }
     },
-    undefined,
+    parentOverlayReady ? undefined : false,
     contentEl,
     portalContainer,
   );
+
+  if (!parentOverlayReady) {
+    return null;
+  }
 
   return (
     <AlertDialogPortal container={portalContainer ?? getDefaultPortalContainer()}>
       <AlertDialogOverlay />
       <AlertDialogPrimitive.Content
         ref={mergedRef}
+        asChild={asChild}
         data-slot="alert-dialog-content"
         aria-describedby={ariaDescribedby}
         onOpenAutoFocus={(event) => {
@@ -136,7 +147,16 @@ export const AlertDialogContent = forwardRef<
           className,
         )}
         {...props}
-      />
+      >
+        {asChild ? (
+          injectSlotChildren(children, <OverlayAriaSync />)
+        ) : (
+          <>
+            <OverlayAriaSync />
+            {children}
+          </>
+        )}
+      </AlertDialogPrimitive.Content>
     </AlertDialogPortal>
   );
 });

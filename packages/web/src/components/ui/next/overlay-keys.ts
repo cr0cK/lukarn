@@ -61,6 +61,7 @@ const activeModalRoots: Array<{
 }> = [];
 const managedHiddenEls = new Set<Element>();
 const managedRevealedEls = new Set<Element>();
+const appOwnedAriaHiddenEls = new Set<Element>();
 const managedHostObservers: MutationObserver[] = [];
 const visibilitySubscribers = new Set<() => void>();
 
@@ -106,8 +107,11 @@ function isBodyLiveRegionContainer(el: Element): boolean {
   );
 }
 
-function releaseExternalAriaHidden(mutations: MutationRecord[]): boolean {
+function releaseExternalAriaHidden(mutations: MutationRecord[], fromTakeRecords = false): boolean {
   let changed = false;
+  const oldTrueCounts = new Map<Element, number>();
+  const touchedTargets = new Set<Element>();
+
   for (const mutation of mutations) {
     if (mutation.addedNodes.length > 0) {
       changed = true;
@@ -118,15 +122,28 @@ function releaseExternalAriaHidden(mutations: MutationRecord[]): boolean {
       mutation.target instanceof Element
     ) {
       changed = true;
-      const el = mutation.target;
-      if (
-        el.getAttribute('aria-hidden') === 'true' &&
-        el.getAttribute('data-aria-hidden') !== 'true' &&
-        el.getAttribute('data-uis-hidden') === 'true'
-      ) {
-        el.removeAttribute('data-uis-hidden');
-        managedHiddenEls.delete(el);
+      touchedTargets.add(mutation.target);
+      if (mutation.oldValue === 'true') {
+        oldTrueCounts.set(mutation.target, (oldTrueCounts.get(mutation.target) ?? 0) + 1);
       }
+    }
+  }
+
+  for (const el of touchedTargets) {
+    const liveVal = el.getAttribute('aria-hidden');
+    const priorTrueCount = oldTrueCounts.get(el) ?? 0;
+    if (liveVal === 'true' && priorTrueCount >= 1) {
+      // External code explicitly wrote aria-hidden="true" on an already-masked element.
+      el.removeAttribute('data-uis-hidden');
+      managedHiddenEls.delete(el);
+      appOwnedAriaHiddenEls.add(el);
+    } else if (liveVal !== 'true' && priorTrueCount >= 2) {
+      // External write of aria-hidden="true" followed immediately by Radix cleanup removal.
+      el.removeAttribute('data-uis-hidden');
+      managedHiddenEls.delete(el);
+      appOwnedAriaHiddenEls.add(el);
+    } else if (liveVal === 'false' || (liveVal === null && !fromTakeRecords)) {
+      appOwnedAriaHiddenEls.delete(el);
     }
   }
   return changed;
@@ -184,7 +201,7 @@ function getExposedOverlays(): ActiveOverlayEntry[] {
 
 function syncOverlayAriaVisibility(): void {
   for (const observer of managedHostObservers) {
-    releaseExternalAriaHidden(observer.takeRecords());
+    releaseExternalAriaHidden(observer.takeRecords(), true);
     observer.disconnect();
   }
   managedHostObservers.length = 0;
@@ -207,7 +224,43 @@ function syncOverlayAriaVisibility(): void {
 
   if (typeof document === 'undefined') return;
   const exposedEntries = getExposedOverlays();
-  if (exposedEntries.length === 0) return;
+  if (exposedEntries.length === 0) {
+    for (const el of Array.from(appOwnedAriaHiddenEls)) {
+      if (el.getAttribute('aria-hidden') !== 'true') {
+        el.setAttribute('aria-hidden', 'true');
+      }
+      if (el.getAttribute('data-aria-hidden') === 'true') {
+        // Radix <Presence> still holds a pending hideOthers cleanup; restore after it removes it.
+        const ObserverCtor =
+          el.ownerDocument.defaultView?.MutationObserver ?? globalThis.MutationObserver;
+        if (typeof ObserverCtor === 'function') {
+          const pendingCleanupObserver = new ObserverCtor(() => {
+            if (el.getAttribute('data-aria-hidden') !== 'true') {
+              if (appOwnedAriaHiddenEls.has(el) && el.getAttribute('aria-hidden') !== 'true') {
+                el.setAttribute('aria-hidden', 'true');
+              }
+              appOwnedAriaHiddenEls.delete(el);
+              pendingCleanupObserver.disconnect();
+            }
+          });
+          pendingCleanupObserver.observe(el, {
+            attributes: true,
+            attributeFilter: ['aria-hidden', 'data-aria-hidden'],
+          });
+          managedHostObservers.push(pendingCleanupObserver);
+          continue;
+        }
+      }
+      appOwnedAriaHiddenEls.delete(el);
+    }
+    return;
+  }
+
+  for (const el of appOwnedAriaHiddenEls) {
+    if (el.getAttribute('aria-hidden') !== 'true') {
+      el.setAttribute('aria-hidden', 'true');
+    }
+  }
 
   const revealedChain = new Set<Element>();
   const rootsToHideSiblingsUnder = new Set<Element>();
@@ -283,6 +336,7 @@ function syncOverlayAriaVisibility(): void {
         subtree: true,
         attributes: true,
         attributeFilter: ['aria-hidden'],
+        attributeOldValue: true,
       });
       managedHostObservers.push(observer);
     }
@@ -299,11 +353,22 @@ function syncOverlayAriaVisibility(): void {
             }
           })
         : null;
+    const bodyLiveObserver =
+      typeof ObserverCtor === 'function'
+        ? new ObserverCtor((mutations) => {
+            if (mutations.some((mutation) => mutation.addedNodes.length > 0)) {
+              syncOverlayAriaVisibility();
+            }
+          })
+        : null;
 
     for (const child of Array.from(document.body.children)) {
       if (revealedChain.has(child)) continue;
       if (child.localName === 'script' || child.localName === 'style') continue;
-      if (isBodyLiveRegionContainer(child)) continue;
+      if (isBodyLiveRegionContainer(child)) {
+        bodyLiveObserver?.observe(child, { childList: true, subtree: true });
+        continue;
+      }
       if (child.getAttribute('aria-hidden') !== 'true') {
         child.setAttribute('aria-hidden', 'true');
         child.setAttribute('data-uis-hidden', 'true');
@@ -312,10 +377,14 @@ function syncOverlayAriaVisibility(): void {
       bodyAttrObserver?.observe(child, {
         attributes: true,
         attributeFilter: ['aria-hidden'],
+        attributeOldValue: true,
       });
     }
     if (bodyAttrObserver) {
       managedHostObservers.push(bodyAttrObserver);
+    }
+    if (bodyLiveObserver) {
+      managedHostObservers.push(bodyLiveObserver);
     }
     if (typeof ObserverCtor === 'function') {
       const bodyObserver = new ObserverCtor((mutations) => {
@@ -722,6 +791,36 @@ export function useHiddenBehindActiveModal(
   }, [whenNonModal, overlayId, ancestorIds]);
 
   return whenNonModal ? hidden : false;
+}
+
+/**
+ * Defers mounting a nested modal's Radix portal content by one effect flush
+ * when its enclosing overlay mounts in the same React commit so the child
+ * modal's FocusScope and DismissableLayer stack cleanly on top of the parent's.
+ */
+export function useWaitForParentOverlay(parentId: symbol | null | undefined): boolean {
+  const [ready, setReady] = useState(
+    () => !parentId || activeOverlays.some((entry) => entry.id === parentId),
+  );
+
+  useEffect(() => {
+    setReady(true);
+  }, []);
+
+  return ready;
+}
+
+/**
+ * Re-runs accessibility visibility cleanup right after an enclosing Radix
+ * modal content subtree unmounts (including delayed `Presence` teardown).
+ */
+export function OverlayAriaSync(): null {
+  useEffect(() => {
+    return () => {
+      syncOverlayAriaVisibility();
+    };
+  }, []);
+  return null;
 }
 
 /**

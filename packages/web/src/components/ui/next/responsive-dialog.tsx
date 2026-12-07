@@ -15,12 +15,14 @@ import {
   delegateEscapeToDescendant,
   getDefaultPortalContainer,
   hasFocusedDescendantOverlay,
+  OverlayAriaSync,
   OverlayParentProvider,
   stopOverlayKeyPropagation,
   useOverlayContentRef,
   useOverlayParentId,
   useRegisterOverlayEscape,
   useRestoreOpenerFocus,
+  useWaitForParentOverlay,
 } from './overlay-keys';
 
 /** Props accepted by the Tier 3 `ResponsiveDialog` modal / bottom-sheet pattern. */
@@ -66,6 +68,7 @@ export function ResponsiveDialog({
   const restoreOpenerFocus = useRestoreOpenerFocus(open, openerRef);
   const parentId = useOverlayParentId();
   const [overlayId] = useState(() => Symbol('responsive-dialog'));
+  const parentOverlayReady = useWaitForParentOverlay(parentId);
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
 
   useRegisterOverlayEscape(
@@ -74,7 +77,7 @@ export function ResponsiveDialog({
         onClose();
       }
     },
-    open,
+    open && parentOverlayReady,
     contentEl,
     portalContainer,
     { id: overlayId, parentId, isModal: true },
@@ -87,65 +90,70 @@ export function ResponsiveDialog({
         if (!nextOpen) onClose();
       }}
     >
-      <DialogPortal container={portalContainer ?? getDefaultPortalContainer()}>
-        <DialogOverlay />
-        <DialogPrimitive.Content
-          ref={attachContentRef}
-          data-slot="responsive-dialog"
-          aria-describedby={undefined}
-          onOpenAutoFocus={(event) => {
-            if (hasFocusedDescendantOverlay(overlayId)) {
-              event.preventDefault();
-            }
-          }}
-          onCloseAutoFocus={restoreOpenerFocus}
-          onEscapeKeyDown={(event) => {
-            stopOverlayKeyPropagation(event);
-            if (delegateEscapeToDescendant(overlayId, event)) {
-              event.preventDefault();
-            }
-          }}
-          className={cn(
-            'fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-lg border-t border-border bg-card pb-[env(safe-area-inset-bottom)] text-card-foreground shadow-dialog outline-none motion-reduce:transition-none md:inset-x-auto md:top-1/2 md:bottom-auto md:left-1/2 md:max-h-[85dvh] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-lg md:border md:pb-0',
-            maxWidthClass,
-          )}
-        >
-          <div className="flex justify-center pt-2.5 pb-1 md:hidden" aria-hidden="true">
-            <span className="h-1 w-9 rounded-full bg-border" />
-          </div>
-
-          <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-5 py-4">
-            <div className="min-w-0">
-              <DialogTitle asChild>
-                <h3 className="text-base leading-snug font-semibold tracking-tight text-foreground">
-                  {title}
-                </h3>
-              </DialogTitle>
-              {hasDescription && (
-                <DialogDescription asChild>
-                  <div className="mt-1 text-sm text-muted-foreground">{description}</div>
-                </DialogDescription>
-              )}
-            </div>
-            <DialogClose
-              aria-label={t('common.close')}
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-tint hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
-            >
-              <X className="size-4" aria-hidden="true" />
-            </DialogClose>
-          </header>
-
-          <OverlayParentProvider value={overlayId}>
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">{children}</div>
-
-            {footer && (
-              <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-tint px-5 py-3.5">
-                {footer}
-              </footer>
+      {parentOverlayReady ? (
+        <DialogPortal container={portalContainer ?? getDefaultPortalContainer()}>
+          <DialogOverlay />
+          <DialogPrimitive.Content
+            ref={attachContentRef}
+            data-slot="responsive-dialog"
+            aria-describedby={undefined}
+            onOpenAutoFocus={(event) => {
+              if (hasFocusedDescendantOverlay(overlayId)) {
+                event.preventDefault();
+              }
+            }}
+            onCloseAutoFocus={restoreOpenerFocus}
+            onEscapeKeyDown={(event) => {
+              stopOverlayKeyPropagation(event);
+              if (delegateEscapeToDescendant(overlayId, event)) {
+                event.preventDefault();
+              }
+            }}
+            className={cn(
+              'fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-lg border-t border-border bg-card pb-[env(safe-area-inset-bottom)] text-card-foreground shadow-dialog outline-none motion-reduce:transition-none md:inset-x-auto md:top-1/2 md:bottom-auto md:left-1/2 md:max-h-[85dvh] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-lg md:border md:pb-0',
+              maxWidthClass,
             )}
-          </OverlayParentProvider>
-        </DialogPrimitive.Content>
-      </DialogPortal>
+          >
+            <div className="flex justify-center pt-2.5 pb-1 md:hidden" aria-hidden="true">
+              <OverlayAriaSync />
+              <span className="h-1 w-9 rounded-full bg-border" />
+            </div>
+
+            <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-5 py-4">
+              <div className="min-w-0">
+                <DialogTitle asChild>
+                  <h3 className="text-base leading-snug font-semibold tracking-tight text-foreground">
+                    {title}
+                  </h3>
+                </DialogTitle>
+                {hasDescription && (
+                  <DialogDescription asChild>
+                    <div className="mt-1 text-sm text-muted-foreground">{description}</div>
+                  </DialogDescription>
+                )}
+              </div>
+              <DialogClose
+                aria-label={t('common.close')}
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-tint hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
+              >
+                <X className="size-4" aria-hidden="true" />
+              </DialogClose>
+            </header>
+
+            <OverlayParentProvider value={overlayId}>
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">
+                {children}
+              </div>
+
+              {footer && (
+                <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-tint px-5 py-3.5">
+                  {footer}
+                </footer>
+              )}
+            </OverlayParentProvider>
+          </DialogPrimitive.Content>
+        </DialogPortal>
+      ) : null}
     </Dialog>
   );
 }
