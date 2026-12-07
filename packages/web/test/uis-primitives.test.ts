@@ -4033,6 +4033,70 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         Object.defineProperty(Object, 'hasOwn', { value: savedHasOwn, configurable: true });
       }
     }
+
+    // Hover-revealed FieldDescription updates visibility and aria-describedby on pointer/mouse hover transitions.
+    let hoverActive = false;
+    const hoverStyleTag = document.createElement('style');
+    hoverStyleTag.textContent =
+      '.hover-sibling:hover ~ [data-slot="field"] [data-slot="field-description"] { display: block; }';
+    document.head.appendChild(hoverStyleTag);
+    const savedHoverGcs = window.getComputedStyle;
+    const mockedHoverGcs = ((el: Element, pseudo?: string | null) => {
+      const style = savedHoverGcs.call(window, el, pseudo);
+      if (
+        el.getAttribute('data-slot') !== 'field-description' ||
+        (el as HTMLElement).style.display === 'none'
+      ) {
+        return style;
+      }
+      return new Proxy(style, {
+        get(target, key) {
+          if (key === 'display') return hoverActive ? 'block' : 'none';
+          const value = Reflect.get(target, key);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+    }) as typeof getComputedStyle;
+    window.getComputedStyle = mockedHoverGcs;
+    Object.defineProperty(globalThis, 'getComputedStyle', {
+      configurable: true,
+      value: mockedHoverGcs,
+    });
+    try {
+      const hoverView = render(
+        h(
+          'div',
+          null,
+          h('div', { className: 'hover-sibling' }, 'Trigger'),
+          h(Field, null, h(FieldControl, null, h(Input)), h(FieldDescription, null, 'Hover help')),
+        ),
+      );
+      const hoverDesc = document.querySelector('[data-slot="field-description"]') as HTMLElement;
+      const hoverInput = hoverView.getByRole('textbox');
+      assert.equal(hoverDesc.hidden, true);
+      assert.equal(hoverInput.getAttribute('aria-describedby'), null);
+      hoverActive = true;
+      await act(async () => {
+        fireEvent.mouseOver(document.querySelector('.hover-sibling') as Element);
+      });
+      assert.equal(hoverDesc.hidden, false);
+      assert.equal(hoverDesc.style.display, '');
+      assert.ok(hoverInput.getAttribute('aria-describedby')?.includes('description'));
+      hoverActive = false;
+      await act(async () => {
+        fireEvent.mouseOut(document.querySelector('.hover-sibling') as Element);
+      });
+      assert.equal(hoverDesc.hidden, true);
+      assert.equal(hoverInput.getAttribute('aria-describedby'), null);
+      hoverView.unmount();
+    } finally {
+      hoverStyleTag.remove();
+      window.getComputedStyle = savedHoverGcs;
+      Object.defineProperty(globalThis, 'getComputedStyle', {
+        configurable: true,
+        value: savedHoverGcs,
+      });
+    }
   });
 
   it('keeps keyboard focus outline on invalid inputs and binds focus rings to --color-ring', () => {
@@ -5220,6 +5284,233 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     } finally {
       iframeEl.remove();
     }
+
+    // Synchronous FormData after form.reset(), sibling hidden select change isolation,
+    // required reportValidity focus handoff, duplicate reset dedup, and post-unmount reset cancellation.
+    const syncEmptyResetView = render(
+      h(
+        'form',
+        { id: 'select-sync-empty-reset-form' },
+        h(
+          Select,
+          { name: 'picker' },
+          h(SelectTrigger, { 'aria-label': 'Sync empty reset picker' }, h(SelectValue)),
+          h(
+            SelectContent,
+            null,
+            h(SelectItem, { value: 'a' }, 'Alpha'),
+            h(SelectItem, { value: 'b' }, 'Beta'),
+          ),
+        ),
+      ),
+    );
+    const syncEmptyForm = document.getElementById(
+      'select-sync-empty-reset-form',
+    ) as HTMLFormElement;
+    const syncEmptyTrig = syncEmptyResetView.getByRole('combobox', {
+      name: 'Sync empty reset picker',
+    });
+    await act(async () => {
+      fireEvent.keyDown(syncEmptyTrig, { key: 'ArrowDown' });
+      await nextTick();
+    });
+    await act(async () => {
+      fireEvent.keyDown(syncEmptyResetView.getByRole('option', { name: 'Alpha' }), {
+        key: 'ArrowDown',
+      });
+      await nextTick();
+    });
+    await act(async () => {
+      fireEvent.keyDown(syncEmptyResetView.getByRole('option', { name: 'Beta' }), { key: 'Enter' });
+      await nextTick();
+    });
+    assert.equal(new window.FormData(syncEmptyForm).get('picker'), 'b');
+    syncEmptyForm.reset();
+    assert.equal(new window.FormData(syncEmptyForm).get('picker'), '');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(new window.FormData(syncEmptyForm).get('picker'), '');
+    syncEmptyResetView.unmount();
+
+    const syncCtrlResetView = render(
+      h(
+        'form',
+        { id: 'select-sync-ctrl-reset-form' },
+        h(
+          Select,
+          { name: 'picker', value: 'b', onValueChange: () => {} },
+          h(SelectTrigger, { 'aria-label': 'Sync controlled reset picker' }, h(SelectValue)),
+          h(
+            SelectContent,
+            null,
+            h(SelectItem, { value: 'a' }, 'Alpha'),
+            h(SelectItem, { value: 'b' }, 'Beta'),
+          ),
+        ),
+      ),
+    );
+    const syncCtrlForm = document.getElementById('select-sync-ctrl-reset-form') as HTMLFormElement;
+    syncCtrlForm.reset();
+    assert.equal(new window.FormData(syncCtrlForm).get('picker'), 'b');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(new window.FormData(syncCtrlForm).get('picker'), 'b');
+    syncCtrlResetView.unmount();
+
+    const siblingHiddenChanges: string[] = [];
+    const siblingIsolationView = render(
+      h(
+        'form',
+        { id: 'select-sibling-isolation-form' },
+        h(
+          Select,
+          { name: 'picker', defaultValue: 'a' },
+          h(SelectTrigger, { 'aria-label': 'Sibling isolation picker' }, h(SelectValue)),
+          h(
+            SelectContent,
+            null,
+            h(SelectItem, { value: 'a' }, 'Alpha'),
+            h(SelectItem, { value: 'b' }, 'Beta'),
+          ),
+        ),
+        h(
+          'select',
+          {
+            id: 'unrelated-hidden-select',
+            'aria-hidden': 'true',
+            tabIndex: -1,
+            defaultValue: 'x',
+            onChange: (e) =>
+              siblingHiddenChanges.push((e.currentTarget as HTMLSelectElement).value),
+            style: { position: 'absolute', width: '1px', height: '1px', overflow: 'hidden' },
+          },
+          h('option', { value: 'x' }, 'X'),
+          h('option', { value: 'y' }, 'Y'),
+        ),
+      ),
+    );
+    const unrelatedHiddenSelect = document.getElementById(
+      'unrelated-hidden-select',
+    ) as HTMLSelectElement;
+    unrelatedHiddenSelect.value = 'y';
+    unrelatedHiddenSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.deepEqual(siblingHiddenChanges, ['y']);
+    siblingIsolationView.unmount();
+
+    const validityView = render(
+      h(
+        'form',
+        { id: 'select-validity-form' },
+        h('input', { 'aria-label': 'Other field' }),
+        h(
+          Select,
+          { name: 'picker', required: true },
+          h(SelectTrigger, { 'aria-label': 'Required focus picker' }, h(SelectValue)),
+          h(SelectContent, null, h(SelectItem, { value: 'a' }, 'Alpha')),
+        ),
+      ),
+    );
+    const validityForm = document.getElementById('select-validity-form') as HTMLFormElement;
+    const otherField = validityView.getByRole('textbox', { name: 'Other field' });
+    const requiredCombobox = validityView.getByRole('combobox', { name: 'Required focus picker' });
+    otherField.focus();
+    assert.equal(validityForm.reportValidity(), false);
+    assert.equal(document.activeElement, requiredCombobox);
+    validityView.unmount();
+
+    const earlierInvalidView = render(
+      h(
+        'form',
+        { id: 'select-earlier-invalid-form' },
+        h('input', { 'aria-label': 'First required field', required: true }),
+        h(
+          Select,
+          { name: 'picker', required: true },
+          h(SelectTrigger, { 'aria-label': 'Second required picker' }, h(SelectValue)),
+          h(SelectContent, null, h(SelectItem, { value: 'a' }, 'Alpha')),
+        ),
+      ),
+    );
+    const earlierForm = document.getElementById('select-earlier-invalid-form') as HTMLFormElement;
+    const firstRequiredField = earlierInvalidView.getByRole('textbox', {
+      name: 'First required field',
+    });
+    const secondRequiredCombobox = earlierInvalidView.getByRole('combobox', {
+      name: 'Second required picker',
+    });
+    firstRequiredField.focus();
+    assert.equal(earlierForm.reportValidity(), false);
+    assert.notEqual(document.activeElement, secondRequiredCombobox);
+    earlierInvalidView.unmount();
+
+    const doubleResetChanges: string[] = [];
+    const doubleResetView = render(
+      h(
+        'form',
+        { id: 'select-double-reset-form' },
+        h(
+          Select,
+          { name: 'picker', onValueChange: (v) => doubleResetChanges.push(v) },
+          h(SelectTrigger, { 'aria-label': 'Double reset picker' }, h(SelectValue)),
+          h(SelectContent, null, h(SelectItem, { value: 'a' }, 'Alpha')),
+        ),
+      ),
+    );
+    const doubleResetForm = document.getElementById('select-double-reset-form') as HTMLFormElement;
+    await act(async () => {
+      fireEvent.keyDown(doubleResetView.getByRole('combobox', { name: 'Double reset picker' }), {
+        key: 'ArrowDown',
+      });
+      await nextTick();
+    });
+    await act(async () => {
+      fireEvent.keyDown(doubleResetView.getByRole('option', { name: 'Alpha' }), { key: 'Enter' });
+      await nextTick();
+    });
+    doubleResetChanges.length = 0;
+    await act(async () => {
+      doubleResetForm.reset();
+      doubleResetForm.reset();
+      await Promise.resolve();
+    });
+    assert.deepEqual(doubleResetChanges, ['']);
+    doubleResetView.unmount();
+
+    const unmountResetChanges: string[] = [];
+    const unmountResetView = render(
+      h(
+        'form',
+        { id: 'select-unmount-reset-form' },
+        h(
+          Select,
+          { name: 'picker', onValueChange: (v) => unmountResetChanges.push(v) },
+          h(SelectTrigger, { 'aria-label': 'Unmount reset picker' }, h(SelectValue)),
+          h(SelectContent, null, h(SelectItem, { value: 'a' }, 'Alpha')),
+        ),
+      ),
+    );
+    const unmountResetForm = document.getElementById(
+      'select-unmount-reset-form',
+    ) as HTMLFormElement;
+    await act(async () => {
+      fireEvent.keyDown(unmountResetView.getByRole('combobox', { name: 'Unmount reset picker' }), {
+        key: 'ArrowDown',
+      });
+      await nextTick();
+    });
+    await act(async () => {
+      fireEvent.keyDown(unmountResetView.getByRole('option', { name: 'Alpha' }), { key: 'Enter' });
+      await nextTick();
+    });
+    unmountResetChanges.length = 0;
+    unmountResetForm.reset();
+    unmountResetView.unmount();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.deepEqual(unmountResetChanges, []);
   });
 });
 

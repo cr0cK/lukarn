@@ -10,6 +10,7 @@ import {
   forwardRef,
   type ReactElement,
   type SetStateAction,
+  type SyntheticEvent,
   useCallback,
   useContext,
   useEffect,
@@ -35,6 +36,7 @@ interface SelectDisabledSyncContextValue {
   setTriggerFormEl: Dispatch<SetStateAction<HTMLFormElement | null>>;
   setTriggerHasFormControl: Dispatch<SetStateAction<boolean>>;
   setLegendPortalTarget: Dispatch<SetStateAction<HTMLElement | null>>;
+  registerTriggerEl: (el: HTMLButtonElement | null) => void;
   registerOption: (slotId: string, value: string | undefined, disabled: boolean) => void;
 }
 
@@ -43,6 +45,7 @@ const noopSetTriggerDoc: Dispatch<SetStateAction<Document | null>> = () => {};
 const noopSetTriggerFormEl: Dispatch<SetStateAction<HTMLFormElement | null>> = () => {};
 const noopSetTriggerHasFormControl: Dispatch<SetStateAction<boolean>> = () => {};
 const noopSetLegendPortalTarget: Dispatch<SetStateAction<HTMLElement | null>> = () => {};
+const noopRegisterTriggerEl = (): void => {};
 const noopRegisterOption = (): void => {};
 
 const SelectDisabledSyncContext = createContext<SelectDisabledSyncContextValue>({
@@ -52,6 +55,7 @@ const SelectDisabledSyncContext = createContext<SelectDisabledSyncContextValue>(
   setTriggerFormEl: noopSetTriggerFormEl,
   setTriggerHasFormControl: noopSetTriggerHasFormControl,
   setLegendPortalTarget: noopSetLegendPortalTarget,
+  registerTriggerEl: noopRegisterTriggerEl,
   registerOption: noopRegisterOption,
 });
 
@@ -149,23 +153,35 @@ export function Select({
   const effectiveOpen = effectiveDisabled ? false : isOpenControlled ? open : uncontrolledOpen;
   const prevOpenRef = useRef(effectiveOpen);
   const ownSelectRef = useRef<HTMLSelectElement | null>(null);
+  const radixBubbleMarkerRef = useRef<HTMLSpanElement | null>(null);
+  const syncTriggerElRef = useRef<HTMLButtonElement | null>(null);
   const initialDefaultValueRef = useRef(defaultValue ?? '');
   const resolvedValueRef = useRef(resolvedValue);
   const isValueControlledRef = useRef(isValueControlled);
   const effectiveDisabledRef = useRef(effectiveDisabled);
+  const legendPortalTargetRef = useRef(legendPortalTarget);
   const onValueChangeRef = useRef(onValueChange);
   const isInternalSelectSyncRef = useRef(false);
   const skipNextEffectChangeRef = useRef(false);
   const pendingFormResetRef = useRef(false);
+  const isMountedRef = useRef(false);
   const mountedSelectValueRef = useRef(resolvedValue);
+
+  useLayoutEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useLayoutEffect(() => {
     // Commit refs only after render commits so suspended renders never poison reset/event handlers.
     resolvedValueRef.current = resolvedValue;
     isValueControlledRef.current = isValueControlled;
     effectiveDisabledRef.current = effectiveDisabled;
+    legendPortalTargetRef.current = legendPortalTarget;
     onValueChangeRef.current = onValueChange;
-  }, [resolvedValue, isValueControlled, effectiveDisabled, onValueChange]);
+  }, [resolvedValue, isValueControlled, effectiveDisabled, legendPortalTarget, onValueChange]);
 
   useLayoutEffect(() => {
     const wasOpen = prevOpenRef.current;
@@ -179,11 +195,12 @@ export function Select({
   useLayoutEffect(() => {
     const selectEl = ownSelectRef.current;
     if (!selectEl) return;
-    if (!isValueControlled) {
-      for (let i = 0; i < selectEl.options.length; i++) {
-        const opt = selectEl.options[i]!;
-        opt.defaultSelected = opt.value === initialDefaultValueRef.current;
-      }
+    // Sync defaultSelected for both uncontrolled defaults and controlled values so native form.reset()
+    // produces the right FormData value synchronously before microtask reconciliation.
+    const defaultTarget = isValueControlled ? resolvedValue : initialDefaultValueRef.current;
+    for (let i = 0; i < selectEl.options.length; i++) {
+      const opt = selectEl.options[i]!;
+      opt.defaultSelected = opt.value === defaultTarget;
     }
     if (selectEl.value !== resolvedValue) {
       selectEl.value = resolvedValue;
@@ -226,6 +243,7 @@ export function Select({
       // Wait for event propagation (e.g. React `onReset={e => e.preventDefault()}`) to finish.
       queueMicrotask(() => {
         pendingFormResetRef.current = false;
+        if (!isMountedRef.current) return;
         if (event.defaultPrevented) {
           if (ownSelectRef.current && ownSelectRef.current.value !== resolvedValueRef.current) {
             ownSelectRef.current.value = resolvedValueRef.current;
@@ -235,6 +253,7 @@ export function Select({
         if (!isValueControlledRef.current) {
           const resetTarget = initialDefaultValueRef.current;
           if (resolvedValueRef.current !== resetTarget) {
+            resolvedValueRef.current = resetTarget;
             setUncontrolledValue(resetTarget);
             if (!effectiveDisabledRef.current) {
               onValueChangeRef.current?.(resetTarget);
@@ -252,6 +271,11 @@ export function Select({
       if (!isElementWithLocalName(target, 'select')) return;
       const sel = target as HTMLSelectElement;
       if (sel === ownSelectRef.current) return;
+      // Only suppress this Select's own unnamed Radix bubble proxy, never unrelated sibling selects.
+      const expectedRadixBubbleSelect = legendPortalTargetRef.current
+        ? radixBubbleMarkerRef.current?.nextElementSibling
+        : ownSelectRef.current?.previousElementSibling;
+      if (!expectedRadixBubbleSelect || sel !== expectedRadixBubbleSelect) return;
       const associatedForm = resolveAssociatedForm();
       if (associatedForm && sel.form !== associatedForm) return;
       if (
@@ -355,6 +379,35 @@ export function Select({
     [effectiveDisabled, isValueControlled, onValueChange, resolvedValue],
   );
 
+  const registerTriggerEl = useCallback((el: HTMLButtonElement | null) => {
+    syncTriggerElRef.current = el;
+  }, []);
+
+  const handleNativeSelectInvalid = useCallback((event: SyntheticEvent<HTMLSelectElement>) => {
+    const selectEl = event.currentTarget;
+    const triggerEl = syncTriggerElRef.current;
+    if (!triggerEl || effectiveDisabledRef.current) return;
+    const associatedForm = selectEl.form;
+    if (associatedForm) {
+      for (let i = 0; i < associatedForm.elements.length; i++) {
+        const el = associatedForm.elements[i] as
+          (Element & { willValidate?: boolean; validity?: ValidityState }) | undefined;
+        if (!el) continue;
+        if (el === selectEl) break;
+        if (el.willValidate && el.validity && !el.validity.valid) {
+          return;
+        }
+      }
+    }
+    triggerEl.focus();
+  }, []);
+
+  const handleNativeSelectFocus = useCallback(() => {
+    if (!effectiveDisabledRef.current) {
+      syncTriggerElRef.current?.focus();
+    }
+  }, []);
+
   const syncCtx = useMemo(
     () => ({
       rootRequired,
@@ -363,9 +416,10 @@ export function Select({
       setTriggerFormEl,
       setTriggerHasFormControl,
       setLegendPortalTarget,
+      registerTriggerEl,
       registerOption,
     }),
-    [rootRequired, registerOption],
+    [rootRequired, registerTriggerEl, registerOption],
   );
 
   const hasEmptyOption = nativeOptions.some((o) => o.value === '');
@@ -382,9 +436,13 @@ export function Select({
       form={form}
       value={resolvedValue}
       onChange={handleNativeSelectChange}
+      onInvalid={handleNativeSelectInvalid}
+      onFocus={handleNativeSelectFocus}
       style={VISUALLY_HIDDEN_SELECT_STYLE}
     >
-      {resolvedValue === '' && !hasEmptyOption ? <option value="" /> : null}
+      {!hasEmptyOption && (resolvedValue === '' || initialDefaultValueRef.current === '') ? (
+        <option value="" />
+      ) : null}
       {nativeOptions.map((opt) => (
         <option key={opt.slotId} value={opt.value} disabled={opt.disabled} />
       ))}
@@ -404,6 +462,9 @@ export function Select({
         {...props}
       >
         {children}
+        {legendPortalTarget ? (
+          <span ref={radixBubbleMarkerRef} hidden aria-hidden="true" style={{ display: 'none' }} />
+        ) : null}
       </SelectPrimitive.Root>
       {nativeSelectElement && legendPortalTarget
         ? createPortal(nativeSelectElement, legendPortalTarget)
@@ -441,6 +502,7 @@ export const SelectTrigger = forwardRef<
     setTriggerFormEl,
     setTriggerHasFormControl,
     setLegendPortalTarget,
+    registerTriggerEl,
   } = useContext(SelectDisabledSyncContext);
   const triggerElRef = useRef<HTMLButtonElement | null>(null);
   const lastDisabledRef = useRef<boolean | null>(null);
@@ -543,6 +605,7 @@ export const SelectTrigger = forwardRef<
 
   useLayoutEffect(() => {
     return () => {
+      registerTriggerEl(null);
       setTriggerDisabled(false);
       setTriggerDoc(null);
       setTriggerFormEl(null);
@@ -550,6 +613,7 @@ export const SelectTrigger = forwardRef<
       setLegendPortalTarget(null);
     };
   }, [
+    registerTriggerEl,
     setTriggerDisabled,
     setTriggerDoc,
     setTriggerFormEl,
@@ -560,11 +624,13 @@ export const SelectTrigger = forwardRef<
   const mergedRef = useCallback(
     (node: HTMLButtonElement | null) => {
       triggerElRef.current = node;
+      registerTriggerEl(node);
       if (typeof ref === 'function') {
         const cleanup = (ref as (el: HTMLButtonElement | null) => void | (() => void))(node);
         if (typeof cleanup === 'function') {
           return () => {
             triggerElRef.current = null;
+            registerTriggerEl(null);
             cleanup();
           };
         }
@@ -573,7 +639,7 @@ export const SelectTrigger = forwardRef<
       }
       return undefined;
     },
-    [ref],
+    [ref, registerTriggerEl],
   );
 
   return (

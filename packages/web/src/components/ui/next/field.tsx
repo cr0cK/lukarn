@@ -374,6 +374,7 @@ interface RelationalTrigger {
   hasInputStatePseudo: boolean;
   hasFocusStatePseudo: boolean;
   hasFocusWithinPseudo: boolean;
+  hasHoverStatePseudo: boolean;
   hasToggleStatePseudo: boolean;
 }
 
@@ -560,6 +561,7 @@ function collectRelationalTriggerText(selectorText: string, info: ExternalCssInf
         lhsAll,
       ),
       hasFocusWithinPseudo: /:focus-within(?![a-zA-Z0-9_-])/i.test(lhsAll),
+      hasHoverStatePseudo: /:hover(?![a-zA-Z0-9_-])/i.test(lhsAll),
       hasToggleStatePseudo:
         /:(?:popover-open|open)(?![a-zA-Z0-9_-])/i.test(lhsAll) || watchedAttributes.has('open'),
     };
@@ -997,7 +999,17 @@ function computeStyleSheetsSignature(doc: Document): string {
 }
 
 const DOCUMENT_COORDINATORS = new WeakMap<Document, DocumentPresenceCoordinator>();
-const PRESENCE_STATE_EVENTS = ['change', 'input', 'toggle', 'focusin', 'focusout'] as const;
+const PRESENCE_STATE_EVENTS = [
+  'change',
+  'input',
+  'toggle',
+  'focusin',
+  'focusout',
+  'mouseover',
+  'mouseout',
+  'pointerover',
+  'pointerout',
+] as const;
 
 function safeMatchesSelector(el: Element, selector: string): boolean {
   try {
@@ -1046,7 +1058,7 @@ function isNodeAffected(
   entry: PresenceCoordinatorEntry,
   target: Node,
   css: ExternalCssInfo,
-  kind: 'input' | 'focus' | 'toggle' | 'mutation' | 'reset',
+  kind: 'input' | 'focus' | 'hover' | 'toggle' | 'mutation' | 'reset',
   attributeName: string | null,
   mutationType?: MutationRecordType,
   oldValue?: string | null,
@@ -1123,8 +1135,10 @@ function isNodeAffected(
   for (const trigger of css.triggers) {
     let matchedCandidate = targetEl;
     if (!trigger.isHas) {
-      const canMatchViaFocusWithin = kind === 'focus' && trigger.hasFocusWithinPseudo;
-      if (canMatchViaFocusWithin && siblingCandidate) {
+      const canMatchViaFocusWithinOrHover =
+        (kind === 'focus' && trigger.hasFocusWithinPseudo) ||
+        (kind === 'hover' && trigger.hasHoverStatePseudo);
+      if (canMatchViaFocusWithinOrHover && siblingCandidate) {
         if (!siblingFollowsField) continue;
         matchedCandidate = siblingCandidate;
       } else {
@@ -1143,6 +1157,10 @@ function isNodeAffected(
     }
     if (kind === 'focus') {
       if (trigger.hasFocusStatePseudo) return true;
+      continue;
+    }
+    if (kind === 'hover') {
+      if (trigger.hasHoverStatePseudo) return true;
       continue;
     }
     if (kind === 'toggle') {
@@ -1259,7 +1277,7 @@ function getDocumentCoordinator(doc: Document): DocumentPresenceCoordinator {
 
   const collectAffected = (
     target: Node,
-    kind: 'input' | 'focus' | 'toggle' | 'mutation' | 'reset',
+    kind: 'input' | 'focus' | 'hover' | 'toggle' | 'mutation' | 'reset',
     attributeName: string | null,
     mutationType?: MutationRecordType,
     oldValue?: string | null,
@@ -1362,9 +1380,14 @@ function getDocumentCoordinator(doc: Document): DocumentPresenceCoordinator {
     const kind =
       event.type === 'focusin' || event.type === 'focusout'
         ? 'focus'
-        : event.type === 'toggle'
-          ? 'toggle'
-          : 'input';
+        : event.type === 'mouseover' ||
+            event.type === 'mouseout' ||
+            event.type === 'pointerover' ||
+            event.type === 'pointerout'
+          ? 'hover'
+          : event.type === 'toggle'
+            ? 'toggle'
+            : 'input';
     measureAffected(collectAffected(target, kind, null), true);
   };
 
