@@ -65,9 +65,66 @@ const managedRevealedEls = new Set<Element>();
 const appOwnedAriaHiddenEls = new Set<Element>();
 const managedHostObservers: MutationObserver[] = [];
 const visibilitySubscribers = new Set<() => void>();
+let preEffectAriaObserver: MutationObserver | null = null;
 let modalFocusTrapListener: ((event: FocusEvent) => void) | null = null;
 let lastModalFocusTarget: HTMLElement | null = null;
 let restoringModalFocus = false;
+
+function applyOverlayZIndex(entry: ActiveOverlayEntry, zIndex: string | null): void {
+  const el = entry.contentEl;
+  if (!el) return;
+  const setOrClear = (target: HTMLElement | null) => {
+    if (!target) return;
+    if (zIndex === null) {
+      target.style.removeProperty('z-index');
+    } else {
+      target.style.zIndex = zIndex;
+    }
+  };
+  setOrClear(el);
+  setOrClear(el.closest<HTMLElement>('[data-radix-popper-content-wrapper]'));
+  const portalHost = el.closest('[data-uis-portal-host]');
+  if (portalHost) {
+    for (const overlayEl of portalHost.querySelectorAll<HTMLElement>(
+      '[data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"], [data-slot="sheet-overlay"]',
+    )) {
+      setOrClear(overlayEl);
+    }
+  }
+}
+
+function syncOverlayStackZIndex(): void {
+  if (typeof document === 'undefined') return;
+  const exposed = getExposedOverlays();
+  const exposedIds = new Set(exposed.map((entry) => entry.id));
+  const background = activeOverlays.filter((entry) => !exposedIds.has(entry.id));
+  const ordered = [...background, ...exposed];
+
+  if (ordered.length <= 1) {
+    if (ordered[0]) {
+      applyOverlayZIndex(ordered[0], null);
+    }
+    for (const viewport of document.querySelectorAll<HTMLElement>('[data-slot="toast-viewport"]')) {
+      viewport.style.removeProperty('z-index');
+    }
+    return;
+  }
+
+  for (let i = 0; i < ordered.length; i += 1) {
+    applyOverlayZIndex(ordered[i]!, String(50 + i));
+  }
+  const topToastZ = String(50 + ordered.length);
+  for (const viewport of document.querySelectorAll<HTMLElement>('[data-slot="toast-viewport"]')) {
+    viewport.style.zIndex = topToastZ;
+  }
+}
+
+function flushPreEffectAriaObserver(): void {
+  if (!preEffectAriaObserver) return;
+  releaseExternalAriaHidden(preEffectAriaObserver.takeRecords());
+  preEffectAriaObserver.disconnect();
+  preEffectAriaObserver = null;
+}
 
 function getLastFocusTrapModal(): ActiveOverlayEntry | undefined {
   for (let i = activeOverlays.length - 1; i >= 0; i -= 1) {
@@ -172,6 +229,7 @@ function syncModalFocusTrap(): void {
 }
 
 function notifyOverlayVisibility(): void {
+  syncOverlayStackZIndex();
   for (const listener of Array.from(visibilitySubscribers)) {
     listener();
   }
@@ -196,58 +254,161 @@ function getLastActiveModal(): { id: symbol; ancestorIds: readonly symbol[] } | 
   return { id: entry.id, ancestorIds: ancestors };
 }
 
-const LIVE_REGION_ROLES: ReadonlySet<string> = new Set(['status', 'alert']);
-const LIVE_REGION_SELECTOR = '[aria-live], [role~="status"], [role~="alert"]';
-const INTERACTIVE_CONTROL_SELECTOR = [
+const RECOGNIZED_ARIA_ROLES: ReadonlySet<string> = new Set([
+  'alert',
+  'alertdialog',
+  'application',
+  'article',
+  'banner',
+  'blockquote',
   'button',
-  'a',
-  'input',
-  'select',
-  'textarea',
-  'summary',
-  '[tabindex]',
-  '[contenteditable]:not([contenteditable="false"])',
-  '[role~="button"]',
-  '[role~="link"]',
-  '[role~="textbox"]',
-  '[role~="searchbox"]',
-  '[role~="combobox"]',
-  '[role~="listbox"]',
-  '[role~="option"]',
-  '[role~="checkbox"]',
-  '[role~="radio"]',
-  '[role~="switch"]',
-  '[role~="slider"]',
-  '[role~="spinbutton"]',
-  '[role~="menuitem"]',
-  '[role~="menuitemcheckbox"]',
-  '[role~="menuitemradio"]',
-  '[role~="tab"]',
-  '[role~="treeitem"]',
-  '[role~="gridcell"]',
-].join(', ');
+  'caption',
+  'cell',
+  'checkbox',
+  'code',
+  'columnheader',
+  'combobox',
+  'comment',
+  'complementary',
+  'contentinfo',
+  'definition',
+  'deletion',
+  'dialog',
+  'directory',
+  'document',
+  'emphasis',
+  'feed',
+  'figure',
+  'form',
+  'generic',
+  'graphics-document',
+  'graphics-object',
+  'graphics-symbol',
+  'grid',
+  'gridcell',
+  'group',
+  'heading',
+  'image',
+  'img',
+  'insertion',
+  'link',
+  'list',
+  'listbox',
+  'listitem',
+  'log',
+  'main',
+  'mark',
+  'marquee',
+  'math',
+  'menu',
+  'menubar',
+  'menuitem',
+  'menuitemcheckbox',
+  'menuitemradio',
+  'meter',
+  'navigation',
+  'none',
+  'note',
+  'option',
+  'paragraph',
+  'presentation',
+  'progressbar',
+  'radio',
+  'radiogroup',
+  'region',
+  'row',
+  'rowgroup',
+  'rowheader',
+  'scrollbar',
+  'search',
+  'searchbox',
+  'separator',
+  'slider',
+  'spinbutton',
+  'status',
+  'strong',
+  'subscript',
+  'suggestion',
+  'superscript',
+  'switch',
+  'tab',
+  'table',
+  'tablist',
+  'tabpanel',
+  'term',
+  'textbox',
+  'time',
+  'timer',
+  'toolbar',
+  'tooltip',
+  'tree',
+  'treegrid',
+  'treeitem',
+]);
+const INTERACTIVE_NATIVE_SELECTOR =
+  'button, a, input, select, textarea, summary, [tabindex], [contenteditable]:not([contenteditable="false"])';
+const INTERACTIVE_ARIA_ROLES: ReadonlySet<string> = new Set([
+  'button',
+  'link',
+  'textbox',
+  'searchbox',
+  'combobox',
+  'listbox',
+  'option',
+  'checkbox',
+  'radio',
+  'switch',
+  'slider',
+  'spinbutton',
+  'menuitem',
+  'menuitemcheckbox',
+  'menuitemradio',
+  'tab',
+  'treeitem',
+  'gridcell',
+]);
+
+function getPrimaryAriaRole(el: Element): string | null {
+  const roleAttr = el.getAttribute('role');
+  if (!roleAttr) return null;
+  for (const token of roleAttr.trim().toLowerCase().split(/\s+/)) {
+    if (RECOGNIZED_ARIA_ROLES.has(token)) {
+      return token;
+    }
+  }
+  return null;
+}
 
 function isLiveRegionEl(el: Element): boolean {
   if (el.hasAttribute('aria-live')) return true;
-  const roleAttr = el.getAttribute('role');
-  if (!roleAttr) return false;
-  return roleAttr
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .some((token) => LIVE_REGION_ROLES.has(token));
+  const role = getPrimaryAriaRole(el);
+  return role === 'status' || role === 'alert';
 }
 
 function hasLiveRegionDescendant(el: Element): boolean {
-  return isLiveRegionEl(el) || el.querySelector(LIVE_REGION_SELECTOR) !== null;
+  if (isLiveRegionEl(el)) return true;
+  for (const candidate of el.querySelectorAll('[aria-live], [role]')) {
+    if (isLiveRegionEl(candidate)) return true;
+  }
+  return false;
 }
 
 function isInteractiveControl(el: Element): boolean {
-  return el.matches(INTERACTIVE_CONTROL_SELECTOR);
+  if (el.matches(INTERACTIVE_NATIVE_SELECTOR)) return true;
+  const role = getPrimaryAriaRole(el);
+  return role !== null && INTERACTIVE_ARIA_ROLES.has(role);
 }
 
 function isInteractiveControlSubtree(el: Element): boolean {
-  return isInteractiveControl(el) || el.querySelector(INTERACTIVE_CONTROL_SELECTOR) !== null;
+  if (isInteractiveControl(el)) return true;
+  if (el.querySelector(INTERACTIVE_NATIVE_SELECTOR) !== null) return true;
+  for (const candidate of el.querySelectorAll('[role]')) {
+    const role = getPrimaryAriaRole(candidate);
+    if (role !== null && INTERACTIVE_ARIA_ROLES.has(role)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function recordAppOwnedAriaHidden(el: Element): void {
@@ -264,11 +425,27 @@ function recordAppOwnedAriaHidden(el: Element): void {
 
 function snapshotAppOwnedAriaHidden(): void {
   if (typeof document === 'undefined' || !document.body) return;
+  if (preEffectAriaObserver) {
+    releaseExternalAriaHidden(preEffectAriaObserver.takeRecords());
+  }
   for (const el of document.body.querySelectorAll(
     '[aria-hidden="true"]:not([data-uis-hidden]):not([data-aria-hidden])',
   )) {
     if (!managedRevealedEls.has(el)) {
       appOwnedAriaHiddenEls.add(el);
+    }
+  }
+  if (!preEffectAriaObserver) {
+    const ObserverCtor =
+      document.body.ownerDocument.defaultView?.MutationObserver ?? globalThis.MutationObserver;
+    if (typeof ObserverCtor === 'function') {
+      preEffectAriaObserver = new ObserverCtor(() => {});
+      preEffectAriaObserver.observe(document.body, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['aria-hidden', 'data-aria-hidden'],
+        attributeOldValue: true,
+      });
     }
   }
 }
@@ -296,7 +473,7 @@ function maskNonLiveDescendants(
       continue;
     }
     const childIsLive = isLiveRegionEl(child);
-    const childHasLive = childIsLive || child.querySelector(LIVE_REGION_SELECTOR) !== null;
+    const childHasLive = hasLiveRegionDescendant(child);
     if (childHasLive) {
       if (
         !appOwnedAriaHiddenEls.has(child) &&
@@ -381,13 +558,14 @@ function releaseExternalAriaHidden(mutations: MutationRecord[]): boolean {
       const rec = ariaRecords[i]!;
       const nextAria = i + 1 < ariaRecords.length ? ariaRecords[i + 1]!.oldValue : liveAria;
       const recIdx = list.indexOf(rec);
+      const prevAll = recIdx > 0 ? list[recIdx - 1] : undefined;
       const nextAll = list[recIdx + 1];
       if (nextAria === 'true') {
         const isRadixHidePair =
           rec.oldValue === null &&
-          nextAll?.attributeName === 'data-aria-hidden' &&
-          nextAll.oldValue === null &&
-          liveDataAria === 'true';
+          liveDataAria === 'true' &&
+          ((prevAll?.attributeName === 'data-aria-hidden' && prevAll.oldValue === null) ||
+            (nextAll?.attributeName === 'data-aria-hidden' && nextAll.oldValue === null));
         if (!isRadixHidePair) {
           appOwned = true;
         }
@@ -395,9 +573,9 @@ function releaseExternalAriaHidden(mutations: MutationRecord[]): boolean {
         appOwned = false;
       } else if (rec.oldValue === 'true' && nextAria === null) {
         const isRadixCleanupPair =
-          nextAll?.attributeName === 'data-aria-hidden' &&
-          nextAll.oldValue === 'true' &&
-          liveDataAria !== 'true';
+          liveDataAria !== 'true' &&
+          ((prevAll?.attributeName === 'data-aria-hidden' && prevAll.oldValue === 'true') ||
+            (nextAll?.attributeName === 'data-aria-hidden' && nextAll.oldValue === 'true'));
         if (!isRadixCleanupPair) {
           appOwned = false;
         }
@@ -466,11 +644,13 @@ function getExposedOverlays(): ActiveOverlayEntry[] {
 }
 
 function syncOverlayAriaVisibility(): void {
+  flushPreEffectAriaObserver();
   for (const observer of managedHostObservers) {
     releaseExternalAriaHidden(observer.takeRecords());
     observer.disconnect();
   }
   managedHostObservers.length = 0;
+  syncOverlayStackZIndex();
 
   for (const el of managedHiddenEls) {
     if (el.getAttribute('data-uis-hidden') === 'true') {
@@ -752,6 +932,9 @@ export function OverlayCloseProvider({
       const idx = activeModalRoots.findIndex((item) => item.id === overlayId);
       if (idx !== -1) {
         activeModalRoots.splice(idx, 1);
+      }
+      if (activeModalRoots.length === 0 && !getLastModalOverlay()) {
+        flushPreEffectAriaObserver();
       }
       notifyOverlayVisibility();
     };
@@ -1099,7 +1282,13 @@ export function useRegisterOverlayEscape(
     return () => {
       const index = activeOverlays.findIndex((item) => item.id === id);
       if (index !== -1) {
-        activeOverlays.splice(index, 1);
+        const [removed] = activeOverlays.splice(index, 1);
+        if (removed) {
+          applyOverlayZIndex(removed, null);
+        }
+      }
+      if (activeModalRoots.length === 0 && !getLastModalOverlay()) {
+        flushPreEffectAriaObserver();
       }
       notifyOverlayVisibility();
     };

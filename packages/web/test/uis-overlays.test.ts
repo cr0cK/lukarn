@@ -3362,12 +3362,25 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       h(MultiDialogStackHarness, { openA: true, openB: false, portalA: hostA1 }),
     );
     fgView.rerender(h(MultiDialogStackHarness, { openA: true, openB: true, portalA: hostA1 }));
-    fgView.rerender(h(MultiDialogStackHarness, { openA: true, openB: true, portalA: hostA2 }));
+    const lateHostA2 = document.createElement('div');
+    document.body.appendChild(lateHostA2);
+    fgView.rerender(h(MultiDialogStackHarness, { openA: true, openB: true, portalA: lateHostA2 }));
     assert.ok(screen.getByRole('button', { name: 'Beta Action' }));
     assert.equal(screen.queryByRole('button', { name: 'Alpha Action' }) === null, true);
+
+    const stackedDialogs = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    );
+    const stackedAlpha = stackedDialogs.find((el) => el.textContent?.includes('Dialog Alpha'))!;
+    const stackedBeta = stackedDialogs.find((el) => el.textContent?.includes('Dialog Beta'))!;
+    assert.ok(
+      Number(stackedBeta.style.zIndex || '50') > Number(stackedAlpha.style.zIndex || '50'),
+      'Foreground Dialog B must outrank background Dialog A even when A moves to a late-appended host',
+    );
     cleanup();
     hostA1.remove();
     hostA2.remove();
+    lateHostA2.remove();
 
     // Closing modal inside nonmodal Popover cleans/monitors app-owned aria-hidden while Popover stays open.
     const appHiddenOutside = document.createElement('section');
@@ -3465,6 +3478,79 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     cleanup();
     namedRegion.remove();
     fallbackWidget.remove();
+
+    // Clearing app aria-hidden inside dialog onOpenAutoFocus must persist after close.
+    const focusClearSection = document.createElement('section');
+    focusClearSection.setAttribute('aria-hidden', 'true');
+    focusClearSection.textContent = 'Focus-cleared background';
+    document.body.appendChild(focusClearSection);
+
+    function OnOpenFocusClearHarness({ open }: { open: boolean }): ReactElement {
+      return h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open },
+          h(
+            DialogContent,
+            {
+              onOpenAutoFocus: () => {
+                focusClearSection.removeAttribute('aria-hidden');
+              },
+            },
+            h(DialogTitle, null, 'Clear On Focus'),
+            h(Button, null, 'Done'),
+          ),
+        ),
+      );
+    }
+    const focusClearView = render(h(OnOpenFocusClearHarness, { open: true }));
+    focusClearView.rerender(h(OnOpenFocusClearHarness, { open: false }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(
+      focusClearSection.getAttribute('aria-hidden'),
+      null,
+      'Clearing aria-hidden inside onOpenAutoFocus must remain cleared after dialog close',
+    );
+    cleanup();
+    focusClearSection.remove();
+
+    // First recognized WAI-ARIA role token determines role="status button" vs role="region status".
+    const statusFirstFallback = document.createElement('div');
+    statusFirstFallback.setAttribute('role', 'status button');
+    statusFirstFallback.textContent = 'Status first fallback';
+    const regionFirstFallback = document.createElement('div');
+    regionFirstFallback.setAttribute('role', 'region status');
+    regionFirstFallback.setAttribute('aria-label', 'Region First Fallback');
+    regionFirstFallback.textContent = 'Should stay hidden behind modal';
+    document.body.append(statusFirstFallback, regionFirstFallback);
+
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(DialogContent, null, h(DialogTitle, null, 'Role Precedence'), h(Button, null, 'Ok')),
+        ),
+      ),
+    );
+    assert.ok(
+      screen.getAllByRole('status').some((el) => el.textContent?.includes('Status first fallback')),
+      'role="status button" resolves to status and stays exposed as live region',
+    );
+    assert.equal(
+      regionFirstFallback.getAttribute('aria-hidden'),
+      'true',
+      'role="region status" resolves to region (first token) and must stay hidden behind modal',
+    );
+    cleanup();
+    statusFirstFallback.remove();
+    regionFirstFallback.remove();
   });
 });
 

@@ -268,6 +268,7 @@ export function Toaster(): ReactElement {
 
       <ToastPrimitive.Viewport
         ref={viewportRef}
+        data-slot="toast-viewport"
         hotkey={items.length > 0 ? ['F8'] : []}
         label={items.length > 0 ? t('toast.viewportLabel') : t('toast.providerLabel')}
         className="pointer-events-none fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-50 flex max-h-screen flex-col gap-2 outline-none md:inset-x-auto md:right-6 md:bottom-6 md:w-96"
