@@ -1696,6 +1696,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           return { done: true, value: undefined };
         },
       };
+      const dupSuspenseGen = textGenerator('Dup suspense error');
       const NextOnlyHarness = () => {
         const [{ susp, node, descNode }, setState] = useState<{
           susp: boolean;
@@ -1714,7 +1715,13 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           h(FieldLabel, null, 'Next only'),
           h(FieldControl, null, h(Input)),
           h(FieldDescription, null, descNode),
-          h(FieldError, null, node),
+          h(
+            FieldError,
+            null,
+            node,
+            node === singleRetrySelfIter ? ' + ' : null,
+            ...(node === singleRetrySelfIter ? [dupSuspenseGen, dupSuspenseGen] : []),
+          ),
           susp ? h(NextOnlySuspender) : null,
         );
       };
@@ -1733,7 +1740,10 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
       });
       assert.equal(singleRetryCalls, 1);
       assert.equal(emptySelfCalls, 1);
-      assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Self-iter Suspense error');
+      assert.equal(
+        wrappedRetryView.getByRole('alert').textContent,
+        'Self-iter Suspense error + Dup suspense error',
+      );
 
       let resolveBagRetry!: () => void;
       let bagRetryReady = false;
@@ -1745,7 +1755,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         return null;
       };
       let setBagState!: (next: { susp: boolean; node: ReactNode }) => void;
-      const reusedBagErrorSlot = h(FieldError, null, repeatableBag);
+      const emptyComboGen = (function* () {})();
+      const reusedBagErrorSlot = h(FieldError, null, emptyComboGen, repeatableBag);
       const BagHarness = () => {
         const [{ susp, node }, setState] = useState<{ susp: boolean; node: ReactNode }>(() => ({
           susp: false,
@@ -1966,118 +1977,204 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           ['Required', 'Fallback shown'],
         );
 
-        wrappedRetryView.rerender(
-          wrapTree(
-            h(
-              'div',
-              { id: 'ext-label-root' },
-              h(
-                'span',
-                { id: 'hidden-ref-label', hidden: true },
-                h('span', { hidden: true }, 'Valid hidden name'),
-              ),
+        const liveArena = document.createElement('div');
+        const liveTarget = document.createElement('span');
+        liveTarget.id = 'live-ext-target';
+        liveTarget.textContent = '';
+        liveArena.appendChild(liveTarget);
+        document.body.appendChild(liveArena);
+        try {
+          wrappedRetryView.rerender(
+            wrapTree(
               h(
                 'div',
-                { hidden: true },
+                { id: 'ext-label-root' },
                 h(
                   'span',
-                  { id: 'ancestor-hidden-target' },
-                  h('span', { hidden: true }, 'Ancestor hidden name'),
+                  { id: 'hidden-ref-label', hidden: true },
+                  h('span', { hidden: true }, 'Valid hidden name'),
                 ),
-              ),
-              h('span', { id: 'aria-target-only', role: 'img', 'aria-label': 'Valid ARIA name' }),
-              h('span', { id: 'live-ext-target' }, ''),
-              h(
-                Field,
-                { id: 'hidden-target-field' },
-                h(FieldLabel, null, 'Hidden target field'),
-                h(FieldControl, null, h(Input)),
                 h(
-                  FieldError,
-                  null,
-                  h('span', { role: 'img', 'aria-labelledby': 'hidden-ref-label' }),
+                  'div',
+                  { hidden: true },
+                  h(
+                    'span',
+                    { id: 'ancestor-hidden-target' },
+                    h('span', { hidden: true }, 'Ancestor hidden name'),
+                  ),
                 ),
-              ),
-              h(
-                Field,
-                { id: 'ancestor-hidden-field' },
-                h(FieldLabel, null, 'Ancestor hidden field'),
-                h(FieldControl, null, h(Input)),
+                h('span', { id: 'aria-target-only', role: 'img', 'aria-label': 'Valid ARIA name' }),
                 h(
-                  FieldError,
-                  null,
-                  h('span', { role: 'img', 'aria-labelledby': 'ancestor-hidden-target' }),
+                  Field,
+                  { id: 'hidden-target-field' },
+                  h(FieldLabel, null, 'Hidden target field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    null,
+                    h('span', { role: 'img', 'aria-labelledby': 'hidden-ref-label' }),
+                  ),
                 ),
-              ),
-              h(
-                Field,
-                { id: 'aria-target-field' },
-                h(FieldLabel, null, 'ARIA target field'),
-                h(FieldControl, null, h(Input)),
                 h(
-                  FieldError,
-                  null,
-                  h('span', { role: 'img', 'aria-labelledby': 'aria-target-only' }),
+                  Field,
+                  { id: 'ancestor-hidden-field' },
+                  h(FieldLabel, null, 'Ancestor hidden field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    null,
+                    h('span', { role: 'img', 'aria-labelledby': 'ancestor-hidden-target' }),
+                  ),
                 ),
-              ),
-              h(
-                Field,
-                { id: 'live-ext-field', error: 'Initial fallback' },
-                h(FieldLabel, null, 'Live ext field'),
-                h(FieldControl, null, h(Input)),
                 h(
-                  FieldError,
-                  null,
-                  h('span', { role: 'img', 'aria-labelledby': 'live-ext-target late-ext-target' }),
+                  Field,
+                  { id: 'aria-target-field' },
+                  h(FieldLabel, null, 'ARIA target field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    null,
+                    h('span', { role: 'img', 'aria-labelledby': 'aria-target-only' }),
+                  ),
+                ),
+                h(
+                  Field,
+                  { id: 'live-ext-field', error: 'Initial fallback' },
+                  h(FieldLabel, null, 'Live ext field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    null,
+                    h('span', {
+                      role: 'img',
+                      'aria-labelledby': 'live-ext-target late-ext-target',
+                    }),
+                  ),
                 ),
               ),
             ),
-          ),
-        );
-        assert.equal(
-          wrappedRetryView.getByLabelText('Hidden target field').getAttribute('aria-invalid'),
-          'true',
-        );
-        assert.equal(
-          wrappedRetryView.getByLabelText('Ancestor hidden field').getAttribute('aria-invalid'),
-          'true',
-        );
-        assert.equal(
-          wrappedRetryView.getByLabelText('ARIA target field').getAttribute('aria-invalid'),
-          'true',
-        );
-        assert.equal(
-          document.getElementById('live-ext-field-error')?.textContent,
-          'Initial fallback',
-        );
-        await act(async () => {
-          document.getElementById('live-ext-target')!.textContent = 'Live external name';
-        });
-        assert.equal(document.getElementById('live-ext-field-error')?.textContent, '');
-        await act(async () => {
-          document.getElementById('live-ext-target')!.remove();
-        });
-        assert.equal(
-          document.getElementById('live-ext-field-error')?.textContent,
-          'Initial fallback',
-        );
-        await act(async () => {
-          const section = document.createElement('section');
-          section.id = 'late-ext-section';
-          const lateTarget = document.createElement('span');
-          lateTarget.id = 'late-ext-target';
-          lateTarget.textContent = 'Late inserted name';
-          section.appendChild(lateTarget);
-          document.getElementById('ext-label-root')!.appendChild(section);
-        });
-        assert.equal(document.getElementById('live-ext-field-error')?.textContent, '');
-        await act(async () => {
-          document.getElementById('late-ext-section')!.remove();
-        });
-        assert.equal(
-          document.getElementById('live-ext-field-error')?.textContent,
-          'Initial fallback',
-        );
+          );
+          assert.equal(
+            wrappedRetryView.getByLabelText('Hidden target field').getAttribute('aria-invalid'),
+            'true',
+          );
+          assert.equal(
+            wrappedRetryView.getByLabelText('Ancestor hidden field').getAttribute('aria-invalid'),
+            'true',
+          );
+          assert.equal(
+            wrappedRetryView.getByLabelText('ARIA target field').getAttribute('aria-invalid'),
+            'true',
+          );
+          assert.equal(
+            document.getElementById('live-ext-field-error')?.textContent,
+            'Initial fallback',
+          );
+          await act(async () => {
+            liveTarget.textContent = 'Live external name';
+          });
+          assert.equal(document.getElementById('live-ext-field-error')?.textContent, '');
+          await act(async () => {
+            liveTarget.remove();
+          });
+          assert.equal(
+            document.getElementById('live-ext-field-error')?.textContent,
+            'Initial fallback',
+          );
+          await act(async () => {
+            const section = document.createElement('section');
+            section.id = 'late-ext-section';
+            const lateTarget = document.createElement('span');
+            lateTarget.id = 'late-ext-target';
+            lateTarget.textContent = 'Late inserted name';
+            section.appendChild(lateTarget);
+            liveArena.appendChild(section);
+          });
+          assert.equal(document.getElementById('live-ext-field-error')?.textContent, '');
+          await act(async () => {
+            document.getElementById('late-ext-section')!.remove();
+          });
+          assert.equal(
+            document.getElementById('live-ext-field-error')?.textContent,
+            'Initial fallback',
+          );
+        } finally {
+          liveArena.remove();
+        }
+
+        // CSS `visibility: visible` overriding ancestor inline `visibility: hidden` keeps hidden
+        // descendants excluded so `Field.error` fallback stays active.
+        const visOverrideStyle = document.createElement('style');
+        visOverrideStyle.textContent = '.target-show{visibility:visible}';
+        document.head.appendChild(visOverrideStyle);
+        const moveArena = document.createElement('div');
+        const moveSrc = document.createElement('section');
+        const moveDst = document.createElement('section');
+        const moveTarget = document.createElement('span');
+        moveTarget.id = 'move-target';
+        moveTarget.textContent = 'Moved target name';
+        moveSrc.appendChild(moveTarget);
+        moveArena.append(moveSrc, moveDst);
+        document.body.appendChild(moveArena);
+        try {
+          wrappedRetryView.rerender(
+            wrapTree(
+              h(
+                'div',
+                { id: 'ext-move-root' },
+                h(
+                  'div',
+                  { style: { visibility: 'hidden' } },
+                  h(
+                    'span',
+                    { id: 'css-visible-target', className: 'target-show' },
+                    h('span', { hidden: true }, 'Hidden inside visible CSS override'),
+                  ),
+                ),
+                h(
+                  Field,
+                  { id: 'css-visible-field', error: 'CSS override fallback' },
+                  h(FieldLabel, null, 'CSS visible field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    null,
+                    h('span', { role: 'img', 'aria-labelledby': 'css-visible-target' }),
+                  ),
+                ),
+                h(
+                  Field,
+                  { id: 'move-ext-field', error: 'Move fallback' },
+                  h(FieldLabel, null, 'Move ext field'),
+                  h(FieldControl, null, h(Input)),
+                  h(FieldError, null, h('span', { role: 'img', 'aria-labelledby': 'move-target' })),
+                ),
+              ),
+            ),
+          );
+          assert.equal(
+            document.getElementById('css-visible-field-error')?.textContent,
+            'CSS override fallback',
+          );
+          assert.equal(document.getElementById('move-ext-field-error')?.textContent, '');
+          await act(async () => {
+            const movedSection = document.createElement('section');
+            movedSection.id = 'move-dst-section';
+            movedSection.appendChild(moveTarget);
+            moveDst.appendChild(movedSection);
+          });
+          assert.equal(document.getElementById('move-ext-field-error')?.textContent, '');
+          await act(async () => {
+            document.getElementById('move-dst-section')!.remove();
+          });
+          assert.equal(
+            document.getElementById('move-ext-field-error')?.textContent,
+            'Move fallback',
+          );
+        } finally {
+          moveArena.remove();
+          visOverrideStyle.remove();
+        }
       } finally {
         Object.defineProperty(Object, 'hasOwn', { value: savedHasOwn, configurable: true });
       }

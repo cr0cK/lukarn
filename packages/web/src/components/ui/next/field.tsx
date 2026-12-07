@@ -375,7 +375,9 @@ function isSelfInvisible(el: Element): boolean {
 
 function isElementHiddenForAccName(el: Element): boolean {
   if (isSubtreeCollapsed(el) || isSelfInvisible(el)) return true;
-  let visibilityOverridden = 'style' in el && (el as HTMLElement).style?.visibility === 'visible';
+  const canUseComputed = el.isConnected && typeof getComputedStyle === 'function';
+  let visibilityOverridden =
+    canUseComputed || ('style' in el && (el as HTMLElement).style?.visibility === 'visible');
   for (let anc = el.parentElement; anc; anc = anc.parentElement) {
     if (isSubtreeCollapsed(anc)) return true;
     if (!visibilityOverridden) {
@@ -518,28 +520,9 @@ function useRenderedElementPresence(
     const currentNode = nodeRef.current;
     if (!currentNode) return;
     const el: HTMLSpanElement = currentNode;
-    let observedTargets = new Set<Element>();
+    let observedRegistrations = new Map<Node, MutationObserverInit>();
     let observedMissing = false;
-    const sameObservationState = (next: {
-      targets: Set<Element>;
-      hasMissingTarget: boolean;
-    }): boolean => {
-      if (next.hasMissingTarget !== observedMissing) return false;
-      if (next.targets.size !== observedTargets.size) return false;
-      for (const target of next.targets) {
-        if (!observedTargets.has(target)) return false;
-      }
-      return true;
-    };
-    const handleMutation = () => {
-      const next = collectLabelledByTargets(el);
-      if (!sameObservationState(next)) attach(next);
-      measure();
-    };
-    const observer = new MutationObserver(handleMutation);
-    const missingObserver = new MutationObserver(handleMutation);
-    function attach(next: { targets: Set<Element>; hasMissingTarget: boolean }): void {
-      observer.disconnect();
+    const buildRegistrations = (targets: Set<Element>): Map<Node, MutationObserverInit> => {
       const registrations = new Map<Node, MutationObserverInit>();
       addObserveTarget(registrations, el, {
         childList: true,
@@ -550,7 +533,7 @@ function useRenderedElementPresence(
       for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
         addObserveTarget(registrations, ancestor, { attributes: true });
       }
-      for (const target of next.targets) {
+      for (const target of targets) {
         addObserveTarget(registrations, target, {
           childList: true,
           characterData: true,
@@ -569,21 +552,59 @@ function useRenderedElementPresence(
         characterData: true,
         subtree: true,
       });
+      return registrations;
+    };
+    const sameObservationState = (
+      nextRegistrations: Map<Node, MutationObserverInit>,
+      nextMissing: boolean,
+    ): boolean => {
+      if (nextMissing !== observedMissing) return false;
+      if (nextRegistrations.size !== observedRegistrations.size) return false;
+      for (const [node, opts] of nextRegistrations) {
+        const prev = observedRegistrations.get(node);
+        if (
+          !prev ||
+          prev.childList !== opts.childList ||
+          prev.characterData !== opts.characterData ||
+          prev.subtree !== opts.subtree ||
+          prev.attributes !== opts.attributes
+        ) {
+          return false;
+        }
+      }
+      return true;
+    };
+    const handleMutation = () => {
+      const next = collectLabelledByTargets(el);
+      const nextRegistrations = buildRegistrations(next.targets);
+      if (!sameObservationState(nextRegistrations, next.hasMissingTarget)) {
+        attach(nextRegistrations, next.hasMissingTarget);
+      }
+      measure();
+    };
+    const observer = new MutationObserver(handleMutation);
+    const missingObserver = new MutationObserver(handleMutation);
+    function attach(
+      registrations: Map<Node, MutationObserverInit>,
+      hasMissingTarget: boolean,
+    ): void {
+      observer.disconnect();
       for (const [node, opts] of registrations) {
         observer.observe(node, opts);
       }
       missingObserver.disconnect();
-      if (next.hasMissingTarget && el.ownerDocument?.body) {
+      if (hasMissingTarget && el.ownerDocument?.body) {
         missingObserver.observe(el.ownerDocument.body, {
           childList: true,
           subtree: true,
           attributeFilter: ['id'],
         });
       }
-      observedTargets = next.targets;
-      observedMissing = next.hasMissingTarget;
+      observedRegistrations = registrations;
+      observedMissing = hasMissingTarget;
     }
-    attach(collectLabelledByTargets(el));
+    const initial = collectLabelledByTargets(el);
+    attach(buildRegistrations(initial.targets), initial.hasMissingTarget);
     measure();
     const win = el.ownerDocument?.defaultView;
     win?.addEventListener('resize', measure);
@@ -771,15 +792,14 @@ function useNormalizedChildren(allProps: { children?: ReactNode }): NormalizedNo
       }
     }
     iterablesForCommit = seenIterables;
-    pendingCacheRef.current.set(allProps, { entry: resolved, iterables: seenIterables });
-    if (seenIterables.size === 0) {
-      // Keep repeatable-iterable / callable-cursor cache only across synchronous same-turn
-      // StrictMode re-invocations; drop it before async Suspense retries so live mutations apply.
-      const pendingCache = pendingCacheRef.current;
-      const clearPending = () => pendingCache.delete(allProps);
-      if (typeof queueMicrotask === 'function') queueMicrotask(clearPending);
-      else void Promise.resolve().then(clearPending);
-    }
+    const pendingCache = pendingCacheRef.current;
+    pendingCache.set(allProps, { entry: resolved, iterables: seenIterables });
+    // Keep same-turn props cache only across synchronous StrictMode double-invocations;
+    // single-pass iterables use `drainedIterablesRef` across async Suspense retries so
+    // any co-located repeatable iterables still re-evaluate live mutations.
+    const clearPending = () => pendingCache.delete(allProps);
+    if (typeof queueMicrotask === 'function') queueMicrotask(clearPending);
+    else void Promise.resolve().then(clearPending);
   }
 
   useLayoutEffect(() => {
@@ -907,7 +927,7 @@ function normalizeRenderableNode(
       if (step.done) break;
       items.push(step.value);
     }
-    if (isSinglePass) {
+    if (isSinglePass && !replayedInPass?.has(value)) {
       nextDrained?.set(value, items);
       replayedInPass?.add(value);
     }
