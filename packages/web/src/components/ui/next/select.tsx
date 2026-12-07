@@ -3,10 +3,21 @@ import { Check, ChevronDown, ChevronUp } from 'lucide-react';
 import {
   type ComponentPropsWithoutRef,
   type ComponentRef,
+  createContext,
   forwardRef,
   type ReactElement,
+  useCallback,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
 } from 'react';
 import { cn } from '@/lib/cn';
+
+const SelectDisabledSyncContext = createContext<
+  ((slotId: string, disabled: boolean) => void) | null
+>(null);
 
 /** Props accepted by the UIS `Select` root, allowing `null` to reset controlled-empty pickers. */
 export interface SelectProps extends Omit<
@@ -18,9 +29,25 @@ export interface SelectProps extends Omit<
 }
 
 /** Keyboard-navigable select root supporting `value={null}` resets for controlled-empty pickers. */
-export function Select({ value, ...props }: SelectProps): ReactElement {
+export function Select({ value, disabled, ...props }: SelectProps): ReactElement {
   const rootValue = value === null ? '' : value;
-  return <SelectPrimitive.Root value={rootValue} {...props} />;
+  const disabledTriggersRef = useRef<Set<string>>(new Set());
+  const [hasDisabledTrigger, setHasDisabledTrigger] = useState(false);
+  const syncTriggerDisabled = useCallback((slotId: string, nextDisabled: boolean) => {
+    const set = disabledTriggersRef.current;
+    const prevHas = set.size > 0;
+    if (nextDisabled) set.add(slotId);
+    else set.delete(slotId);
+    const nextHas = set.size > 0;
+    if (nextHas !== prevHas) setHasDisabledTrigger(nextHas);
+  }, []);
+  const effectiveDisabled = Boolean(disabled || hasDisabledTrigger);
+
+  return (
+    <SelectDisabledSyncContext.Provider value={syncTriggerDisabled}>
+      <SelectPrimitive.Root value={rootValue} disabled={effectiveDisabled} {...props} />
+    </SelectDisabledSyncContext.Provider>
+  );
 }
 
 /** Logical option group within a `Select` menu. */
@@ -41,11 +68,24 @@ export type SelectTriggerProps = Omit<
 export const SelectTrigger = forwardRef<
   ComponentRef<typeof SelectPrimitive.Trigger>,
   SelectTriggerProps
->(function SelectTrigger({ className, children, asChild: _asChild, ...props }, ref): ReactElement {
+>(function SelectTrigger(
+  { className, children, disabled, asChild: _asChild, ...props },
+  ref,
+): ReactElement {
+  const slotId = useId();
+  const syncTriggerDisabled = useContext(SelectDisabledSyncContext);
+
+  useLayoutEffect(() => {
+    if (!syncTriggerDisabled) return;
+    syncTriggerDisabled(slotId, Boolean(disabled));
+    return () => syncTriggerDisabled(slotId, false);
+  }, [syncTriggerDisabled, slotId, disabled]);
+
   return (
     <SelectPrimitive.Trigger
       ref={ref}
       data-slot="select-trigger"
+      disabled={disabled}
       className={cn(
         'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input-border bg-input px-3 py-1 text-left text-base font-medium text-foreground transition-colors hover:bg-input-hover focus:border-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-muted-foreground aria-[invalid=true]:border-destructive aria-[invalid=true]:shadow-[0_0_0_2px_var(--color-destructive-soft)] md:text-sm [&>span]:truncate',
         className,

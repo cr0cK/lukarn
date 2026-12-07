@@ -328,19 +328,130 @@ export const FieldControl = forwardRef<HTMLElement, FieldControlProps>(function 
 /** Props accepted by `FieldDescription`. */
 export type FieldDescriptionProps = HTMLAttributes<HTMLElement>;
 
-function hasLoadedHiddenClassRule(doc: Document): boolean {
+type StyleCache = Map<Element, CSSStyleDeclaration | null>;
+
+function getCachedComputedStyle(el: Element, styleCache?: StyleCache): CSSStyleDeclaration | null {
+  if (styleCache) {
+    const cached = styleCache.get(el);
+    if (cached !== undefined) return cached;
+  }
+  const computed =
+    el.isConnected && typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+  styleCache?.set(el, computed);
+  return computed;
+}
+
+interface ExternalCssInfo {
+  hasCrossOrigin: boolean;
+  hasHasSelector: boolean;
+  hasSiblingSelector: boolean;
+  hasHiddenClassRule: boolean;
+  watchedAttributes: Set<string>;
+  watchesClasses: boolean;
+  watchesIds: boolean;
+  hasInputStatePseudo: boolean;
+  hasFocusStatePseudo: boolean;
+  hasToggleStatePseudo: boolean;
+}
+
+function collectRelationalTriggerText(selectorText: string, info: ExternalCssInfo): void {
+  // Split comma-separated selector lists outside brackets/parens cleanly.
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < selectorText.length; i++) {
+    const ch = selectorText[i];
+    if (ch === '(' || ch === '[') depth++;
+    else if ((ch === ')' || ch === ']') && depth > 0) depth--;
+    else if (ch === ',' && depth === 0) {
+      parts.push(selectorText.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(selectorText.slice(start));
+
+  for (const rawPart of parts) {
+    const part = rawPart.trim();
+    if (!part) continue;
+    const hasHas = part.includes(':has(');
+    const lastSiblingOp = Math.max(part.lastIndexOf('~'), part.lastIndexOf('+'));
+    const hasSibling = lastSiblingOp !== -1;
+    if (!hasHas && !hasSibling) continue;
+    if (hasHas) info.hasHasSelector = true;
+    if (hasSibling) info.hasSiblingSelector = true;
+    const triggerText = hasHas ? part : part.slice(0, lastSiblingOp);
+    let attrMatch: RegExpExecArray | null;
+    const attrPattern = /\[([a-zA-Z_][a-zA-Z0-9_-]*)/g;
+    while ((attrMatch = attrPattern.exec(triggerText)) !== null) {
+      const attrName = attrMatch[1];
+      if (attrName) info.watchedAttributes.add(attrName.toLowerCase());
+    }
+    if (/(?:^|[^\\])\.[a-zA-Z_-]/.test(triggerText)) info.watchesClasses = true;
+    if (triggerText.includes('#')) info.watchesIds = true;
+    if (
+      /:(?:checked|indeterminate|invalid|user-invalid|valid|user-valid|placeholder-shown|empty|blank|read-only|read-write|in-range|out-of-range|enabled|disabled|required|optional|default)\b/i.test(
+        triggerText,
+      )
+    ) {
+      info.hasInputStatePseudo = true;
+    }
+    if (/:(?:focus|focus-visible|focus-within|target)\b/i.test(triggerText)) {
+      info.hasFocusStatePseudo = true;
+    }
+    if (/:(?:open|popover-open)\b/i.test(triggerText) || info.watchedAttributes.has('open')) {
+      info.hasToggleStatePseudo = true;
+    }
+  }
+}
+
+function scanCssRules(rules: CSSRuleList, info: ExternalCssInfo): void {
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i];
+    if (!rule) continue;
+    if (typeof (rule as CSSStyleRule).selectorText === 'string') {
+      const selectorText = (rule as CSSStyleRule).selectorText;
+      if (selectorText.includes('.hidden')) info.hasHiddenClassRule = true;
+      if (
+        selectorText.includes('~') ||
+        selectorText.includes('+') ||
+        selectorText.includes(':has(')
+      ) {
+        collectRelationalTriggerText(selectorText, info);
+      }
+    }
+    if ('cssRules' in rule) {
+      try {
+        const nested = (rule as CSSGroupingRule).cssRules;
+        if (nested) scanCssRules(nested, info);
+      } catch {
+        info.hasCrossOrigin = true;
+      }
+    }
+  }
+}
+
+function inspectDocumentCss(doc: Document): ExternalCssInfo {
+  const info: ExternalCssInfo = {
+    hasCrossOrigin: false,
+    hasHasSelector: false,
+    hasSiblingSelector: false,
+    hasHiddenClassRule: false,
+    watchedAttributes: new Set(),
+    watchesClasses: false,
+    watchesIds: false,
+    hasInputStatePseudo: false,
+    hasFocusStatePseudo: false,
+    hasToggleStatePseudo: false,
+  };
   for (let i = 0; i < doc.styleSheets.length; i++) {
     try {
       const rules = doc.styleSheets[i]?.cssRules;
-      if (!rules) continue;
-      for (let j = 0; j < rules.length; j++) {
-        if (rules[j]?.cssText.includes('.hidden')) return true;
-      }
+      if (rules) scanCssRules(rules, info);
     } catch {
-      // Cross-origin stylesheets cannot have rules inspected cleanly; rely on computed style.
+      info.hasCrossOrigin = true;
     }
   }
-  return false;
+  return info;
 }
 
 function isClosedDetailsElement(el: Element): boolean {
@@ -360,19 +471,19 @@ function supportsContentVisibility(el: Element): boolean {
   return typeof winCss?.supports !== 'function' || winCss.supports('content-visibility', 'hidden');
 }
 
-function hasContentVisibilityHiddenStyle(el: Element): boolean {
+function hasContentVisibilityHiddenStyle(el: Element, styleCache?: StyleCache): boolean {
   if (!supportsContentVisibility(el)) return false;
-  if (el.isConnected && typeof getComputedStyle === 'function') {
-    return getComputedStyle(el).getPropertyValue('content-visibility') === 'hidden';
+  const computed = getCachedComputedStyle(el, styleCache);
+  if (computed) {
+    return computed.getPropertyValue('content-visibility') === 'hidden';
   }
   const inlineStyle = 'style' in el ? (el as HTMLElement).style : undefined;
   return inlineStyle?.getPropertyValue?.('content-visibility') === 'hidden';
 }
 
-function areContentsSkippedByContentVisibility(el: Element): boolean {
-  if (!hasContentVisibilityHiddenStyle(el)) return false;
-  const computedDisplay =
-    el.isConnected && typeof getComputedStyle === 'function' ? getComputedStyle(el).display : '';
+function areContentsSkippedByContentVisibility(el: Element, styleCache?: StyleCache): boolean {
+  if (!hasContentVisibilityHiddenStyle(el, styleCache)) return false;
+  const computedDisplay = getCachedComputedStyle(el, styleCache)?.display ?? '';
   const inlineDisplay = 'style' in el ? (el as HTMLElement).style?.display : undefined;
   const effectiveDisplay =
     computedDisplay || inlineDisplay || (BLOCK_ELEMENT_TAGS.has(el.localName) ? 'block' : 'inline');
@@ -388,34 +499,41 @@ function areContentsSkippedByContentVisibility(el: Element): boolean {
   return true;
 }
 
-function isSubtreeCollapsed(el: Element): boolean {
+function isSubtreeCollapsed(
+  el: Element,
+  styleCache?: StyleCache,
+  hasHiddenRule?: boolean,
+): boolean {
   if (el.getAttribute('aria-hidden') === 'true') return true;
   const inlineDisplay = 'style' in el ? (el as HTMLElement).style?.display : undefined;
-  if (el.isConnected && typeof getComputedStyle === 'function') {
-    const computedDisplay = getComputedStyle(el).display;
+  const computed = getCachedComputedStyle(el, styleCache);
+  if (computed) {
+    const computedDisplay = computed.display;
     if (computedDisplay === 'none') return true;
     if (!computedDisplay && (el.hasAttribute('hidden') || inlineDisplay === 'none')) return true;
   } else if (el.hasAttribute('hidden') || inlineDisplay === 'none') {
     return true;
   }
-  if (
-    !inlineDisplay &&
-    el.classList.contains('hidden') &&
-    (!el.ownerDocument || !hasLoadedHiddenClassRule(el.ownerDocument))
-  ) {
-    const hasResponsiveDisplayOverride = Array.from(el.classList).some((cls) =>
-      /:(?:inline|block|inline-block|flex|inline-flex|grid|contents|table|list-item)$/.test(cls),
-    );
-    if (!hasResponsiveDisplayOverride) return true;
+  if (!inlineDisplay && el.classList.contains('hidden')) {
+    const loadedHidden =
+      hasHiddenRule ??
+      (el.ownerDocument ? inspectDocumentCss(el.ownerDocument).hasHiddenClassRule : false);
+    if (!loadedHidden) {
+      const hasResponsiveDisplayOverride = Array.from(el.classList).some((cls) =>
+        /:(?:inline|block|inline-block|flex|inline-flex|grid|contents|table|list-item)$/.test(cls),
+      );
+      if (!hasResponsiveDisplayOverride) return true;
+    }
   }
   return false;
 }
 
-function isSelfInvisible(el: Element): boolean {
-  if (el.isConnected && typeof getComputedStyle === 'function') {
-    const computed = getComputedStyle(el).visibility;
-    if (computed === 'hidden' || computed === 'collapse') return true;
-    if (computed) return false;
+function isSelfInvisible(el: Element, styleCache?: StyleCache): boolean {
+  const computed = getCachedComputedStyle(el, styleCache);
+  if (computed) {
+    const visibility = computed.visibility;
+    if (visibility === 'hidden' || visibility === 'collapse') return true;
+    if (visibility) return false;
   }
   const inlineVisibility = 'style' in el ? (el as HTMLElement).style?.visibility : undefined;
   return inlineVisibility === 'hidden' || inlineVisibility === 'collapse';
@@ -601,21 +719,6 @@ function hasSvgDirectTitle(svg: Element): boolean {
   return false;
 }
 
-function addObserveTarget(
-  map: Map<Node, MutationObserverInit>,
-  node: Node | null | undefined,
-  opts: MutationObserverInit,
-): void {
-  if (!node) return;
-  const prev = map.get(node);
-  map.set(node, {
-    childList: Boolean(prev?.childList || opts.childList),
-    characterData: Boolean(prev?.characterData || opts.characterData),
-    subtree: Boolean(prev?.subtree || opts.subtree),
-    attributes: Boolean(prev?.attributes || opts.attributes),
-  });
-}
-
 function hasDirectTitleLabel(el: Element): boolean {
   if (isPresentationalRole(el)) return false;
   if (el.localName === 'img' && getEffectiveAriaRole(el) !== 'img') {
@@ -631,39 +734,373 @@ function hasDirectAriaLabel(el: Element): boolean {
   return Boolean(el.getAttribute('aria-label')?.trim());
 }
 
-function hasControlReachableElementLabel(el: Element): boolean {
+function hasControlReachableElementLabel(el: Element, styleCache?: StyleCache): boolean {
   return (
     hasDirectAriaLabel(el) ||
     hasDirectTitleLabel(el) ||
-    (!areContentsSkippedByContentVisibility(el) && hasSvgDirectTitle(el)) ||
+    (!areContentsSkippedByContentVisibility(el, styleCache) && hasSvgDirectTitle(el)) ||
     hasImageAltLabel(el)
   );
 }
 
-function hasVisibleDomContent(root: Node, parentInvisible = false): boolean {
+function hasVisibleDomContent(
+  root: Node,
+  parentInvisible = false,
+  styleCache: StyleCache = new Map(),
+  hasHiddenRule?: boolean,
+): boolean {
   const selfEl = root.nodeType === 1 ? (root as Element) : null;
-  if (selfEl && areContentsSkippedByContentVisibility(selfEl)) return false;
+  const hiddenRuleLoaded =
+    hasHiddenRule ??
+    (root.ownerDocument ? inspectDocumentCss(root.ownerDocument).hasHiddenClassRule : false);
+  if (selfEl && areContentsSkippedByContentVisibility(selfEl, styleCache)) return false;
   if (selfEl && isClosedDetailsElement(selfEl)) {
     const summary = getClosedDetailsSummary(selfEl);
-    if (!summary || isSubtreeCollapsed(summary)) return false;
-    const summaryInvisible = isSelfInvisible(summary);
-    if (!summaryInvisible && hasControlReachableElementLabel(summary)) return true;
-    return hasVisibleDomContent(summary, summaryInvisible);
+    if (!summary || isSubtreeCollapsed(summary, styleCache, hiddenRuleLoaded)) return false;
+    const summaryInvisible = isSelfInvisible(summary, styleCache);
+    if (!summaryInvisible && hasControlReachableElementLabel(summary, styleCache)) return true;
+    return hasVisibleDomContent(summary, summaryInvisible, styleCache, hiddenRuleLoaded);
   }
-  const currentInvisible = selfEl ? isSelfInvisible(selfEl) : parentInvisible;
+  const currentInvisible = selfEl ? isSelfInvisible(selfEl, styleCache) : parentInvisible;
   for (let child = root.firstChild; child; child = child.nextSibling) {
     if (child.nodeType === 3) {
       if (!currentInvisible && (child.textContent?.trim().length ?? 0) > 0) return true;
     } else if (child.nodeType === 1) {
       const el = child as Element;
       if (el.localName === 'title' && el.closest('svg') !== null) continue;
-      if (isSubtreeCollapsed(el)) continue;
-      const childInvisible = isSelfInvisible(el);
-      if (!childInvisible && hasControlReachableElementLabel(el)) return true;
-      if (hasVisibleDomContent(el, childInvisible)) return true;
+      if (isSubtreeCollapsed(el, styleCache, hiddenRuleLoaded)) continue;
+      const childInvisible = isSelfInvisible(el, styleCache);
+      if (!childInvisible && hasControlReachableElementLabel(el, styleCache)) return true;
+      if (hasVisibleDomContent(el, childInvisible, styleCache, hiddenRuleLoaded)) return true;
     }
   }
   return false;
+}
+
+interface PresenceCoordinatorEntry {
+  el: HTMLSpanElement;
+  measure: (hasHiddenRule: boolean) => void;
+  active: boolean;
+}
+
+interface DocumentPresenceCoordinator {
+  doc: Document;
+  entries: Set<PresenceCoordinatorEntry>;
+  observedTargets: WeakSet<Node>;
+  pendingEntries: Set<PresenceCoordinatorEntry>;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  cssInfo: ExternalCssInfo | null;
+  cssSignature: string;
+  getCssInfo: () => ExternalCssInfo;
+  syncEntry: (entry: PresenceCoordinatorEntry) => void;
+  unregisterEntry: (entry: PresenceCoordinatorEntry) => void;
+}
+
+function computeStyleSheetsSignature(doc: Document): string {
+  const sheets = doc.styleSheets;
+  if (!sheets || sheets.length === 0) return '0';
+  let sig = `${sheets.length}:`;
+  for (let i = 0; i < sheets.length; i++) {
+    const sheet = sheets[i];
+    if (!sheet) continue;
+    try {
+      sig += `${sheet.cssRules.length},`;
+    } catch {
+      sig += 'x,';
+    }
+    const textLen = sheet.ownerNode?.textContent?.length;
+    if (textLen !== undefined) sig += `${textLen};`;
+  }
+  return sig;
+}
+
+const DOCUMENT_COORDINATORS = new WeakMap<Document, DocumentPresenceCoordinator>();
+const PRESENCE_STATE_EVENTS = ['change', 'input', 'toggle', 'focusin', 'focusout'] as const;
+
+function isNodeAffected(
+  entry: PresenceCoordinatorEntry,
+  target: Node,
+  css: ExternalCssInfo,
+  kind: 'input' | 'focus' | 'toggle' | 'mutation' | 'reset',
+  attributeName: string | null,
+  mutationType?: MutationRecordType,
+): boolean {
+  const fieldRoot = entry.el.closest('[data-slot="field"]') ?? entry.el;
+  if (fieldRoot.contains(target)) {
+    return true;
+  }
+  if (target.contains(fieldRoot)) {
+    if (
+      kind === 'mutation' &&
+      mutationType === 'childList' &&
+      !css.hasCrossOrigin &&
+      !css.hasHasSelector &&
+      !css.hasSiblingSelector
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (kind === 'reset') {
+    return false;
+  }
+  if (!css.hasCrossOrigin && !css.hasHasSelector && !css.hasSiblingSelector) {
+    return false;
+  }
+  if (kind === 'input') {
+    if (!css.hasInputStatePseudo && !css.hasCrossOrigin) return false;
+  } else if (kind === 'focus') {
+    if (!css.hasFocusStatePseudo && !css.hasCrossOrigin) return false;
+  } else if (kind === 'toggle') {
+    if (!css.hasToggleStatePseudo && !css.hasCrossOrigin) return false;
+  } else {
+    // External DOM mutation: skip attribute writes not referenced by relational CSS.
+    if (attributeName !== null && !css.hasCrossOrigin) {
+      const attrLower = attributeName.toLowerCase();
+      const matchesWatched =
+        css.watchedAttributes.has(attrLower) ||
+        (attrLower === 'class' && css.watchesClasses) ||
+        (attrLower === 'id' && css.watchesIds);
+      if (!matchesWatched) return false;
+    }
+  }
+  if (css.hasHasSelector || css.hasCrossOrigin) return true;
+  // Sibling combinators (`+`, `~`) only flow forward in document order.
+  return Boolean(target.compareDocumentPosition(fieldRoot) & Node.DOCUMENT_POSITION_FOLLOWING);
+}
+
+function getDocumentCoordinator(doc: Document): DocumentPresenceCoordinator {
+  const existing = DOCUMENT_COORDINATORS.get(doc);
+  if (existing) return existing;
+
+  const entries = new Set<PresenceCoordinatorEntry>();
+  const observedTargets = new WeakSet<Node>();
+  const pendingEntries = new Set<PresenceCoordinatorEntry>();
+  const win = doc.defaultView;
+
+  const coordinator: DocumentPresenceCoordinator = {
+    doc,
+    entries,
+    observedTargets,
+    pendingEntries,
+    timer: undefined,
+    cssInfo: null,
+    cssSignature: '',
+    getCssInfo() {
+      const nextSignature = computeStyleSheetsSignature(doc);
+      if (!coordinator.cssInfo || coordinator.cssSignature !== nextSignature) {
+        coordinator.cssSignature = nextSignature;
+        coordinator.cssInfo = inspectDocumentCss(doc);
+      }
+      return coordinator.cssInfo;
+    },
+    syncEntry(entry) {
+      // Flush any pre-layout-effect DOM mutations now so React's own commit attributes on `entry`
+      // do not linger in the observer microtask queue after `measureImplRef.current` measures it.
+      processMutations(observer.takeRecords(), entry);
+      entries.add(entry);
+      if (!observedTargets.has(entry.el)) {
+        observedTargets.add(entry.el);
+        observer.observe(entry.el, {
+          childList: true,
+          characterData: true,
+          subtree: true,
+          attributes: true,
+        });
+      }
+    },
+    unregisterEntry(entry) {
+      entries.delete(entry);
+      pendingEntries.delete(entry);
+      if (entries.size === 0) {
+        destroy();
+      }
+    },
+  };
+
+  const scheduleDeferred = (affected: PresenceCoordinatorEntry[]) => {
+    for (const entry of affected) {
+      pendingEntries.add(entry);
+    }
+    if (pendingEntries.size === 0 || coordinator.timer !== undefined) return;
+    coordinator.timer = setTimeout(() => {
+      coordinator.timer = undefined;
+      const batch = Array.from(pendingEntries);
+      pendingEntries.clear();
+      if (batch.length === 0) return;
+      const css = coordinator.getCssInfo();
+      for (const entry of batch) {
+        if (entry.active && entry.el.isConnected) {
+          entry.measure(css.hasHiddenClassRule);
+        }
+      }
+    }, 0);
+  };
+
+  const measureAffected = (affected: PresenceCoordinatorEntry[], defer: boolean) => {
+    if (affected.length === 0) return;
+    const css = coordinator.getCssInfo();
+    for (const entry of affected) {
+      if (entry.active && entry.el.isConnected) {
+        entry.measure(css.hasHiddenClassRule);
+      }
+    }
+    if (defer) scheduleDeferred(affected);
+  };
+
+  const collectAffected = (
+    target: Node,
+    kind: 'input' | 'focus' | 'toggle' | 'mutation' | 'reset',
+    attributeName: string | null,
+    mutationType?: MutationRecordType,
+  ): PresenceCoordinatorEntry[] => {
+    const css = coordinator.getCssInfo();
+    const affected: PresenceCoordinatorEntry[] = [];
+    for (const entry of entries) {
+      if (!entry.active || !entry.el.isConnected) continue;
+      if (isNodeAffected(entry, target, css, kind, attributeName, mutationType)) {
+        affected.push(entry);
+      }
+    }
+    return affected;
+  };
+
+  const hasStylesheetNode = (nodes: NodeList): boolean => {
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      if (!node || node.nodeType !== 1) continue;
+      const elem = node as Element;
+      if (
+        elem.localName === 'style' ||
+        (elem.localName === 'link' && /\bstylesheet\b/i.test(elem.getAttribute('rel') ?? ''))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const processMutations = (
+    mutations: MutationRecord[],
+    excludeEntry?: PresenceCoordinatorEntry,
+  ) => {
+    if (mutations.length === 0) return;
+    let invalidateAll = false;
+    const affectedSet = new Set<PresenceCoordinatorEntry>();
+    for (const mutation of mutations) {
+      const target = mutation.target;
+      const el = target.nodeType === 1 ? (target as Element) : target.parentElement;
+      if (
+        doc.head?.contains(target) ||
+        el?.localName === 'style' ||
+        (el?.localName === 'link' && /\bstylesheet\b/i.test(el.getAttribute('rel') ?? '')) ||
+        hasStylesheetNode(mutation.addedNodes) ||
+        hasStylesheetNode(mutation.removedNodes)
+      ) {
+        coordinator.cssInfo = null;
+        invalidateAll = true;
+        break;
+      }
+      for (const entry of collectAffected(
+        target,
+        'mutation',
+        mutation.attributeName,
+        mutation.type,
+      )) {
+        if (entry !== excludeEntry) affectedSet.add(entry);
+      }
+    }
+    if (invalidateAll) {
+      const targets = excludeEntry
+        ? Array.from(entries).filter((entry) => entry !== excludeEntry)
+        : Array.from(entries);
+      measureAffected(targets, false);
+    } else if (affectedSet.size > 0) {
+      measureAffected(Array.from(affectedSet), false);
+    }
+  };
+
+  const observer = new MutationObserver((mutations) => {
+    processMutations(mutations);
+  });
+
+  if (doc.documentElement) {
+    observer.observe(doc.documentElement, {
+      childList: true,
+      attributes: true,
+      subtree: true,
+    });
+  }
+  if (doc.head) {
+    observer.observe(doc.head, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+      attributes: true,
+    });
+  }
+
+  const handleStateEvent = (event: Event) => {
+    const target = event.target as Node | null;
+    if (!target) return;
+    const kind =
+      event.type === 'focusin' || event.type === 'focusout'
+        ? 'focus'
+        : event.type === 'toggle'
+          ? 'toggle'
+          : 'input';
+    measureAffected(collectAffected(target, kind, null), true);
+  };
+
+  const handleReset = (event: Event) => {
+    const target = event.target as Node | null;
+    if (!target) return;
+    scheduleDeferred(collectAffected(target, 'reset', null));
+  };
+
+  const handleStylesheetSettled = (event: Event) => {
+    const target = event.target as Element | null;
+    if (!target || target.nodeType !== 1) return;
+    if (
+      target.localName === 'style' ||
+      (target.localName === 'link' && /\bstylesheet\b/i.test(target.getAttribute('rel') ?? ''))
+    ) {
+      coordinator.cssInfo = null;
+      measureAffected(Array.from(entries), false);
+    }
+  };
+
+  const handleResize = () => {
+    measureAffected(Array.from(entries), false);
+  };
+
+  for (const type of PRESENCE_STATE_EVENTS) {
+    doc.addEventListener(type, handleStateEvent, true);
+  }
+  doc.addEventListener('reset', handleReset, true);
+  doc.addEventListener('load', handleStylesheetSettled, true);
+  doc.addEventListener('error', handleStylesheetSettled, true);
+  win?.addEventListener('resize', handleResize);
+
+  const destroy = () => {
+    if (coordinator.timer !== undefined) {
+      clearTimeout(coordinator.timer);
+      coordinator.timer = undefined;
+    }
+    pendingEntries.clear();
+    observer.disconnect();
+    for (const type of PRESENCE_STATE_EVENTS) {
+      doc.removeEventListener(type, handleStateEvent, true);
+    }
+    doc.removeEventListener('reset', handleReset, true);
+    doc.removeEventListener('load', handleStylesheetSettled, true);
+    doc.removeEventListener('error', handleStylesheetSettled, true);
+    win?.removeEventListener('resize', handleResize);
+    DOCUMENT_COORDINATORS.delete(doc);
+  };
+
+  DOCUMENT_COORDINATORS.set(doc, coordinator);
+  return coordinator;
 }
 
 function useRenderedElementPresence(
@@ -675,111 +1112,64 @@ function useRenderedElementPresence(
   nodeRef: { current: HTMLSpanElement | null };
 } {
   const nodeRef = useRef<HTMLSpanElement | null>(null);
-  const measurementStateRef = useRef({ active, hasElement });
-  const postEventTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [domPresent, setDomPresent] = useState(false);
+  const measureImplRef = useRef<(hasHiddenRule?: boolean) => void>(() => {});
+  const coordinatorEntryRef = useRef<PresenceCoordinatorEntry | null>(null);
+  const activeCoordinatorRef = useRef<DocumentPresenceCoordinator | null>(null);
 
-  const measure = () => {
+  measureImplRef.current = (hasHiddenRule?: boolean) => {
     const currentNode = nodeRef.current;
     if (!currentNode) return;
-    const next = hasVisibleDomContent(currentNode);
+    const next = hasVisibleDomContent(currentNode, false, new Map(), hasHiddenRule);
     setDomPresent((prev) => (prev === next ? prev : next));
   };
-  const measureRef = useRef(measure);
 
   useEffect(() => {
     return () => {
-      if (postEventTimerRef.current !== undefined) {
-        clearTimeout(postEventTimerRef.current);
-        postEventTimerRef.current = undefined;
+      if (activeCoordinatorRef.current && coordinatorEntryRef.current) {
+        activeCoordinatorRef.current.unregisterEntry(coordinatorEntryRef.current);
       }
+      activeCoordinatorRef.current = null;
+      coordinatorEntryRef.current = null;
     };
   }, []);
 
   useLayoutEffect(() => {
-    // Publish committed measurement state inside layout effect so uncommitted
-    // concurrent/Suspense renders never overwrite active timer state.
-    measurementStateRef.current = { active, hasElement };
-    measureRef.current = measure;
     const currentNode = nodeRef.current;
-    if (!active || !hasElement || !currentNode) {
-      if (postEventTimerRef.current !== undefined) {
-        clearTimeout(postEventTimerRef.current);
-        postEventTimerRef.current = undefined;
+    if (!active || !hasElement || !currentNode || !currentNode.ownerDocument) {
+      if (activeCoordinatorRef.current && coordinatorEntryRef.current) {
+        activeCoordinatorRef.current.unregisterEntry(coordinatorEntryRef.current);
       }
+      activeCoordinatorRef.current = null;
+      coordinatorEntryRef.current = null;
       return;
     }
-    const el: HTMLSpanElement = currentNode;
-    const registrations = new Map<Node, MutationObserverInit>();
-    addObserveTarget(registrations, el, {
-      childList: true,
-      characterData: true,
-      subtree: true,
-      attributes: true,
-    });
-    addObserveTarget(registrations, el.closest('[data-slot="field"]'), {
-      childList: true,
-      attributes: true,
-      subtree: true,
-    });
-    for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
-      addObserveTarget(registrations, ancestor, { attributes: true });
+    const doc = currentNode.ownerDocument;
+    const coordinator = getDocumentCoordinator(doc);
+    if (
+      activeCoordinatorRef.current &&
+      activeCoordinatorRef.current !== coordinator &&
+      coordinatorEntryRef.current
+    ) {
+      activeCoordinatorRef.current.unregisterEntry(coordinatorEntryRef.current);
+      coordinatorEntryRef.current = null;
     }
-    addObserveTarget(registrations, el.ownerDocument?.head, {
-      childList: true,
-      characterData: true,
-      subtree: true,
-      attributes: true,
-    });
-    const observer = new MutationObserver(measure);
-    for (const [node, opts] of registrations) {
-      observer.observe(node, opts);
+    let entry = coordinatorEntryRef.current;
+    if (!entry || entry.el !== currentNode) {
+      if (entry) coordinator.unregisterEntry(entry);
+      entry = {
+        el: currentNode,
+        active: true,
+        measure(hasHiddenRule: boolean) {
+          measureImplRef.current(hasHiddenRule);
+        },
+      };
+      coordinatorEntryRef.current = entry;
     }
-    measure();
-    const doc = el.ownerDocument;
-    const win = doc?.defaultView;
-    const handleStylesheetSettled = (event: Event) => {
-      const target = event.target as Element | null;
-      if (!target || target.nodeType !== 1) return;
-      if (
-        target.localName === 'style' ||
-        (target.localName === 'link' && /\bstylesheet\b/i.test(target.getAttribute('rel') ?? ''))
-      ) {
-        measure();
-      }
-    };
-    const scheduleMeasure = () => {
-      if (postEventTimerRef.current !== undefined) clearTimeout(postEventTimerRef.current);
-      postEventTimerRef.current = setTimeout(() => {
-        postEventTimerRef.current = undefined;
-        const state = measurementStateRef.current;
-        if (state.active && state.hasElement && nodeRef.current?.isConnected) {
-          measureRef.current();
-        }
-      }, 0);
-    };
-    const handleStateEvent = () => {
-      measure();
-      scheduleMeasure();
-    };
-    const stateEvents = ['change', 'input', 'toggle', 'focusin', 'focusout'] as const;
-    for (const type of stateEvents) {
-      doc?.addEventListener(type, handleStateEvent, true);
-    }
-    doc?.addEventListener('reset', scheduleMeasure, true);
-    doc?.addEventListener('load', handleStylesheetSettled, true);
-    doc?.addEventListener('error', handleStylesheetSettled, true);
-    win?.addEventListener('resize', measure);
-    return () => {
-      observer.disconnect();
-      for (const type of stateEvents) {
-        doc?.removeEventListener(type, handleStateEvent, true);
-      }
-      doc?.removeEventListener('reset', scheduleMeasure, true);
-      doc?.removeEventListener('load', handleStylesheetSettled, true);
-      doc?.removeEventListener('error', handleStylesheetSettled, true);
-      win?.removeEventListener('resize', measure);
-    };
+    entry.active = true;
+    activeCoordinatorRef.current = coordinator;
+    coordinator.syncEntry(entry);
+    measureImplRef.current(coordinator.getCssInfo().hasHiddenClassRule);
   });
 
   return {
@@ -924,6 +1314,24 @@ function containsElementNode(value: ReactNode): boolean {
   return typeof value === 'object' && '$$typeof' in value;
 }
 
+const PENDING_SINGLE_PASS_ITERABLES = new WeakMap<object, ReactNode[][]>();
+
+function mergeIterablePasses(
+  target: WeakMap<object, ReactNode[][]>,
+  nextDrained: Map<object, ReactNode[][]>,
+): void {
+  for (const [iterable, passes] of nextDrained) {
+    const existing = target.get(iterable);
+    if (existing) {
+      for (let idx = 0; idx < passes.length; idx++) {
+        if (passes[idx] !== undefined) existing[idx] = passes[idx]!;
+      }
+    } else {
+      target.set(iterable, passes);
+    }
+  }
+}
+
 function useNormalizedChildren(allProps: { children?: ReactNode }): NormalizedNode {
   const committedRef = useRef<{ props: object; entry: NormalizedNode } | undefined>(undefined);
   const pendingCacheRef = useRef<
@@ -949,24 +1357,25 @@ function useNormalizedChildren(allProps: { children?: ReactNode }): NormalizedNo
     const seenIterables = new Set<object>();
     const nextDrained = new Map<object, ReactNode[][]>();
     const passCounts = new WeakMap<object, number>();
+    let suspendedInNormalize = false;
     try {
       resolved = normalizeRenderableNode(
         allProps.children,
         drainedIterablesRef.current,
+        PENDING_SINGLE_PASS_ITERABLES,
         nextDrained,
         passCounts,
         seenIterables,
       );
+    } catch (error) {
+      suspendedInNormalize = true;
+      // Preserve single-pass iterables consumed before an inline `use(thenable)` suspension
+      // even if React discards the uncommitted first-mount fiber before retrying.
+      mergeIterablePasses(PENDING_SINGLE_PASS_ITERABLES, nextDrained);
+      throw error;
     } finally {
-      for (const [iterable, passes] of nextDrained) {
-        const existing = drainedIterablesRef.current.get(iterable);
-        if (existing) {
-          for (let idx = 0; idx < passes.length; idx++) {
-            if (passes[idx] !== undefined) existing[idx] = passes[idx]!;
-          }
-        } else {
-          drainedIterablesRef.current.set(iterable, passes);
-        }
+      if (!suspendedInNormalize) {
+        mergeIterablePasses(drainedIterablesRef.current, nextDrained);
       }
     }
     iterablesForCommit = seenIterables;
@@ -986,6 +1395,7 @@ function useNormalizedChildren(allProps: { children?: ReactNode }): NormalizedNo
     if (iterablesForCommit) {
       for (const iterable of iterablesForCommit) {
         drainedIterablesRef.current?.delete(iterable);
+        PENDING_SINGLE_PASS_ITERABLES.delete(iterable);
       }
     }
   });
@@ -1080,12 +1490,20 @@ function recordIterablePass(
 function normalizeRenderableNode(
   value: ReactNode | PromiseLike<ReactNode> | undefined,
   prevDrained?: WeakMap<object, ReactNode[][]>,
+  pendingSuspendedDrained?: WeakMap<object, ReactNode[][]>,
   nextDrained?: Map<object, ReactNode[][]>,
   passCounts?: WeakMap<object, number>,
   seenIterables?: Set<object>,
 ): NormalizedNode {
   if (isThenableNode(value)) {
-    return normalizeRenderableNode(use(value), prevDrained, nextDrained, passCounts, seenIterables);
+    return normalizeRenderableNode(
+      use(value),
+      prevDrained,
+      pendingSuspendedDrained,
+      nextDrained,
+      passCounts,
+      seenIterables,
+    );
   }
   if (value === null || value === undefined || typeof value === 'boolean' || value === '') {
     return { hasContent: false, node: null };
@@ -1097,7 +1515,14 @@ function normalizeRenderableNode(
   }
   if (Array.isArray(value)) {
     const items = value.map((item) =>
-      normalizeRenderableNode(item, prevDrained, nextDrained, passCounts, seenIterables),
+      normalizeRenderableNode(
+        item,
+        prevDrained,
+        pendingSuspendedDrained,
+        nextDrained,
+        passCounts,
+        seenIterables,
+      ),
     );
     const hasContent = items.some((entry) => entry.hasContent);
     if (!hasContent) return { hasContent: false, node: null };
@@ -1115,6 +1540,7 @@ function normalizeRenderableNode(
     const normalized = normalizeRenderableNode(
       value.props.children,
       prevDrained,
+      pendingSuspendedDrained,
       nextDrained,
       passCounts,
       seenIterables,
@@ -1131,7 +1557,7 @@ function normalizeRenderableNode(
     const occIndex = passCounts?.get(value) ?? 0;
     if (canCacheForRetry && passCounts) passCounts.set(value, occIndex + 1);
     if (canCacheForRetry) {
-      const prevPasses = prevDrained?.get(value);
+      const prevPasses = prevDrained?.get(value) ?? pendingSuspendedDrained?.get(value);
       const cachedItems = prevPasses?.[occIndex];
       if (cachedItems !== undefined) {
         seenIterables?.add(value);
@@ -1139,6 +1565,7 @@ function normalizeRenderableNode(
         return normalizeRenderableNode(
           cachedItems,
           prevDrained,
+          pendingSuspendedDrained,
           nextDrained,
           passCounts,
           seenIterables,
@@ -1160,7 +1587,14 @@ function normalizeRenderableNode(
       recordIterablePass(nextDrained, value, occIndex, items);
     }
     if (items.length > 0) {
-      return normalizeRenderableNode(items, prevDrained, nextDrained, passCounts, seenIterables);
+      return normalizeRenderableNode(
+        items,
+        prevDrained,
+        pendingSuspendedDrained,
+        nextDrained,
+        passCounts,
+        seenIterables,
+      );
     }
     return { hasContent: false, node: null };
   }

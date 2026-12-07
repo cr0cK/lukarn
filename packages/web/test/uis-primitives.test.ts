@@ -2593,6 +2593,10 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         const savedCvGetComputedStyle = globalThis.getComputedStyle;
         const portalHost = document.createElement('div');
         document.body.appendChild(portalHost);
+        const checkedCssRule = document.createElement('style');
+        checkedCssRule.textContent =
+          '#checked-driver:checked ~ #checked-driven-field .checked-driven-err{display:block}';
+        document.head.appendChild(checkedCssRule);
         Object.defineProperty(globalThis, 'getComputedStyle', {
           configurable: true,
           value: (elt: Element, pseudoElt?: string | null) => {
@@ -3034,6 +3038,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           );
           assert.equal(getFallbackSiblingText('cv-legacy-err'), null);
         } finally {
+          checkedCssRule.remove();
           portalHost.remove();
           Object.defineProperty(globalThis, 'CSS', { configurable: true, value: savedCss });
           Object.defineProperty(globalThis, 'getComputedStyle', {
@@ -3123,6 +3128,128 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           Object.defineProperty(globalThis, 'getComputedStyle', {
             configurable: true,
             value: savedGetComputedStyle,
+          });
+        }
+
+        // First-mount Suspense throw after draining a single-use generator child preserves the
+        // yielded feedback across retry until the boundary settles and commits.
+        let resolveFirstMount!: (v: string | null) => void;
+        const firstMountPending = new Promise<string | null>((resolve) => {
+          resolveFirstMount = resolve;
+        });
+        const firstMountGen = (function* () {
+          yield 'Generator error';
+        })();
+        const suspFirstView = await act(async () =>
+          render(
+            h(
+              Suspense,
+              { fallback: h('div', null, 'Loading field') },
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Suspended first mount'),
+                h(FieldControl, null, h(Input)),
+                h(FieldError, null, [firstMountGen, firstMountPending]),
+              ),
+            ),
+          ),
+        );
+        assert.equal(suspFirstView.getByText('Loading field').textContent, 'Loading field');
+        await act(async () => {
+          resolveFirstMount(null);
+          await firstMountPending;
+        });
+        const suspFirstInput = suspFirstView.getByLabelText('Suspended first mount');
+        assert.equal(suspFirstInput.getAttribute('aria-invalid'), 'true');
+        const suspFirstErrId = suspFirstInput.getAttribute('aria-describedby');
+        assert.ok(suspFirstErrId);
+        assert.equal(document.getElementById(suspFirstErrId)?.textContent, 'Generator error');
+        suspFirstView.unmount();
+
+        // Imperative attribute writes on an external sibling matching relational CSS (`~`)
+        // update FieldError visibility immediately without firing any DOM event, and unrelated
+        // input events outside 50 rich fields perform zero redundant getComputedStyle remeasures.
+        const relStyle = document.createElement('style');
+        relStyle.textContent =
+          '.ext-open-btn[data-open="true"] ~ [data-slot="field"] .rel-feedback{display:inline}';
+        document.head.appendChild(relStyle);
+        const origRelGetComputedStyle = globalThis.getComputedStyle;
+        let measuredStyleCalls = 0;
+        let trackStyleCalls = false;
+        Object.defineProperty(globalThis, 'getComputedStyle', {
+          configurable: true,
+          value: (elt: Element, pseudoElt?: string | null) => {
+            if (trackStyleCalls) measuredStyleCalls++;
+            const base = origRelGetComputedStyle(elt, pseudoElt);
+            if (elt.classList.contains('rel-feedback')) {
+              const btn = document.getElementById('ext-open-trigger');
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') {
+                    return btn?.getAttribute('data-open') === 'true' ? 'inline' : 'none';
+                  }
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            return base;
+          },
+        });
+        try {
+          const relView = render(
+            h(
+              'div',
+              null,
+              h('button', { id: 'ext-open-trigger', className: 'ext-open-btn', type: 'button' }),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Sibling attr field'),
+                h(FieldControl, null, h(Input)),
+                h(FieldError, null, h('span', { className: 'rel-feedback' }, 'Sibling error')),
+              ),
+            ),
+          );
+          const sibAttrInput = relView.getByLabelText('Sibling attr field');
+          assert.equal(sibAttrInput.getAttribute('aria-invalid'), null);
+          assert.equal(sibAttrInput.getAttribute('aria-describedby'), null);
+          await act(async () => {
+            document.getElementById('ext-open-trigger')!.setAttribute('data-open', 'true');
+          });
+          assert.equal(sibAttrInput.getAttribute('aria-invalid'), 'true');
+          assert.ok(sibAttrInput.getAttribute('aria-describedby'));
+          relView.unmount();
+
+          const perfFields = Array.from({ length: 50 }, (_, idx) =>
+            h(
+              Field,
+              { key: idx },
+              h(FieldLabel, null, `Rich field ${idx}`),
+              h(FieldControl, null, h(Input)),
+              h(FieldError, null, h('span', { className: 'rich-msg' }, `Error ${idx}`)),
+            ),
+          );
+          const perfView = render(
+            h('div', null, ...perfFields, h('input', { id: 'unrelated-textbox', type: 'text' })),
+          );
+          const unrelatedBox = document.getElementById('unrelated-textbox') as HTMLInputElement;
+          measuredStyleCalls = 0;
+          trackStyleCalls = true;
+          await act(async () => {
+            unrelatedBox.value = 'typed';
+            unrelatedBox.dispatchEvent(new window.Event('input', { bubbles: true }));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          });
+          trackStyleCalls = false;
+          assert.equal(measuredStyleCalls, 0);
+          perfView.unmount();
+        } finally {
+          relStyle.remove();
+          Object.defineProperty(globalThis, 'getComputedStyle', {
+            configurable: true,
+            value: origRelGetComputedStyle,
           });
         }
       } finally {
@@ -3342,6 +3469,31 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
       ),
     );
     assert.match(getByRole('combobox', { name: 'Album filter' }).textContent ?? '', /Add album/);
+
+    // Disabling SelectTrigger keeps the hidden native select disabled so form validity/submission
+    // remain consistent even when `name` and `required` are set on Select.
+    const disabledFormView = render(
+      h(
+        'form',
+        { id: 'select-disabled-form' },
+        h(
+          Select,
+          { name: 'album', required: true, value: null },
+          h(
+            SelectTrigger,
+            { disabled: true, 'aria-label': 'Disabled album picker' },
+            h(SelectValue, { placeholder: 'Pick album' }),
+          ),
+          h(SelectContent, null, h(SelectItem, { value: 'a1' }, 'Summer')),
+        ),
+      ),
+    );
+    const disabledForm = document.getElementById('select-disabled-form') as HTMLFormElement;
+    assert.equal(disabledForm.checkValidity(), true);
+    assert.equal(new window.FormData(disabledForm).has('album'), false);
+    const nativeHiddenSelect = disabledForm.querySelector('select');
+    assert.equal(nativeHiddenSelect?.disabled, true);
+    disabledFormView.unmount();
   });
 });
 
@@ -3386,6 +3538,7 @@ describe('UIS Tier 1 display and toggle primitives', () => {
 
     const cb = getByRole('checkbox', { name: 'Recursive' });
     assert.ok(cb.className.includes('rounded-sm'));
+    assert.ok(cb.className.includes('border-muted-foreground'));
     assert.equal(cb.className.includes('rounded-[5px]'), false);
     fireEvent.click(cb);
     assert.equal(checked, true);

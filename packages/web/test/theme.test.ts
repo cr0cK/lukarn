@@ -292,6 +292,18 @@ describe('the ramps in styles.css', () => {
           `${block} ${sampleAccent} ring (${ringColor}) over --color-card (${cardHex}) < 3.0 (${cardContrast.toFixed(2)})`,
         );
       }
+
+      // Unchecked Checkbox border (--color-muted-foreground) must maintain >= 3:1 WCAG 1.4.11
+      // non-text contrast against card, background, and input surfaces in both themes.
+      const checkboxBorder = get('--color-muted-foreground');
+      for (const surfaceToken of ['--color-card', '--color-background', '--color-input'] as const) {
+        const surfaceHex = get(surfaceToken);
+        const ratio = wcagContrast(checkboxBorder, surfaceHex);
+        assert.ok(
+          ratio >= 3.0,
+          `${block} unchecked Checkbox border (${checkboxBorder}) over ${surfaceToken} (${surfaceHex}) < 3.0 (${ratio.toFixed(2)})`,
+        );
+      }
     }
   });
 
