@@ -2543,6 +2543,22 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                     }),
                   ),
                 ),
+                h(
+                  Field,
+                  { id: 'dup-target-err-field', error: 'Dup target fallback' },
+                  h(FieldLabel, null, 'Dup target err field'),
+                  h(FieldControl, null, h(Input)),
+                  h(
+                    FieldError,
+                    null,
+                    h('span', { role: 'img', 'aria-labelledby': 'dup-target-err-field-error-2' }),
+                  ),
+                  h(
+                    FieldError,
+                    null,
+                    h('span', { role: 'img', 'aria-labelledby': 'dup-target-err-field-error-2' }),
+                  ),
+                ),
               ),
             ),
           );
@@ -2592,6 +2608,16 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           assert.equal(
             wrappedRetryView.getByLabelText('Recip CSS inv field').getAttribute('aria-describedby'),
             'recip-css-inv-field-description',
+          );
+          assert.equal(
+            wrappedRetryView
+              .getByLabelText('Dup target err field')
+              .getAttribute('aria-describedby'),
+            'dup-target-err-field-error dup-target-err-field-error-2',
+          );
+          assert.equal(
+            document.getElementById('dup-target-err-field-error-2')?.textContent,
+            'Dup target fallback',
           );
           assert.equal(document.getElementById('move-ext-field-error')?.textContent, '');
           await act(async () => {

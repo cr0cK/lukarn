@@ -851,8 +851,11 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
 
   useLayoutEffect(() => {
     actions.registerDescription(slotId, hasContent ? (id ?? null) : undefined);
-    return () => actions.registerDescription(slotId, undefined);
   }, [slotId, hasContent, id, actions]);
+
+  useLayoutEffect(() => {
+    return () => actions.registerDescription(slotId, undefined);
+  }, [slotId, actions]);
 
   if (!hasStaticContent) return null;
 
@@ -1172,8 +1175,11 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
 
   useLayoutEffect(() => {
     actions.registerError(slotId, hasContent ? (id ?? null) : undefined, hasInlineChildren);
-    return () => actions.registerError(slotId, undefined, false);
   }, [slotId, hasInlineChildren, hasContent, id, actions]);
+
+  useLayoutEffect(() => {
+    return () => actions.registerError(slotId, undefined, false);
+  }, [slotId, actions]);
 
   if (!hasStaticInline && !fallback.hasContent) return null;
 
