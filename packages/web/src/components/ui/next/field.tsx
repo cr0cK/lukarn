@@ -904,16 +904,11 @@ function useRenderedElementPresence(
   nodeRef: { current: HTMLSpanElement | null };
 } {
   const nodeRef = useRef<HTMLSpanElement | null>(null);
-  const selfSlotIdRef = useRef<string | undefined>(selfSlotId);
+  const selfSlotIdRef = useRef<string | undefined>(undefined);
   const measurementStateRef = useRef({ active, hasElement });
   const postEventTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const lastPropsRef = useRef<object | undefined>(propsIdentity);
+  const lastPropsRef = useRef<object | undefined>(undefined);
   const recentSelfIdsRef = useRef<Set<string>>(new Set());
-  if (propsIdentity !== undefined && lastPropsRef.current !== propsIdentity) {
-    lastPropsRef.current = propsIdentity;
-    recentSelfIdsRef.current.clear();
-  }
-  if (selfSlotId) recentSelfIdsRef.current.add(selfSlotId);
   const [domPresent, setDomPresent] = useState(false);
 
   const measure = () => {
@@ -945,6 +940,11 @@ function useRenderedElementPresence(
   useLayoutEffect(() => {
     // Publish committed measurement state inside layout effect so uncommitted
     // concurrent/Suspense renders never overwrite active timer or slot metadata.
+    if (propsIdentity !== undefined && lastPropsRef.current !== propsIdentity) {
+      lastPropsRef.current = propsIdentity;
+      recentSelfIdsRef.current.clear();
+    }
+    if (selfSlotId) recentSelfIdsRef.current.add(selfSlotId);
     selfSlotIdRef.current = selfSlotId;
     measurementStateRef.current = { active, hasElement };
     measureRef.current = measure;

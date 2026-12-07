@@ -3491,19 +3491,20 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           assert.equal(validityInput.getAttribute('aria-invalid'), null);
           assert.equal(validityInput.getAttribute('aria-describedby'), null);
 
-          // An uncommitted Suspense transition clearing FieldError children must not overwrite
-          // committed measurement state or cancel the pending post-dispatch validity timer, and
-          // sibling input class mutations inside Field must trigger immediate remeasurement.
+          // An uncommitted Suspense transition reassigning a slot ID or clearing FieldError children
+          // must not pollute committed recentSelfIdsRef, overwrite measurement state, or lose the
+          // held post-dispatch timer; direct sibling class mutations must also trigger remeasurement.
           const stuckPending = new Promise<void>(() => {});
-          let setSiblingBad!: (bad: boolean) => void;
+          let pendingRenderCount = 0;
           const PendingValiditySuspender = ({ hide }: { hide: boolean }) => {
-            if (hide) throw stuckPending;
+            if (hide) {
+              pendingRenderCount++;
+              throw stuckPending;
+            }
             return null;
           };
           const SiblingAndPendingHarness = () => {
             const [hide, setHide] = useState(false);
-            const [bad, setBad] = useState(false);
-            setSiblingBad = setBad;
             return h(
               'div',
               null,
@@ -3525,10 +3526,20 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                       },
                     }),
                   ),
+                  h(FieldDescription, { id: 'susp-committed-desc' }, 'Committed description'),
                   h(
                     FieldError,
-                    { id: 'susp-validity-err' },
+                    { id: hide ? 'susp-committed-desc' : 'susp-validity-err' },
                     hide ? null : h('span', { className: 'susp-validity-msg' }, 'Transition error'),
+                  ),
+                  h(
+                    FieldError,
+                    { id: 'susp-committed-ref-err' },
+                    h('span', {
+                      id: 'susp-committed-ref-icon',
+                      role: 'img',
+                      'aria-labelledby': 'missing-susp-ref',
+                    }),
                   ),
                 ),
                 h(PendingValiditySuspender, { hide }),
@@ -3537,11 +3548,7 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                 Field,
                 null,
                 h(FieldLabel, null, 'Sibling mut field'),
-                h(
-                  FieldControl,
-                  null,
-                  h(Input, { id: 'sibling-mut-driver', className: bad ? 'bad' : '' }),
-                ),
+                h(FieldControl, null, h(Input, { id: 'sibling-mut-driver' })),
                 h(
                   FieldError,
                   { id: 'sibling-mut-err' },
@@ -3557,17 +3564,45 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           const siblingMutInput = wrappedRetryView.getByLabelText(
             'Sibling mut field',
           ) as HTMLInputElement;
-          assert.equal(suspValidityInput.getAttribute('aria-describedby'), null);
+          assert.equal(suspValidityInput.getAttribute('aria-describedby'), 'susp-committed-desc');
           assert.equal(siblingMutInput.getAttribute('aria-describedby'), null);
+          const originalSetTimeout = globalThis.setTimeout;
+          const delayedTimers: Array<() => void> = [];
           await act(async () => {
-            suspValidityInput.value = 'x';
-            suspValidityInput.dispatchEvent(new window.Event('input', { bubbles: true }));
-            await new Promise((resolve) => setTimeout(resolve, 0));
+            globalThis.setTimeout = ((
+              cb: (...args: unknown[]) => void,
+              delay?: number,
+              ...args: unknown[]
+            ) => {
+              if (delay === 0) {
+                delayedTimers.push(() => cb(...args));
+                return -delayedTimers.length as unknown as ReturnType<typeof setTimeout>;
+              }
+              return originalSetTimeout(cb, delay, ...args);
+            }) as typeof setTimeout;
+            try {
+              suspValidityInput.value = 'x';
+              suspValidityInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+            } finally {
+              globalThis.setTimeout = originalSetTimeout;
+            }
+          });
+          assert.ok(pendingRenderCount >= 1, 'expected pending Suspense transition to suspend');
+          await act(async () => {
+            document
+              .getElementById('susp-committed-ref-icon')
+              ?.setAttribute('aria-labelledby', 'susp-committed-desc');
+          });
+          await act(async () => {
+            for (const fn of delayedTimers.splice(0)) fn();
           });
           assert.equal(suspValidityInput.getAttribute('aria-invalid'), 'true');
-          assert.equal(suspValidityInput.getAttribute('aria-describedby'), 'susp-validity-err');
+          assert.equal(
+            suspValidityInput.getAttribute('aria-describedby'),
+            'susp-validity-err susp-committed-ref-err susp-committed-desc',
+          );
           await act(async () => {
-            setSiblingBad(true);
+            siblingMutInput.classList.add('bad');
           });
           assert.equal(siblingMutInput.getAttribute('aria-invalid'), 'true');
           assert.equal(siblingMutInput.getAttribute('aria-describedby'), 'sibling-mut-err');
