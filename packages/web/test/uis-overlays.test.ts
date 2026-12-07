@@ -4541,11 +4541,56 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     cleanup();
     sharedOuter60.remove();
 
-    // Promoted tooltip keeps enclosing .theme-dark + stylesheet-scoped custom props (e.g. --color-popover: navy),
-    // updates data-theme dynamically, and leaves document.body immediately on detached requestedTarget even while cover stays open.
+    // Shared outer-60 wrapper with background Tooltip in inner-80 child + Dialog B directly in outer-60
+    // raises Dialog B > 80 inside outer-60 so A's tooltip stays behind B.
+    const sharedTipOuter60 = document.createElement('div');
+    sharedTipOuter60.style.position = 'relative';
+    sharedTipOuter60.style.zIndex = '60';
+    const sharedTipInner80 = document.createElement('div');
+    sharedTipInner80.style.position = 'relative';
+    sharedTipInner80.style.zIndex = '80';
+    sharedTipOuter60.appendChild(sharedTipInner80);
+    document.body.appendChild(sharedTipOuter60);
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Tooltip,
+          { open: true },
+          h(TooltipTrigger, { asChild: true }, h(Button, null, 'BgTip80Btn')),
+          h(TooltipContent, { portalContainer: sharedTipInner80 }, 'Background Inner 80 Tip'),
+        ),
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: sharedTipOuter60 },
+            h(DialogTitle, null, 'Direct 60 Over Bg Tip 80'),
+            h(Button, null, 'DirectB60Tip'),
+          ),
+        ),
+      ),
+    );
+    const direct60OverBgTipHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Direct 60 Over Bg Tip 80'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.ok(
+      direct60OverBgTipHost && Number(direct60OverBgTipHost.style.zIndex || '50') > 80,
+      'Dialog B directly inside shared outer-60 must outrank background tooltip in sibling inner-80 (> 80)',
+    );
+    cleanup();
+    sharedTipOuter60.remove();
+
+    // Promoted tooltip keeps enclosing .theme-dark + stylesheet-scoped custom props (including class swaps navy -> olive
+    // and body-matching overrides .theme-dark.default-value -> white), updates data-theme dynamically,
+    // removes from document.body on detach while cover stays open, and re-promotes on reattach.
     const scopedThemeStyle = document.createElement('style');
     scopedThemeStyle.textContent =
-      '.theme-dark { --color-popover: black; } .theme-dark.custom-dark-stage { --color-popover: navy; }';
+      'body { --color-popover: white; } .theme-dark { --color-popover: black; } .theme-dark.custom-dark-stage { --color-popover: navy; } .theme-dark.custom-olive-stage { --color-popover: olive; } .theme-dark.default-value { --color-popover: white; }';
     document.head.appendChild(scopedThemeStyle);
     const cover50 = document.createElement('div');
     cover50.style.position = 'relative';
@@ -4592,6 +4637,24 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
         mixedTipHost.style.getPropertyValue('--color-popover') === 'navy',
       'Promoted tooltip must inherit enclosing .theme-dark alongside data-theme and stylesheet-scoped CSS custom props',
     );
+    darkWrapper.className = 'theme-dark custom-olive-stage';
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(
+      mixedTipHost.style.getPropertyValue('--color-popover'),
+      'olive',
+      'Ancestor class mutation while promoted must update resolved stylesheet tokens from navy to olive',
+    );
+    darkWrapper.className = 'theme-dark default-value';
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(
+      mixedTipHost.style.getPropertyValue('--color-popover'),
+      'white',
+      'Promoted host must still copy white when an inner dark class overrides back to body value',
+    );
     innerDataLight.setAttribute('data-theme', 'light');
     await act(async () => {
       await Promise.resolve();
@@ -4614,8 +4677,19 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       false,
       'Detaching requestedTarget must remove promoted tooltip from document.body immediately even while covering overlay stays open',
     );
+    document.body.appendChild(darkWrapper);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.ok(
+      mixedTipHost.parentElement === document.body &&
+        Number(mixedTipHost.style.zIndex || '0') > 50 &&
+        document.body.contains(mixedTipEl),
+      'Reattaching requestedTarget while covering overlay remains open must immediately re-promote the tooltip above the cover',
+    );
     cleanup();
     cover50.remove();
+    darkWrapper.remove();
     scopedThemeStyle.remove();
 
     // Plain container control stays visible; transform / individual translate / stylesheet flex z-20

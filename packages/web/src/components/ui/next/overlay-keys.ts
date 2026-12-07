@@ -399,11 +399,7 @@ function collectStylesheetCustomPropNames(doc: Document): Set<string> {
   return names;
 }
 
-function applyPromotedThemeScope(
-  tipHost: HTMLElement,
-  requestedTarget: HTMLElement,
-  defaultContainer: HTMLElement,
-): void {
+function applyPromotedThemeScope(tipHost: HTMLElement, requestedTarget: HTMLElement): void {
   clearPromotedThemeScope(tipHost);
   let themeClassEl: HTMLElement | null = null;
   let dataThemeEl: HTMLElement | null = null;
@@ -475,12 +471,8 @@ function applyPromotedThemeScope(
   }
 
   if (resolvedCustomProps.size > 0) {
-    const computedDefault = getComputedStyle(defaultContainer);
     for (const [prop, { value, priority }] of resolvedCustomProps) {
-      const defaultVal = computedDefault.getPropertyValue(prop).trim();
-      if (inlineSetProps.has(prop) || value !== defaultVal) {
-        setTrackedProp(prop, value, priority);
-      }
+      setTrackedProp(prop, value, priority);
     }
   }
 
@@ -569,8 +561,13 @@ function applyPortalHostPresentation(
   }
 }
 
-function observeCustomHostAncestors(targets: Set<HTMLElement>): void {
-  if (targets.size === 0 || typeof document === 'undefined') return;
+function observeCustomHostAncestors(
+  targets: Set<HTMLElement>,
+  disconnectedTargets: Set<HTMLElement>,
+): void {
+  if ((targets.size === 0 && disconnectedTargets.size === 0) || typeof document === 'undefined') {
+    return;
+  }
   const ObserverCtor =
     document.body.ownerDocument.defaultView?.MutationObserver ?? globalThis.MutationObserver;
   if (typeof ObserverCtor !== 'function') return;
@@ -580,27 +577,71 @@ function observeCustomHostAncestors(targets: Set<HTMLElement>): void {
       parentContainers.add(el.parentElement);
     }
   }
-  const observer = new ObserverCtor((mutations) => {
-    const relevant = mutations.some((mutation) => {
-      if (mutation.type === 'attributes') return true;
-      for (const removed of mutation.removedNodes) {
-        if (removed instanceof HTMLElement && targets.has(removed)) {
-          return true;
-        }
-      }
-      return false;
-    });
-    if (relevant) {
+
+  if (targets.size > 0) {
+    const attrObserver = new ObserverCtor(() => {
       syncOverlayStackZIndex();
+    });
+    for (const el of targets) {
+      attrObserver.observe(el, {
+        attributes: true,
+        attributeFilter: ['style', 'class', 'data-theme'],
+      });
     }
-  });
-  for (const el of targets) {
-    observer.observe(el, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] });
+    stackingObservers.push(attrObserver);
   }
-  for (const parent of parentContainers) {
-    observer.observe(parent, { childList: true });
+
+  if (parentContainers.size > 0 || disconnectedTargets.size > 0) {
+    const childObserver = new ObserverCtor((mutations) => {
+      const relevant = mutations.some((mutation) => {
+        for (const removed of mutation.removedNodes) {
+          if (removed instanceof HTMLElement && targets.has(removed)) {
+            return true;
+          }
+        }
+        if (disconnectedTargets.size > 0) {
+          for (const added of mutation.addedNodes) {
+            if (!(added instanceof HTMLElement)) continue;
+            for (const target of disconnectedTargets) {
+              if (added === target || added.contains(target)) {
+                return true;
+              }
+            }
+          }
+        }
+        return false;
+      });
+      if (relevant) {
+        syncOverlayStackZIndex();
+      }
+    });
+    for (const parent of parentContainers) {
+      childObserver.observe(parent, { childList: true });
+    }
+    if (disconnectedTargets.size > 0 && document.body) {
+      childObserver.observe(document.body, { childList: true, subtree: true });
+    }
+    stackingObservers.push(childObserver);
   }
-  stackingObservers.push(observer);
+}
+
+function getRelativeUnoccludedCeiling(
+  bgHost: HTMLElement | null,
+  exposedHosts: readonly HTMLElement[],
+): number {
+  if (!bgHost) return 0;
+  let ceiling = 0;
+  for (const fgHost of exposedHosts) {
+    if (bgHost === fgHost || bgHost.contains(fgHost) || fgHost.contains(bgHost)) {
+      continue;
+    }
+    const lca = findLowestCommonAncestor(bgHost, fgHost);
+    const fgRel = getOutermostStackingContextUntil(fgHost, lca);
+    if (!fgRel.trappedAboveHost) {
+      ceiling = Math.max(ceiling, getOutermostStackingContextUntil(bgHost, lca).zOrder);
+    }
+  }
+  return ceiling;
 }
 
 function syncOverlayStackZIndex(): void {
@@ -658,6 +699,7 @@ function syncOverlayStackZIndex(): void {
   }
 
   const customAncestorsToObserve = new Set<HTMLElement>();
+  const disconnectedTargetsToWatch = new Set<HTMLElement>();
   const exposedHosts: HTMLElement[] = [];
   for (let i = 0; i < background.length; i += 1) {
     const portalHost =
@@ -678,9 +720,13 @@ function syncOverlayStackZIndex(): void {
   const exposedZOffset = Math.max(1, exposed.length);
   const foregroundTooltipHosts = foregroundTooltipEntries.map((entry) => entry.host);
   const syncForegroundTooltipPlacement = (): boolean => {
+    disconnectedTargetsToWatch.clear();
     let changed = false;
     for (const { host: tipHost, requestedTarget } of foregroundTooltipEntries) {
       collectCustomAncestors(requestedTarget, customAncestorsToObserve, true);
+      if (requestedTarget && !requestedTarget.isConnected) {
+        disconnectedTargetsToWatch.add(requestedTarget);
+      }
       const shouldFallback =
         Boolean(requestedTarget) &&
         requestedTarget !== defaultContainer &&
@@ -690,7 +736,7 @@ function syncOverlayStackZIndex(): void {
         if (reparentHostPreservingFocus(tipHost, defaultContainer)) {
           changed = true;
         }
-        applyPromotedThemeScope(tipHost, requestedTarget, defaultContainer);
+        applyPromotedThemeScope(tipHost, requestedTarget);
       } else {
         if (reparentHostPreservingFocus(tipHost, requestedTarget ?? defaultContainer)) {
           changed = true;
@@ -737,26 +783,8 @@ function syncOverlayStackZIndex(): void {
           maxUnoccludedBgCeiling,
           defaultBgZ,
           getHostCeiling(portalHost),
+          getRelativeUnoccludedCeiling(portalHost, exposedHosts),
         );
-        if (portalHost) {
-          for (const fgHost of exposedHosts) {
-            if (
-              portalHost === fgHost ||
-              portalHost.contains(fgHost) ||
-              fgHost.contains(portalHost)
-            ) {
-              continue;
-            }
-            const lca = findLowestCommonAncestor(portalHost, fgHost);
-            const fgRel = getOutermostStackingContextUntil(fgHost, lca);
-            if (!fgRel.trappedAboveHost) {
-              maxUnoccludedBgCeiling = Math.max(
-                maxUnoccludedBgCeiling,
-                getOutermostStackingContextUntil(portalHost, lca).zOrder,
-              );
-            }
-          }
-        }
       } else if (occluded) {
         applyPortalHostPresentation(portalHost, bgZ, true);
       }
@@ -777,6 +805,7 @@ function syncOverlayStackZIndex(): void {
           maxUnoccludedBgCeiling,
           Number.parseInt(tipZ, 10) || 50,
           getHostCeiling(tipHost),
+          getRelativeUnoccludedCeiling(tipHost, exposedHosts),
         );
       } else {
         applyPortalHostPresentation(tipHost, tipZ, true);
@@ -825,7 +854,7 @@ function syncOverlayStackZIndex(): void {
   for (const viewport of document.querySelectorAll<HTMLElement>('[data-slot="toast-viewport"]')) {
     setToastViewportZIndex(viewport, topLayerZ);
   }
-  observeCustomHostAncestors(customAncestorsToObserve);
+  observeCustomHostAncestors(customAncestorsToObserve, disconnectedTargetsToWatch);
 }
 
 /**
