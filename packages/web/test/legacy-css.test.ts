@@ -255,6 +255,11 @@ describe('stylesheet lowering', () => {
       '@supports (color:c\\6flor-mix(in srgb, red, blue)){.a{color:color-mix(in srgb,var(--red),blue)}}';
     assert.deepEqual(findUnloweredDeclarations(escapedSupportsGuard), []);
     assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(escapedSupportsGuard)), []);
+
+    const universalSupportsWash =
+      '@supports (color:color-mix(in srgb,red,blue)){*{--wash:color-mix(in srgb,var(--brand),white)}}';
+    assert.equal(lowerForLegacyEngines(universalSupportsWash), universalSupportsWash);
+    assert.deepEqual(findUnloweredDeclarations(lowerForLegacyEngines(universalSupportsWash)), []);
   });
 });
 

@@ -197,15 +197,16 @@ export function replaceIndependentTransforms(css: string): string {
  * sniff itself would silently stop working the day it is reworded.
  */
 const VARIABLE_INITIALISATION =
-  /@supports\s*\([^{}]*\)\s*\{\s*(\*(?:\s*,\s*::?[a-z-]+)*)\s*\{([^{}]*)\}\s*\}/g;
+  /@supports\s*\(([^{}]*)\)\s*\{\s*(\*(?:\s*,\s*::?[a-z-]+)*)\s*\{([^{}]*)\}\s*\}/g;
 
-/** A declaration group made only of custom properties. */
-function onlyCustomProperties(declarations: string): boolean {
-  return declarations
+/** True when every declaration initialises a Tailwind `--tw-*` internal custom property outside a `color-mix()` guard. */
+function isTailwindInitialisationBlock(condition: string, declarations: string): boolean {
+  if (condition.toLowerCase().includes('color-mix(')) return false;
+  const entries = declarations
     .split(';')
     .map((d) => d.trim())
-    .filter(Boolean)
-    .every((d) => d.startsWith('--'));
+    .filter(Boolean);
+  return entries.length > 0 && entries.every((d) => d.startsWith('--tw-'));
 }
 
 /**
@@ -220,8 +221,12 @@ function onlyCustomProperties(declarations: string): boolean {
  * still overrides `--tw-outline-style` where it is asked to.
  */
 export function unguardVariableInitialisation(css: string): string {
-  return css.replace(VARIABLE_INITIALISATION, (whole, selector: string, declarations: string) =>
-    onlyCustomProperties(declarations) ? `${selector}{${declarations}}` : whole,
+  return css.replace(
+    VARIABLE_INITIALISATION,
+    (whole, condition: string, selector: string, declarations: string) =>
+      isTailwindInitialisationBlock(condition, declarations)
+        ? `${selector}{${declarations}}`
+        : whole,
   );
 }
 
@@ -894,8 +899,8 @@ export function findUnloweredDeclarations(css: string): string[] {
   // the utilities that read it produce nothing on an engine the sniff excludes —
   // borders, outlines and dividers, all silently absent (see
   // `unguardVariableInitialisation`).
-  for (const [, , declarations] of css.matchAll(VARIABLE_INITIALISATION)) {
-    if (onlyCustomProperties(declarations!)) {
+  for (const [, condition, , declarations] of css.matchAll(VARIABLE_INITIALISATION)) {
+    if (isTailwindInitialisationBlock(condition!, declarations!)) {
       problems.push(
         `custom-property initialisation still inside @supports: ${declarations!.slice(0, 60)}…`,
       );

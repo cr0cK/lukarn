@@ -437,23 +437,12 @@ function stripDynamicConditionsForMatching(
   return cleaned || null;
 }
 
-function extractHasInnerText(part: string): string {
-  const idx = part.indexOf(':has(');
-  if (idx === -1) return part;
-  let depth = 0;
-  const inners: string[] = [];
-  for (let i = idx + 5; i < part.length; i++) {
-    const ch = part[i];
-    if (ch === '(') depth++;
-    else if (ch === ')') {
-      if (depth === 0) {
-        inners.push(part.slice(idx + 5, i));
-        break;
-      }
-      depth--;
-    }
-  }
-  return inners.join(' ') || part;
+function unescapeCssIdentifier(ident: string): string {
+  return ident
+    .replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_whole, hex: string) =>
+      String.fromCodePoint(Number.parseInt(hex, 16)),
+    )
+    .replace(/\\(.)/g, '$1');
 }
 
 function collectRelationalTriggerText(selectorText: string, info: ExternalCssInfo): void {
@@ -481,7 +470,7 @@ function collectRelationalTriggerText(selectorText: string, info: ExternalCssInf
     if (hasHas) info.hasHasSelector = true;
     if (hasSibling) info.hasSiblingSelector = true;
 
-    const lhsAll = hasHas ? extractHasInnerText(part) : part.slice(0, lastSiblingOp);
+    const lhsAll = hasHas ? part : part.slice(0, lastSiblingOp);
     const rhsAll = hasHas
       ? part.slice(0, part.indexOf(':has(')).trim()
       : part.slice(lastSiblingOp + 1);
@@ -506,15 +495,15 @@ function collectRelationalTriggerText(selectorText: string, info: ExternalCssInf
 
     const lhsClassNames = new Set<string>();
     let clsMatch: RegExpExecArray | null;
-    const clsPattern = /(?:^|[^\\])\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g;
+    const clsPattern = /(?:^|[^\\])\.((?:[a-zA-Z0-9_-]|\\.)+)/g;
     while ((clsMatch = clsPattern.exec(lhsAll)) !== null) {
-      if (clsMatch[1]) lhsClassNames.add(clsMatch[1]);
+      if (clsMatch[1]) lhsClassNames.add(unescapeCssIdentifier(clsMatch[1]));
     }
     const lhsIds = new Set<string>();
     let idMatch: RegExpExecArray | null;
-    const idPattern = /#([a-zA-Z_-][a-zA-Z0-9_-]*)/g;
+    const idPattern = /(?:^|[^\\])#((?:[a-zA-Z0-9_-]|\\.)+)/g;
     while ((idMatch = idPattern.exec(lhsAll)) !== null) {
-      if (idMatch[1]) lhsIds.add(idMatch[1]);
+      if (idMatch[1]) lhsIds.add(unescapeCssIdentifier(idMatch[1]));
     }
 
     const lhsCompounds = hasHas ? [] : extractCompoundsFromSelector(lhsAll);
@@ -1491,6 +1480,14 @@ function containsBlockElementNode(value: ReactNode): boolean {
   return false;
 }
 
+function isFeedbackContainerExplicitlyHidden(props: HTMLAttributes<HTMLElement>): boolean {
+  if (props.hidden) return true;
+  if (props['aria-hidden'] === true || props['aria-hidden'] === 'true') return true;
+  const disp = props.style?.display;
+  const vis = props.style?.visibility;
+  return disp === 'none' || vis === 'hidden' || vis === 'collapse';
+}
+
 /** Helper description linked to the field control via `aria-describedby`. */
 export function FieldDescription(allProps: FieldDescriptionProps): ReactElement | null {
   const { id, className, children: _children, ...props } = allProps;
@@ -1498,11 +1495,12 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
   const ctx = useFieldMeta('FieldDescription');
   const actions = useFieldActions('FieldDescription');
   const feedback = useFieldFeedbackChildren(allProps);
-  const hasStaticContent = feedback.kind !== 'empty';
-  const hasElement = feedback.kind === 'dynamic';
+  const containerHidden = isFeedbackContainerExplicitlyHidden(props);
+  const hasStaticContent = !containerHidden && feedback.kind !== 'empty';
+  const hasElement = hasStaticContent && feedback.kind === 'dynamic';
   const effectiveId = id ?? ctx.resolvedDescriptionIds.get(slotId) ?? ctx.descriptionId;
   const elementPresence = useRenderedElementPresence(hasStaticContent, hasElement);
-  const hasContent = elementPresence.present;
+  const hasContent = !containerHidden && elementPresence.present;
 
   useLayoutEffect(() => {
     actions.registerDescription(slotId, hasContent ? (id ?? null) : undefined);
@@ -1896,13 +1894,14 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
   const ctx = useFieldMeta('FieldError');
   const actions = useFieldActions('FieldError');
   const feedback = useFieldFeedbackChildren(allProps);
-  const hasStaticInline = feedback.kind !== 'empty';
-  const hasElement = feedback.kind === 'dynamic';
+  const containerHidden = isFeedbackContainerExplicitlyHidden(props);
+  const hasStaticInline = !containerHidden && feedback.kind !== 'empty';
+  const hasElement = hasStaticInline && feedback.kind === 'dynamic';
   const effectiveId = id ?? ctx.resolvedErrorIds.get(slotId) ?? ctx.errorId;
   const inlinePresence = useRenderedElementPresence(hasStaticInline, hasElement);
-  const hasInlineChildren = inlinePresence.present;
+  const hasInlineChildren = !containerHidden && inlinePresence.present;
   const fallback = normalizeRenderableNode(ctx.error);
-  const hasContent = hasInlineChildren || fallback.hasContent;
+  const hasContent = !containerHidden && (hasInlineChildren || fallback.hasContent);
 
   useLayoutEffect(() => {
     actions.registerError(slotId, hasContent ? (id ?? null) : undefined, hasInlineChildren);

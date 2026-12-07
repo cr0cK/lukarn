@@ -1,59 +1,57 @@
 import * as SelectPrimitive from '@radix-ui/react-select';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react';
 import {
-  Children,
   type ComponentPropsWithoutRef,
   type ComponentRef,
   createContext,
   forwardRef,
-  Fragment,
-  isValidElement,
   type ReactElement,
-  type ReactNode,
-  useCallback,
   useContext,
-  useId,
   useLayoutEffect,
   useRef,
-  useState,
 } from 'react';
 import { cn } from '@/lib/cn';
 
-const SelectDisabledSyncContext = createContext<
-  ((slotId: string, disabled: boolean) => void) | null
->(null);
+const SelectRootDisabledContext = createContext<boolean>(false);
 
-function inspectSelectTriggerInChildren(
-  nodes: ReactNode,
-  inheritedDisabled = false,
-): { found: boolean; disabled: boolean } {
-  let found = false;
-  let disabled = false;
-  Children.forEach(nodes, (child) => {
-    if (!isValidElement<{ disabled?: boolean; children?: ReactNode }>(child)) return;
-    if (child.type === SelectTrigger) {
-      found = true;
-      if (inheritedDisabled || child.props.disabled) disabled = true;
-      return;
-    }
-    if (child.type === Select) return;
-    const isPassThrough =
-      typeof child.type === 'string' ||
-      child.type === Fragment ||
-      (child.type as { displayName?: string }).displayName === 'FieldControl';
-    if (!isPassThrough) return;
-    if (child.props.children !== undefined) {
-      const nested = inspectSelectTriggerInChildren(
-        child.props.children,
-        inheritedDisabled || Boolean(child.props.disabled),
-      );
-      if (nested.found) {
-        found = true;
-        if (nested.disabled) disabled = true;
+function findCompanionSelect(trigger: HTMLButtonElement): HTMLSelectElement | null {
+  const scope = trigger.form ?? trigger.ownerDocument?.body;
+  if (!scope) return null;
+  let cur: Element | null = trigger;
+  while (cur && cur !== scope) {
+    let sib = cur.nextElementSibling;
+    while (sib) {
+      if (
+        sib.localName === 'select' &&
+        sib.getAttribute('aria-hidden') === 'true' &&
+        sib.getAttribute('tabindex') === '-1'
+      ) {
+        return sib as HTMLSelectElement;
       }
+      if (sib.getAttribute('data-slot') === 'select-trigger') return null;
+      if (
+        sib.querySelector('[data-slot="select-trigger"], select[aria-hidden="true"][tabindex="-1"]')
+      ) {
+        const walker = trigger.ownerDocument.createTreeWalker(sib, 1);
+        let node: Node | null = walker.currentNode;
+        while (node) {
+          const elem = node as Element;
+          if (elem !== trigger && elem.getAttribute('data-slot') === 'select-trigger') return null;
+          if (
+            elem.localName === 'select' &&
+            elem.getAttribute('aria-hidden') === 'true' &&
+            elem.getAttribute('tabindex') === '-1'
+          ) {
+            return elem as HTMLSelectElement;
+          }
+          node = walker.nextNode();
+        }
+      }
+      sib = sib.nextElementSibling;
     }
-  });
-  return { found, disabled };
+    cur = cur.parentElement;
+  }
+  return null;
 }
 
 /** Props accepted by the UIS `Select` root, allowing `null` to reset controlled-empty pickers. */
@@ -68,30 +66,14 @@ export interface SelectProps extends Omit<
 /** Keyboard-navigable select root supporting `value={null}` resets for controlled-empty pickers. */
 export function Select({ value, disabled, children, ...props }: SelectProps): ReactElement {
   const rootValue = value === null ? '' : value;
-  const disabledTriggersRef = useRef<Set<string>>(new Set());
-  const [hasDisabledTrigger, setHasDisabledTrigger] = useState(false);
-  const syncTriggerDisabled = useCallback((slotId: string, nextDisabled: boolean) => {
-    const set = disabledTriggersRef.current;
-    const prevHas = set.size > 0;
-    if (nextDisabled) set.add(slotId);
-    else set.delete(slotId);
-    const nextHas = set.size > 0;
-    if (nextHas !== prevHas) setHasDisabledTrigger(nextHas);
-  }, []);
-  const inspectedTrigger = inspectSelectTriggerInChildren(children);
-  const effectiveDisabled = Boolean(
-    disabled || hasDisabledTrigger || (inspectedTrigger.found && inspectedTrigger.disabled),
-  );
-  const resolvedDisabled = inspectedTrigger.found
-    ? Boolean(disabled || inspectedTrigger.disabled)
-    : effectiveDisabled;
+  const rootDisabled = Boolean(disabled);
 
   return (
-    <SelectDisabledSyncContext.Provider value={syncTriggerDisabled}>
-      <SelectPrimitive.Root value={rootValue} disabled={resolvedDisabled} {...props}>
+    <SelectRootDisabledContext.Provider value={rootDisabled}>
+      <SelectPrimitive.Root value={rootValue} disabled={rootDisabled} {...props}>
         {children}
       </SelectPrimitive.Root>
-    </SelectDisabledSyncContext.Provider>
+    </SelectRootDisabledContext.Provider>
   );
 }
 
@@ -117,18 +99,45 @@ export const SelectTrigger = forwardRef<
   { className, children, disabled, asChild: _asChild, ...props },
   ref,
 ): ReactElement {
-  const slotId = useId();
-  const syncTriggerDisabled = useContext(SelectDisabledSyncContext);
+  const rootDisabled = useContext(SelectRootDisabledContext);
+  const triggerElRef = useRef<HTMLButtonElement | null>(null);
 
   useLayoutEffect(() => {
-    if (!syncTriggerDisabled) return;
-    syncTriggerDisabled(slotId, Boolean(disabled));
-    return () => syncTriggerDisabled(slotId, false);
-  }, [syncTriggerDisabled, slotId, disabled]);
+    const button = triggerElRef.current;
+    if (!button) return;
+    const syncCompanion = () => {
+      const companion = findCompanionSelect(button);
+      if (!companion) return;
+      companion.disabled = rootDisabled || button.matches(':disabled');
+    };
+    syncCompanion();
+
+    // Also re-sync if an enclosing `<fieldset disabled>` toggles without re-rendering React.
+    const fieldsets: Element[] = [];
+    for (let p = button.parentElement; p; p = p.parentElement) {
+      if (p.localName === 'fieldset') fieldsets.push(p);
+    }
+    let observer: MutationObserver | undefined;
+    if (fieldsets.length > 0 && typeof MutationObserver !== 'undefined') {
+      observer = new MutationObserver(syncCompanion);
+      for (const fs of fieldsets) {
+        observer.observe(fs, { attributes: true, attributeFilter: ['disabled'] });
+      }
+    }
+    return () => {
+      observer?.disconnect();
+    };
+  });
+
+  const mergedRef = (node: HTMLButtonElement | null) => {
+    triggerElRef.current = node;
+    if (typeof ref === 'function') ref(node);
+    else if (ref) ref.current = node;
+  };
 
   return (
     <SelectPrimitive.Trigger
-      ref={ref}
+      ref={mergedRef}
       data-slot="select-trigger"
       disabled={disabled}
       className={cn(

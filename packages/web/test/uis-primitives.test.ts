@@ -3246,7 +3246,9 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           '.driver-inside-reset:checked ~ [data-slot="field-error"] .inside-reset-feedback{display:none}' +
           '.driver-focus:focus-within ~ [data-slot="field"] .focus-within-feedback{display:none}' +
           '.class-rm-driver ~ [data-slot="field"] .class-rm-feedback{display:none}' +
-          '.chained-driver[data-on] + .chained-spacer + [data-slot="field"] .chained-feedback{display:none}';
+          '.chained-driver[data-on] + .chained-spacer + [data-slot="field"] .chained-feedback{display:none}' +
+          '.has-sib-driver[data-on] + [data-slot="field"] .has-sib-feedback:has(i){display:none}' +
+          '.peer\\/status ~ [data-slot="field"] .escaped-cls-feedback{display:none}';
         document.head.appendChild(relStyle);
         const origRelGetComputedStyle = globalThis.getComputedStyle;
         let measuredStyleCalls = 0;
@@ -3343,6 +3345,28 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               return new Proxy(base, {
                 get(target, prop) {
                   if (prop === 'display') return drv?.hasAttribute('data-on') ? 'none' : 'inline';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            if (elt.classList.contains('has-sib-feedback')) {
+              const drv = document.getElementById('has-sib-drv');
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') return drv?.hasAttribute('data-on') ? 'none' : 'inline';
+                  const v = Reflect.get(target, prop);
+                  return typeof v === 'function' ? v.bind(target) : v;
+                },
+              });
+            }
+            if (elt.classList.contains('escaped-cls-feedback')) {
+              const drv = document.getElementById('escaped-cls-sib');
+              return new Proxy(base, {
+                get(target, prop) {
+                  if (prop === 'display') {
+                    return drv?.classList.contains('peer/status') ? 'none' : 'inline';
+                  }
                   const v = Reflect.get(target, prop);
                   return typeof v === 'function' ? v.bind(target) : v;
                 },
@@ -3485,6 +3509,38 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
                 h(FieldControl, null, h(Input)),
                 h(FieldError, null, h('span', { className: 'chained-feedback' }, 'Chained err')),
               ),
+              h('div', { id: 'has-sib-drv', className: 'has-sib-driver', 'data-on': 'true' }),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Has sibling attr field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  null,
+                  h('span', { className: 'has-sib-feedback' }, h('i', null, 'Has sib err')),
+                ),
+              ),
+              h('div', { id: 'escaped-cls-sib', className: 'peer/status' }),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Escaped class sibling field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  null,
+                  h('span', { className: 'escaped-cls-feedback' }, 'Escaped cls err'),
+                ),
+              ),
+              h(
+                Field,
+                null,
+                h(FieldLabel, null, 'Explicitly hidden feedback field'),
+                h(FieldControl, null, h(Input)),
+                h(FieldDescription, { 'aria-hidden': 'true' }, 'Hidden hint'),
+                h(FieldError, { hidden: true }, 'Hidden error'),
+              ),
             ),
           );
           const disabledFieldInput = disabledAndResetView.getByLabelText('Disabled driver field');
@@ -3495,6 +3551,15 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           const focusWithinFieldInput = disabledAndResetView.getByLabelText('Focus within field');
           const classRmInput = disabledAndResetView.getByLabelText('Class remove field');
           const chainedInput = disabledAndResetView.getByLabelText('Chained sibling field');
+          const hasSibInput = disabledAndResetView.getByLabelText('Has sibling attr field');
+          const escapedClsInput = disabledAndResetView.getByLabelText(
+            'Escaped class sibling field',
+          );
+          const explicitHiddenInput = disabledAndResetView.getByLabelText(
+            'Explicitly hidden feedback field',
+          );
+          assert.equal(explicitHiddenInput.getAttribute('aria-invalid'), null);
+          assert.equal(explicitHiddenInput.getAttribute('aria-describedby'), null);
           assert.equal(disabledFieldInput.getAttribute('aria-invalid'), 'true');
           await act(async () => {
             (document.getElementById('driver-disabled-input') as HTMLInputElement).disabled = true;
@@ -3543,6 +3608,20 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           });
           assert.equal(chainedInput.getAttribute('aria-invalid'), 'true');
           assert.ok(chainedInput.getAttribute('aria-describedby'));
+
+          assert.equal(hasSibInput.getAttribute('aria-invalid'), null);
+          await act(async () => {
+            document.getElementById('has-sib-drv')!.removeAttribute('data-on');
+          });
+          assert.equal(hasSibInput.getAttribute('aria-invalid'), 'true');
+          assert.ok(hasSibInput.getAttribute('aria-describedby'));
+
+          assert.equal(escapedClsInput.getAttribute('aria-invalid'), null);
+          await act(async () => {
+            document.getElementById('escaped-cls-sib')!.classList.remove('peer/status');
+          });
+          assert.equal(escapedClsInput.getAttribute('aria-invalid'), 'true');
+          assert.ok(escapedClsInput.getAttribute('aria-describedby'));
           disabledAndResetView.unmount();
 
           // Unrelated `<input>` BEFORE 50 rich fields with matching `.reset-feedback` RHS + spaced `~`: 0 calls.
@@ -3935,35 +4014,126 @@ describe('UIS Tier 1 Select sentinel, reset, and keyboard behavior', () => {
     assert.equal(nativeHiddenSelect?.disabled, true);
     disabledFormView.unmount();
 
+    let clonedMountValidity: boolean | undefined;
+    let clonedMountHasAlbum: boolean | undefined;
+    let clonedToggleValidity: boolean | undefined;
+    let legendMountValidity: boolean | undefined;
+    let wrappedFieldsetValidity: boolean | undefined;
+    let setClonedDisabled!: (v: boolean) => void;
     const CloneDisableWrapper = ({
+      disabled,
       children,
     }: {
-      children: ReactElement<{ disabled?: boolean }>;
-    }) => cloneElement(children, { disabled: true });
-    const clonedView = render(
-      h(
-        'form',
-        { id: 'select-cloned-form' },
+      disabled: boolean;
+      children?: ReactElement<{ disabled?: boolean }>;
+    }) => cloneElement(children!, { disabled });
+    const WrappedFieldset = ({ children }: { children?: ReactNode }) =>
+      h('fieldset', { disabled: true }, children);
+
+    const ClonedAndFieldsetHarness = () => {
+      const [clonedDis, setClonedDis] = useState(true);
+      setClonedDisabled = setClonedDis;
+      const clonedFormRef = { current: null as HTMLFormElement | null };
+      const legendFormRef = { current: null as HTMLFormElement | null };
+      const wrappedFsFormRef = { current: null as HTMLFormElement | null };
+      useLayoutEffect(() => {
+        if (clonedFormRef.current) {
+          clonedToggleValidity = clonedFormRef.current.checkValidity();
+          clonedMountValidity ??= clonedToggleValidity;
+          clonedMountHasAlbum ??= new window.FormData(clonedFormRef.current).has('album');
+        }
+        if (legendFormRef.current) {
+          legendMountValidity = legendFormRef.current.checkValidity();
+        }
+        if (wrappedFsFormRef.current) {
+          wrappedFieldsetValidity = wrappedFsFormRef.current.checkValidity();
+        }
+      });
+      return h(
+        'div',
+        null,
         h(
-          Select,
-          { name: 'album', required: true, value: null },
+          'form',
+          {
+            id: 'select-cloned-form',
+            ref: (node: HTMLFormElement | null) => {
+              clonedFormRef.current = node;
+            },
+          },
           h(
-            CloneDisableWrapper,
-            null,
+            Select,
+            { name: 'album', required: true, value: null },
             h(
-              SelectTrigger,
-              { 'aria-label': 'Cloned disabled album picker' },
-              h(SelectValue, { placeholder: 'Pick album' }),
+              CloneDisableWrapper,
+              { disabled: clonedDis },
+              h(
+                SelectTrigger,
+                { 'aria-label': 'Cloned disabled album picker' },
+                h(SelectValue, { placeholder: 'Pick album' }),
+              ),
             ),
+            h(SelectContent, null, h(SelectItem, { value: 'a1' }, 'Summer')),
           ),
-          h(SelectContent, null, h(SelectItem, { value: 'a1' }, 'Summer')),
         ),
-      ),
-    );
-    const clonedForm = document.getElementById('select-cloned-form') as HTMLFormElement;
-    assert.equal(clonedForm.checkValidity(), true);
-    assert.equal(new window.FormData(clonedForm).has('album'), false);
-    assert.equal(clonedForm.querySelector('select')?.disabled, true);
+        h(
+          'form',
+          {
+            ref: (node: HTMLFormElement | null) => {
+              legendFormRef.current = node;
+            },
+          },
+          h(
+            Select,
+            { name: 'album', required: true, value: null },
+            h(
+              'fieldset',
+              { disabled: true },
+              h(
+                'legend',
+                null,
+                h(
+                  SelectTrigger,
+                  { 'aria-label': 'Legend trigger' },
+                  h(SelectValue, { placeholder: 'Pick album' }),
+                ),
+              ),
+            ),
+            h(SelectContent, null, h(SelectItem, { value: 'a1' }, 'Summer')),
+          ),
+        ),
+        h(
+          'form',
+          {
+            ref: (node: HTMLFormElement | null) => {
+              wrappedFsFormRef.current = node;
+            },
+          },
+          h(
+            Select,
+            { name: 'album', required: true, value: null },
+            h(
+              WrappedFieldset,
+              null,
+              h(
+                SelectTrigger,
+                { 'aria-label': 'Wrapped fieldset trigger' },
+                h(SelectValue, { placeholder: 'Pick album' }),
+              ),
+            ),
+            h(SelectContent, null, h(SelectItem, { value: 'a1' }, 'Summer')),
+          ),
+        ),
+      );
+    };
+    const clonedView = render(h(ClonedAndFieldsetHarness));
+    assert.equal(clonedMountValidity, true);
+    assert.equal(clonedMountHasAlbum, false);
+    assert.equal(legendMountValidity, false);
+    assert.equal(wrappedFieldsetValidity, true);
+    await act(async () => {
+      setClonedDisabled(false);
+    });
+    assert.equal(clonedToggleValidity, false);
     clonedView.unmount();
   });
 });
