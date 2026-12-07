@@ -4300,35 +4300,41 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         escapeView.unmount();
       }
 
-      // Escaped attribute value inside sibling selector must not leak escapes into stripped selector.
-      hoverStyleTag.textContent =
-        'input[data-mode=\\z]:checked ~ [data-slot="field"] .help { display: block; }';
-      hoverActive = false;
-      const escAttrSibView = render(
-        h(
-          'div',
-          null,
-          h('input', { type: 'checkbox', 'data-mode': 'z' }),
+      // Escaped attribute value and nested `:is(:where([attr]))` sibling selectors reduce cleanly.
+      for (const sibSelector of [
+        'input[data-mode=\\z]:checked ~ [data-slot="field"] .help { display: block; }',
+        'input:is(:where([data-mode=z])):checked ~ [data-slot="field"] .help { display: block; }',
+      ]) {
+        hoverStyleTag.textContent = sibSelector;
+        hoverActive = false;
+        const escAttrSibView = render(
           h(
-            Field,
+            'div',
             null,
-            h(FieldControl, null, h(Input)),
-            h(FieldDescription, { className: 'help' }, 'Escaped attr sibling help'),
+            h('input', { type: 'checkbox', 'data-mode': 'z' }),
+            h(
+              Field,
+              null,
+              h(FieldControl, null, h(Input)),
+              h(FieldDescription, { className: 'help' }, 'Escaped attr sibling help'),
+            ),
           ),
-        ),
-      );
-      const escAttrCheckbox = document.querySelector('[data-mode="z"]') as HTMLInputElement;
-      const escAttrDesc = document.querySelector('[data-slot="field-description"]') as HTMLElement;
-      const escAttrInput = escAttrSibView.getByRole('textbox');
-      assert.equal(escAttrDesc.hidden, true);
-      hoverActive = true;
-      await act(async () => {
-        escAttrCheckbox.checked = true;
-        fireEvent.input(escAttrCheckbox);
-      });
-      assert.equal(escAttrDesc.hidden, false);
-      assert.ok(escAttrInput.getAttribute('aria-describedby')?.includes('description'));
-      escAttrSibView.unmount();
+        );
+        const escAttrCheckbox = document.querySelector('[data-mode="z"]') as HTMLInputElement;
+        const escAttrDesc = document.querySelector(
+          '[data-slot="field-description"]',
+        ) as HTMLElement;
+        const escAttrInput = escAttrSibView.getByRole('textbox');
+        assert.equal(escAttrDesc.hidden, true);
+        hoverActive = true;
+        await act(async () => {
+          escAttrCheckbox.checked = true;
+          fireEvent.input(escAttrCheckbox);
+        });
+        assert.equal(escAttrDesc.hidden, false);
+        assert.ok(escAttrInput.getAttribute('aria-describedby')?.includes('description'));
+        escAttrSibView.unmount();
+      }
     } finally {
       hoverStyleTag.remove();
       window.getComputedStyle = savedHoverGcs;

@@ -496,47 +496,53 @@ function extractCompoundsFromSelector(part: string): string[] {
 }
 
 function stripEmptyFunctionalPseudos(selector: string): string {
-  let out = '';
-  let bracketDepth = 0;
-  let quote: '"' | "'" | null = null;
-  for (let i = 0; i < selector.length; i++) {
-    const ch = selector[i]!;
-    if (ch === '\\') {
-      const end = advancePastCssEscape(selector, i);
-      out += selector.slice(i, end + 1);
-      i = end;
-      continue;
-    }
-    if (quote !== null) {
-      out += ch;
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      out += ch;
-      continue;
-    }
-    if (ch === '[') {
-      bracketDepth++;
-      out += ch;
-      continue;
-    }
-    if (ch === ']' && bracketDepth > 0) {
-      bracketDepth--;
-      out += ch;
-      continue;
-    }
-    if (bracketDepth === 0 && ch === ':') {
-      const emptyMatch = /^:(?:not|where|is)\(\s*\)/i.exec(selector.slice(i));
-      if (emptyMatch) {
-        i += emptyMatch[0].length - 1;
+  let current = selector;
+  while (true) {
+    let out = '';
+    let bracketDepth = 0;
+    let quote: '"' | "'" | null = null;
+    let changed = false;
+    for (let i = 0; i < current.length; i++) {
+      const ch = current[i]!;
+      if (ch === '\\') {
+        const end = advancePastCssEscape(current, i);
+        out += current.slice(i, end + 1);
+        i = end;
         continue;
       }
+      if (quote !== null) {
+        out += ch;
+        if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        out += ch;
+        continue;
+      }
+      if (ch === '[') {
+        bracketDepth++;
+        out += ch;
+        continue;
+      }
+      if (ch === ']' && bracketDepth > 0) {
+        bracketDepth--;
+        out += ch;
+        continue;
+      }
+      if (bracketDepth === 0 && ch === ':') {
+        const emptyMatch = /^:(?:not|where|is)\(\s*\)/i.exec(current.slice(i));
+        if (emptyMatch) {
+          i += emptyMatch[0].length - 1;
+          changed = true;
+          continue;
+        }
+      }
+      out += ch;
     }
-    out += ch;
+    if (!changed) return out;
+    current = out;
   }
-  return out;
 }
 
 function stripDynamicConditionsForMatching(
