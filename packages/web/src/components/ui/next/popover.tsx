@@ -13,6 +13,7 @@ import {
   OverlayCloseProvider,
   stopOverlayKeyPropagation,
   useControllableOpen,
+  useHiddenBehindActiveModal,
   useMergedRef,
   useOverlayClose,
   useOverlayContentRef,
@@ -78,13 +79,15 @@ export const PopoverContent = forwardRef<
     sideOffset = 6,
     portalContainer,
     onOpenAutoFocus,
+    onCloseAutoFocus,
     onEscapeKeyDown,
     onKeyDown,
     ...props
   },
   ref,
-): ReactElement {
+): ReactElement | null {
   const overlay = useOverlayClose();
+  const hiddenBehindModal = useHiddenBehindActiveModal(!overlay?.isModal, overlay?.ancestorIds);
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
 
@@ -95,10 +98,14 @@ export const PopoverContent = forwardRef<
         overlay?.close();
       }
     },
-    undefined,
+    hiddenBehindModal ? false : undefined,
     contentEl,
     portalContainer,
   );
+
+  if (hiddenBehindModal) {
+    return null;
+  }
 
   return (
     <PopoverPortal container={portalContainer ?? getDefaultPortalContainer()}>
@@ -113,6 +120,13 @@ export const PopoverContent = forwardRef<
             return;
           }
           onOpenAutoFocus?.(event);
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!overlay?.isModal && isHiddenBehindActiveModal(overlay?.ancestorIds)) {
+            event.preventDefault();
+            return;
+          }
+          onCloseAutoFocus?.(event);
         }}
         onEscapeKeyDown={(event) => {
           stopOverlayKeyPropagation(event);

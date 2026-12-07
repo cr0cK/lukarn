@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { JSDOM } from 'jsdom';
 import { createElement as h, createRef, type ReactElement, type ReactNode, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { MemoryRouter } from 'react-router-dom';
 
 /** Controllable `matchMedia` stub allowing tests to simulate viewport crossings across `md`. */
@@ -1773,6 +1774,16 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
           h(PopoverTrigger, null, 'Trigger'),
           h(PopoverContent, { asChild: true }, h('section', null, 'Popover Panel')),
         ),
+      ),
+    );
+    assert.match(document.body.textContent ?? '', /Popover Panel/);
+
+    cleanup();
+
+    render(
+      h(
+        Providers,
+        null,
         h(
           DropdownMenu,
           { open: true },
@@ -1836,7 +1847,6 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       ),
     );
 
-    assert.match(document.body.textContent ?? '', /Popover Panel/);
     assert.match(document.body.textContent ?? '', /Dark item/);
     assert.match(document.body.textContent ?? '', /Radio A/);
     assert.match(document.body.textContent ?? '', /Sub Panel/);
@@ -2264,8 +2274,14 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     cleanup();
 
     const extHost = document.createElement('aside');
-    document.body.appendChild(extHost);
-    render(
+    const bgOutsideBtn = document.createElement('button');
+    bgOutsideBtn.type = 'button';
+    bgOutsideBtn.textContent = 'Outside Background Control';
+    document.body.append(extHost, bgOutsideBtn);
+
+    let nestedModalOpen = false;
+    let siblingPopOpen = false;
+    const renderModalAndSibling = () =>
       h(
         Providers,
         null,
@@ -2276,30 +2292,48 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
           children: h(
             'div',
             null,
-            h(
-              Dialog,
-              { open: true },
-              h(
-                DialogContent,
-                null,
-                h(DialogTitle, null, 'Active Nested Modal'),
-                h(Button, null, 'Nested Modal Action'),
-              ),
-            ),
-            h(
-              Popover,
-              { open: true },
-              h(PopoverTrigger, null, 'Sibling trigger'),
-              h(
-                PopoverContent,
-                { portalContainer: extHost },
-                h(Button, null, 'Sibling Popover Action'),
-              ),
-            ),
+            nestedModalOpen
+              ? h(
+                  Dialog,
+                  {
+                    open: true,
+                    onOpenChange: (next) => {
+                      nestedModalOpen = next;
+                    },
+                  },
+                  h(
+                    DialogContent,
+                    null,
+                    h(DialogTitle, null, 'Active Nested Modal'),
+                    h(Button, null, 'Nested Modal Action'),
+                  ),
+                )
+              : null,
+            siblingPopOpen
+              ? h(
+                  Popover,
+                  {
+                    open: true,
+                    onOpenChange: (next) => {
+                      siblingPopOpen = next;
+                    },
+                  },
+                  h(PopoverTrigger, null, 'Sibling trigger'),
+                  h(
+                    PopoverContent,
+                    { portalContainer: extHost },
+                    h(Button, null, 'Sibling Popover Action'),
+                  ),
+                )
+              : null,
           ),
         }),
-      ),
-    );
+      );
+
+    const siblingView = render(renderModalAndSibling());
+    nestedModalOpen = true;
+    siblingPopOpen = true;
+    siblingView.rerender(renderModalAndSibling());
 
     assert.ok(screen.getByRole('button', { name: 'Nested Modal Action' }));
     assert.equal(
@@ -2310,6 +2344,158 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     assert.ok(
       document.activeElement?.closest('[data-slot="dialog-content"]') !== null,
       'Focus must stay inside active nested modal Dialog instead of sibling Popover',
+    );
+
+    // FocusScope trap on active nested Dialog must stay active: focusing background button pulls back.
+    bgOutsideBtn.focus();
+    assert.ok(
+      document.activeElement?.closest('[data-slot="dialog-content"]') !== null,
+      'Programmatic focus on background button must be trapped back inside active nested Dialog',
+    );
+
+    // Escape must close the active nested Dialog rather than the hidden sibling Popover.
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', bubbles: true });
+    assert.equal(nestedModalOpen, false, 'Escape must dismiss active nested modal Dialog');
+    assert.equal(siblingPopOpen, true, 'Hidden sibling Popover must not intercept Dialog Escape');
+
+    siblingView.rerender(renderModalAndSibling());
+    assert.ok(
+      screen.getByRole('button', { name: 'Sibling Popover Action' }),
+      'Sibling Popover becomes visible once blocking nested modal Dialog closes',
+    );
+  });
+
+  it('masks late-appended portal hosts and preserves app-owned aria-hidden updates on modal close', async () => {
+    let dialogOpen = true;
+    let openNestedPop = false;
+    let appHidden = false;
+    const bodySharedHost = document.createElement('main');
+    document.body.appendChild(bodySharedHost);
+
+    const renderLateHarness = () =>
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          {
+            open: dialogOpen,
+            onOpenChange: (next) => {
+              dialogOpen = next;
+            },
+          },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Primary Modal'),
+            h(Button, null, 'Primary Modal Action'),
+          ),
+        ),
+        openNestedPop
+          ? h(
+              Popover,
+              { open: true },
+              h(PopoverTrigger, null, 'Late sibling'),
+              h(
+                PopoverContent,
+                { portalContainer: bodySharedHost },
+                h(Button, null, 'Late Sibling Popover Action'),
+              ),
+            )
+          : null,
+        createPortal(
+          h(Button, { 'aria-hidden': appHidden ? true : undefined }, 'App Hidden Background'),
+          bodySharedHost,
+        ),
+      );
+
+    const lateView = render(renderLateHarness());
+
+    // Append a brand-new host after modal open, then mount a sibling Popover inside it.
+    const dynamicHost = document.createElement('section');
+    const unrelatedBtn = document.createElement('button');
+    unrelatedBtn.type = 'button';
+    unrelatedBtn.textContent = 'Unrelated Late Host Button';
+    dynamicHost.appendChild(unrelatedBtn);
+    document.body.appendChild(dynamicHost);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(
+      screen.queryByRole('button', { name: 'Unrelated Late Host Button' }) === null,
+      true,
+      'Portal host appended to document.body after modal open must be masked',
+    );
+
+    openNestedPop = true;
+    lateView.rerender(renderLateHarness());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(
+      screen.queryByRole('button', { name: 'Late Sibling Popover Action' }) === null,
+      true,
+      'Sibling Popover mounted into a late host behind open Dialog must remain hidden',
+    );
+
+    // Reveal bodySharedHost with a Popover nested inside the modal, then let the app take
+    // ownership of aria-hidden={true} before closing the modal.
+    cleanup();
+    dialogOpen = true;
+    appHidden = false;
+    const sharedHost = document.createElement('main');
+    document.body.appendChild(sharedHost);
+
+    const renderOwnershipHarness = () =>
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          {
+            open: dialogOpen,
+            onOpenChange: (next) => {
+              dialogOpen = next;
+            },
+          },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Owner Modal'),
+            h(
+              Popover,
+              { open: true },
+              h(PopoverTrigger, null, 'Open nested'),
+              h(
+                PopoverContent,
+                { portalContainer: sharedHost },
+                h(Button, null, 'Nested Revealed Action'),
+              ),
+            ),
+          ),
+        ),
+        createPortal(
+          h(Button, { 'aria-hidden': appHidden ? true : undefined }, 'App Hidden Background'),
+          sharedHost,
+        ),
+      );
+
+    const ownerView = render(renderOwnershipHarness());
+    assert.equal(screen.queryByRole('button', { name: 'App Hidden Background' }) === null, true);
+
+    appHidden = true;
+    ownerView.rerender(renderOwnershipHarness());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    dialogOpen = false;
+    ownerView.rerender(renderOwnershipHarness());
+    assert.equal(
+      screen.queryByRole('button', { name: 'App Hidden Background' }) === null,
+      true,
+      'App-owned aria-hidden={true} applied while modal was open must remain true after modal close',
     );
   });
 });

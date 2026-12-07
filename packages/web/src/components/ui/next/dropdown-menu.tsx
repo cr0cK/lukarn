@@ -12,9 +12,11 @@ import {
   delegateEscapeToDescendant,
   getDefaultPortalContainer,
   injectSlotChildren,
+  isHiddenBehindActiveModal,
   OverlayCloseProvider,
   stopOverlayKeyPropagation,
   useControllableOpen,
+  useHiddenBehindActiveModal,
   useMergedRef,
   useOverlayClose,
   useOverlayContentRef,
@@ -214,10 +216,19 @@ export const DropdownMenuContent = forwardRef<
   ComponentRef<typeof DropdownMenuPrimitive.Content>,
   DropdownMenuContentProps
 >(function DropdownMenuContent(
-  { className, sideOffset = 6, portalContainer, onEscapeKeyDown, onKeyDown, ...props },
+  {
+    className,
+    sideOffset = 6,
+    portalContainer,
+    onCloseAutoFocus,
+    onEscapeKeyDown,
+    onKeyDown,
+    ...props
+  },
   ref,
-): ReactElement {
+): ReactElement | null {
   const overlay = useOverlayClose();
+  const hiddenBehindModal = useHiddenBehindActiveModal(!overlay?.isModal, overlay?.ancestorIds);
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
 
@@ -228,10 +239,14 @@ export const DropdownMenuContent = forwardRef<
         overlay?.close();
       }
     },
-    undefined,
+    hiddenBehindModal ? false : undefined,
     contentEl,
     portalContainer,
   );
+
+  if (hiddenBehindModal) {
+    return null;
+  }
 
   return (
     <DropdownMenuPortal container={portalContainer ?? getDefaultPortalContainer()}>
@@ -239,6 +254,13 @@ export const DropdownMenuContent = forwardRef<
         ref={mergedRef}
         sideOffset={sideOffset}
         data-slot="dropdown-menu-content"
+        onCloseAutoFocus={(event) => {
+          if (!overlay?.isModal && isHiddenBehindActiveModal(overlay?.ancestorIds)) {
+            event.preventDefault();
+            return;
+          }
+          onCloseAutoFocus?.(event);
+        }}
         onEscapeKeyDown={(event) => {
           stopOverlayKeyPropagation(event);
           if (delegateEscapeToDescendant(overlay?.overlayId, event)) {
