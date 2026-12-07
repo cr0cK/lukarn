@@ -21,6 +21,14 @@ import {
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { cn } from '@/lib/cn';
+import {
+  OverlayCloseProvider,
+  useMergedRef,
+  useOverlayClose,
+  useOverlayContentRef,
+  useRegisterOverlayEscape,
+  useStablePortalHost,
+} from './overlay-keys';
 
 interface RegisteredOptionEntry {
   slotId: string;
@@ -437,21 +445,30 @@ export function Select({
 
   return (
     <SelectDisabledSyncContext.Provider value={syncCtx}>
-      <SelectPrimitive.Root
-        value={resolvedValue}
-        disabled={effectiveDisabled}
-        open={effectiveOpen}
-        onOpenChange={handleOpenChange}
-        onValueChange={handleRadixValueChange}
-        autoComplete={autoComplete}
-        form={form}
-        {...props}
+      <OverlayCloseProvider
+        value={{ open: effectiveOpen, close: () => handleOpenChange(false), isModal: true }}
       >
-        {children}
-        {isFormControl ? (
-          <span ref={radixBubbleMarkerRef} hidden aria-hidden="true" style={{ display: 'none' }} />
-        ) : null}
-      </SelectPrimitive.Root>
+        <SelectPrimitive.Root
+          value={resolvedValue}
+          disabled={effectiveDisabled}
+          open={effectiveOpen}
+          onOpenChange={handleOpenChange}
+          onValueChange={handleRadixValueChange}
+          autoComplete={autoComplete}
+          form={form}
+          {...props}
+        >
+          {children}
+          {isFormControl ? (
+            <span
+              ref={radixBubbleMarkerRef}
+              hidden
+              aria-hidden="true"
+              style={{ display: 'none' }}
+            />
+          ) : null}
+        </SelectPrimitive.Root>
+      </OverlayCloseProvider>
       {isFormControl ? (
         <span ref={radixAfterMarkerRef} hidden aria-hidden="true" style={{ display: 'none' }} />
       ) : null}
@@ -711,31 +728,54 @@ export const SelectContent = forwardRef<
   { className, children, position = 'popper', portalContainer, asChild: _asChild, ...props },
   ref,
 ): ReactElement {
+  const overlay = useOverlayClose();
+  const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
+  const mergedRef = useMergedRef(ref, attachContentRef);
+  const { host: portalHost, bridge: portalBridge } = useStablePortalHost(
+    portalContainer,
+    overlay ? overlay.open : Boolean(contentEl),
+  );
+
+  useRegisterOverlayEscape(
+    (event) => {
+      props.onEscapeKeyDown?.(event);
+      if (!event.defaultPrevented) {
+        overlay?.close();
+      }
+    },
+    undefined,
+    contentEl,
+    portalContainer,
+  );
+
   return (
-    <SelectPrimitive.Portal container={portalContainer ?? undefined}>
-      <SelectPrimitive.Content
-        ref={ref}
-        data-slot="select-content"
-        position={position}
-        sideOffset={4}
-        className={cn(
-          'relative z-50 max-h-[var(--radix-select-content-available-height)] min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-popover',
-          className,
-        )}
-        {...props}
-      >
-        <SelectScrollUpButton />
-        <SelectPrimitive.Viewport
+    <>
+      {portalBridge}
+      <SelectPrimitive.Portal container={portalHost}>
+        <SelectPrimitive.Content
+          ref={mergedRef}
+          data-slot="select-content"
+          position={position}
+          sideOffset={4}
           className={cn(
-            'p-1',
-            position === 'popper' && 'w-full min-w-[var(--radix-select-trigger-width)]',
+            'relative z-50 max-h-[var(--radix-select-content-available-height)] min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-popover',
+            className,
           )}
+          {...props}
         >
-          {children}
-        </SelectPrimitive.Viewport>
-        <SelectScrollDownButton />
-      </SelectPrimitive.Content>
-    </SelectPrimitive.Portal>
+          <SelectScrollUpButton />
+          <SelectPrimitive.Viewport
+            className={cn(
+              'p-1',
+              position === 'popper' && 'w-full min-w-[var(--radix-select-trigger-width)]',
+            )}
+          >
+            {children}
+          </SelectPrimitive.Viewport>
+          <SelectScrollDownButton />
+        </SelectPrimitive.Content>
+      </SelectPrimitive.Portal>
+    </>
   );
 });
 

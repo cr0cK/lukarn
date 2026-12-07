@@ -13,6 +13,10 @@ in this application migrates volumes or renames files on its own.
 
 ## [Unreleased]
 
+### UIS overlay, navigation, table primitives, and composed patterns
+
+Staged Tier 2 Radix primitives (`Dialog`, `AlertDialog`, `ConfirmDialog`, `Sheet`, `DropdownMenu`, `Popover`, `Tooltip`, `IconButton`, `Tabs`, `Table`, `Toaster`/`toast`) and Tier 3 composed patterns (`PageHeader`, `EmptyState`, `ResponsiveDialog`, `AccountMenu`, `SettingRow`, `DataTableShell`) under `packages/web/src/components/ui/next/` with localized accessibility labels and root `TooltipProvider` and `Toaster` mounted in `App.tsx`.
+
 ### Keyboard focus outline fallback on Chromium 79
 
 Controls without an overriding focus rule now show an accent focus outline when focused on Chromium 79, while modern browsers suppress that default outline on pointer focus and keep explicit utility outlines visible.
