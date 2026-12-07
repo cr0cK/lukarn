@@ -2730,8 +2730,8 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         );
         assert.equal(document.getElementById('claim-slot-error')?.textContent, 'Fallback');
 
-        // Icon-only feedback labeled via HTML `title` attribute (direct or via aria-labelledby)
-        // stays recognized cleanly without suppressing valid accessible errors/descriptions.
+        // Icon-only feedback labeled directly via HTML `title` stays active, while decorative
+        // presentation images (`role="presentation" alt=""`) and external `title`-only targets keep fallback.
         wrappedRetryView.rerender(
           wrapTree(
             h(
@@ -2740,26 +2740,48 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
               h('span', { id: 'title-ref-lbl', role: 'img', title: 'Ref title label' }),
               h(
                 Field,
-                { id: 'title-icon-field' },
+                { id: 'title-icon-field', error: 'Title ext fallback' },
                 h(FieldLabel, null, 'Title icon field'),
                 h(FieldControl, null, h(Input)),
+                h(FieldError, null, h('span', { role: 'img', title: 'Invalid format' })),
+              ),
+              h(
+                Field,
+                { id: 'title-decor-field', error: 'Decorative fallback' },
+                h(FieldLabel, null, 'Title decor field'),
+                h(FieldControl, null, h(Input)),
                 h(
-                  FieldDescription,
-                  null,
+                  FieldError,
+                  { id: 'title-decor-err' },
+                  h('img', { role: 'presentation', alt: '', title: 'Tooltip' }),
+                ),
+              ),
+              h(
+                Field,
+                { id: 'title-ext-field', error: 'External title fallback' },
+                h(FieldLabel, null, 'Title ext field'),
+                h(FieldControl, null, h(Input)),
+                h(
+                  FieldError,
+                  { id: 'title-ext-err' },
                   h('span', { role: 'img', 'aria-labelledby': 'title-ref-lbl' }),
                 ),
-                h(FieldError, null, h('span', { role: 'img', title: 'Invalid format' })),
               ),
             ),
           ),
         );
         const titleIconInput = wrappedRetryView.getByLabelText('Title icon field');
         assert.equal(titleIconInput.getAttribute('aria-invalid'), 'true');
+        assert.equal(titleIconInput.getAttribute('aria-describedby'), 'title-icon-field-error');
+        assert.equal(document.getElementById('title-icon-field-error')?.textContent, '');
         assert.equal(
-          titleIconInput.getAttribute('aria-describedby'),
-          'title-icon-field-error title-icon-field-description',
+          document.getElementById('title-decor-err')?.textContent,
+          'Decorative fallback',
         );
-        assert.ok(wrappedRetryView.getByRole('alert'));
+        assert.equal(
+          document.getElementById('title-ext-err')?.textContent,
+          'External title fallback',
+        );
       } finally {
         Object.defineProperty(Object, 'hasOwn', { value: savedHasOwn, configurable: true });
       }

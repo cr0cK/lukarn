@@ -519,7 +519,6 @@ function hasLabelledByTargetContent(
   }
   visited.add(target);
   if (target.getAttribute('aria-label')?.trim()) return true;
-  if (target.getAttribute('title')?.trim()) return true;
   if (target.localName === 'img' && target.getAttribute('alt')?.trim()) return true;
   if (target.localName === 'svg' && target.querySelector('title')?.textContent?.trim()) {
     return true;
@@ -634,6 +633,13 @@ function addObserveTarget(
   });
 }
 
+function hasDirectTitleLabel(el: Element): boolean {
+  const role = el.getAttribute('role');
+  if (role === 'presentation' || role === 'none') return false;
+  if (el.localName === 'img' && el.getAttribute('alt') === '') return false;
+  return Boolean(el.getAttribute('title')?.trim());
+}
+
 function hasVisibleDomContent(
   root: Node,
   parentInvisible = false,
@@ -655,7 +661,7 @@ function hasVisibleDomContent(
       if (
         !childInvisible &&
         (hasResolvedAccessibleLabel(el, visited, selfSlotContainer, selfSlotIds) ||
-          Boolean(el.getAttribute('title')?.trim()) ||
+          hasDirectTitleLabel(el) ||
           (el.localName === 'svg' && Boolean(el.querySelector('title')?.textContent?.trim())) ||
           (el.localName === 'img' && Boolean(el.getAttribute('alt')?.trim())))
       ) {
