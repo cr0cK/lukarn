@@ -268,7 +268,7 @@ function mergeDescribedBy(...values: Array<string | null | undefined>): string |
   const seen = new Set<string>();
   for (const entry of values) {
     if (!entry) continue;
-    for (const token of entry.split(/\s+/)) {
+    for (const token of entry.split(/[ \t\n\f\r]+/)) {
       if (token) seen.add(token);
     }
   }
@@ -364,9 +364,13 @@ interface ExternalCssInfo {
   hasCrossOrigin: boolean;
   hasHasSelector: boolean;
   hasSiblingSelector: boolean;
+  hasPositionalSelector: boolean;
   hasHiddenClassRule: boolean;
   triggers: RelationalTrigger[];
 }
+
+const POSITIONAL_PSEUDO_PATTERN =
+  /:(?:first-child|last-child|only-child|nth-child|nth-last-child|first-of-type|last-of-type|only-of-type|nth-of-type|nth-last-of-type|empty)(?![a-zA-Z0-9_-])/i;
 
 const PSEUDO_TO_ATTRS: Record<string, string[]> = {
   disabled: ['disabled'],
@@ -553,6 +557,7 @@ function scanCssRules(rules: CSSRuleList, info: ExternalCssInfo): void {
     if (typeof (rule as CSSStyleRule).selectorText === 'string') {
       const selectorText = (rule as CSSStyleRule).selectorText;
       if (selectorText.includes('.hidden')) info.hasHiddenClassRule = true;
+      if (POSITIONAL_PSEUDO_PATTERN.test(selectorText)) info.hasPositionalSelector = true;
       if (
         selectorText.includes('~') ||
         selectorText.includes('+') ||
@@ -577,6 +582,7 @@ function inspectDocumentCss(doc: Document): ExternalCssInfo {
     hasCrossOrigin: false,
     hasHasSelector: false,
     hasSiblingSelector: false,
+    hasPositionalSelector: false,
     hasHiddenClassRule: false,
     triggers: [],
   };
@@ -794,7 +800,10 @@ const GLOBAL_ARIA_ATTRS = new Set([
 function getEffectiveAriaRole(el: Element): string | null {
   const raw = el.getAttribute('role');
   if (!raw) return null;
-  for (const token of raw.trim().toLowerCase().split(/\s+/)) {
+  for (const token of raw
+    .trim()
+    .toLowerCase()
+    .split(/[ \t\n\f\r]+/)) {
     if (CONCRETE_ARIA_ROLES.has(token)) return token;
   }
   return null;
@@ -1008,7 +1017,7 @@ function candidateMatchesRelationalTrigger(
   if (oldValue != null && attributeName !== null) {
     const attrLower = attributeName.toLowerCase();
     if (attrLower === 'class' && trigger.lhsClassNames.size > 0) {
-      for (const token of oldValue.split(/\s+/)) {
+      for (const token of oldValue.split(/[ \t\n\f\r]+/)) {
         if (token && trigger.lhsClassNames.has(token)) return true;
       }
     }
@@ -1038,7 +1047,8 @@ function isNodeAffected(
       mutationType === 'childList' &&
       !css.hasCrossOrigin &&
       !css.hasHasSelector &&
-      !css.hasSiblingSelector
+      !css.hasSiblingSelector &&
+      !css.hasPositionalSelector
     ) {
       return false;
     }
@@ -1390,6 +1400,8 @@ interface FeedbackContainerPresenceOptions {
   hasFallback: boolean;
   ownHiddenProp: boolean;
   ownDisplayStyle: string;
+  probeId: string;
+  probeRole: string | undefined;
 }
 
 interface FeedbackContainerPresence {
@@ -1406,6 +1418,8 @@ function useFeedbackContainerPresence({
   hasFallback,
   ownHiddenProp,
   ownDisplayStyle,
+  probeId,
+  probeRole,
 }: FeedbackContainerPresenceOptions): FeedbackContainerPresence {
   const containerElRef = useRef<HTMLElement | null>(null);
   const inlineElRef = useRef<HTMLSpanElement | null>(null);
@@ -1422,6 +1436,8 @@ function useFeedbackContainerPresence({
     applied: !initialContainer,
     ownHiddenProp,
     ownDisplayStyle,
+    probeId,
+    probeRole,
   });
 
   useEffect(() => {
@@ -1440,6 +1456,8 @@ function useFeedbackContainerPresence({
       applied: !presence.containerPresent,
       ownHiddenProp,
       ownDisplayStyle,
+      probeId,
+      probeRole,
     };
     measureImplRef.current = (hasHiddenRule?: boolean) => {
       const containerEl = containerElRef.current;
@@ -1451,9 +1469,17 @@ function useFeedbackContainerPresence({
         const hideState = ownHideRef.current;
         const hadHiddenAttr = containerEl.hasAttribute('hidden');
         const prevInlineDisplay = containerEl.style.display;
+        const prevIdAttr = containerEl.getAttribute('id');
+        const prevRoleAttr = containerEl.getAttribute('role');
         if (hideState.applied) {
           if (!hideState.ownHiddenProp) containerEl.removeAttribute('hidden');
           containerEl.style.display = hideState.ownDisplayStyle;
+          if (prevIdAttr === null && hideState.probeId) {
+            containerEl.setAttribute('id', hideState.probeId);
+          }
+          if (prevRoleAttr === null && hideState.probeRole) {
+            containerEl.setAttribute('role', hideState.probeRole);
+          }
         }
 
         try {
@@ -1497,6 +1523,10 @@ function useFeedbackContainerPresence({
           if (hideState.applied) {
             if (hadHiddenAttr) containerEl.setAttribute('hidden', '');
             containerEl.style.display = prevInlineDisplay;
+            if (prevIdAttr === null) containerEl.removeAttribute('id');
+            else containerEl.setAttribute('id', prevIdAttr);
+            if (prevRoleAttr === null) containerEl.removeAttribute('role');
+            else containerEl.setAttribute('role', prevRoleAttr);
           }
         }
       };
@@ -1648,6 +1678,8 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
     hasFallback: false,
     ownHiddenProp: Boolean(hidden),
     ownDisplayStyle: style?.display != null ? String(style.display) : '',
+    probeId: effectiveId,
+    probeRole: props.role,
   });
   const hasContent = !containerHidden && presence.containerPresent;
 
@@ -2059,6 +2091,8 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
     hasFallback,
     ownHiddenProp: Boolean(hidden),
     ownDisplayStyle: style?.display != null ? String(style.display) : '',
+    probeId: effectiveId,
+    probeRole: props.role ?? 'alert',
   });
   const hasInlineChildren = !containerHidden && presence.inlinePresent;
   const hasContent = !containerHidden && presence.containerPresent;
