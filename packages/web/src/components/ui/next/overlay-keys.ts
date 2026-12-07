@@ -98,56 +98,92 @@ function getParsedZIndex(el: HTMLElement): number | null {
   return Number.isNaN(parsed) ? null : parsed;
 }
 
-function getPortalAncestorRoot(portalHost: Element | null): Element | null {
-  if (!portalHost) return null;
-  let topCustom: Element | null = null;
-  for (
-    let cur = portalHost.parentElement;
-    cur && cur !== document.body && cur !== document.documentElement;
-    cur = cur.parentElement
-  ) {
-    topCustom = cur;
-  }
-  return topCustom;
+function isStackingContextAncestor(el: HTMLElement): boolean {
+  const z = getParsedZIndex(el);
+  if (z === null) return false;
+  const pos = el.style.position || getComputedStyle(el).position;
+  return pos !== 'static' || el.style.zIndex !== '';
 }
 
-function getTrappingCeiling(portalHost: HTMLElement | null): number {
-  if (!portalHost || !portalHost.isConnected) return Infinity;
-  let minCap = Infinity;
+function findLowestCommonAncestor(a: Element, b: Element): Element {
+  const ancestorsA = new Set<Element>();
+  for (let cur: Element | null = a; cur; cur = cur.parentElement) {
+    ancestorsA.add(cur);
+  }
+  for (let cur: Element | null = b; cur; cur = cur.parentElement) {
+    if (ancestorsA.has(cur)) return cur;
+  }
+  return document.body;
+}
+
+function getHostCeiling(portalHost: HTMLElement | null): number {
+  if (!portalHost || !portalHost.isConnected) return 50;
+  let ceiling = getParsedZIndex(portalHost) ?? 0;
+  for (const childEl of portalHost.querySelectorAll<HTMLElement>(
+    '[data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="sheet-content"], [data-slot="responsive-dialog"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="tooltip-content"], [data-radix-popper-content-wrapper], [data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"], [data-slot="sheet-overlay"]',
+  )) {
+    ceiling = Math.max(ceiling, getParsedZIndex(childEl) ?? 0);
+  }
   for (
     let el = portalHost.parentElement;
     el && el !== document.body && el !== document.documentElement;
     el = el.parentElement
   ) {
-    const z = getParsedZIndex(el);
-    const pos = el.style.position || getComputedStyle(el).position;
-    if (z !== null && (pos !== 'static' || el.style.zIndex !== '')) {
-      minCap = Math.min(minCap, z);
-    }
+    ceiling = Math.max(ceiling, getParsedZIndex(el) ?? 0);
   }
-  return minCap;
+  return ceiling;
 }
 
-function getBackgroundCeiling(entry: ActiveOverlayEntry): number {
-  const content = entry.contentEl;
-  if (!content || !content.isConnected) return 50;
-  let ceiling = getParsedZIndex(content) ?? 0;
-  const portalHost = content.closest<HTMLElement>('[data-uis-portal-host]');
-  if (portalHost) {
-    for (const overlayEl of portalHost.querySelectorAll<HTMLElement>(
-      '[data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"], [data-slot="sheet-overlay"]',
-    )) {
-      ceiling = Math.max(ceiling, getParsedZIndex(overlayEl) ?? 0);
-    }
-    for (
-      let el = portalHost.parentElement;
-      el && el !== document.body && el !== document.documentElement;
-      el = el.parentElement
-    ) {
-      ceiling = Math.max(ceiling, getParsedZIndex(el) ?? 0);
+function getHostCeilingUntil(portalHost: HTMLElement, stopAt: Element): number {
+  let ceiling = getParsedZIndex(portalHost) ?? 0;
+  for (const childEl of portalHost.querySelectorAll<HTMLElement>(
+    '[data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="sheet-content"], [data-slot="responsive-dialog"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="tooltip-content"], [data-radix-popper-content-wrapper], [data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"], [data-slot="sheet-overlay"]',
+  )) {
+    ceiling = Math.max(ceiling, getParsedZIndex(childEl) ?? 0);
+  }
+  for (
+    let el = portalHost.parentElement;
+    el && el !== stopAt && el !== document.body && el !== document.documentElement;
+    el = el.parentElement
+  ) {
+    if (isStackingContextAncestor(el)) {
+      const z = getParsedZIndex(el);
+      if (z !== null) {
+        ceiling = z;
+      }
     }
   }
   return ceiling;
+}
+
+function wouldBackgroundPaintOverForeground(bgHost: HTMLElement, fgHost: HTMLElement): boolean {
+  if (bgHost === fgHost || bgHost.contains(fgHost) || fgHost.contains(bgHost)) {
+    return false;
+  }
+  const lca = findLowestCommonAncestor(bgHost, fgHost);
+  let fgCap = Infinity;
+  for (
+    let el = fgHost.parentElement;
+    el && el !== lca && el !== document.body && el !== document.documentElement;
+    el = el.parentElement
+  ) {
+    if (isStackingContextAncestor(el)) {
+      const z = getParsedZIndex(el);
+      if (z !== null) fgCap = Math.min(fgCap, z);
+    }
+  }
+  if (fgCap === Infinity) return false;
+  return getHostCeilingUntil(bgHost, lca) >= fgCap;
+}
+
+function collectCustomAncestors(portalHost: HTMLElement | null, targets: Set<HTMLElement>): void {
+  for (
+    let el = portalHost?.parentElement ?? null;
+    el && el !== document.body && el !== document.documentElement;
+    el = el.parentElement
+  ) {
+    targets.add(el);
+  }
 }
 
 function applyPortalHostPresentation(
@@ -212,8 +248,31 @@ function syncOverlayStackZIndex(): void {
       managedPortalHosts.delete(host);
     }
   }
+  for (const host of Array.from(tooltipPortalMap.keys())) {
+    if (!host.isConnected) {
+      tooltipPortalMap.delete(host);
+    }
+  }
 
-  if (background.length + exposed.length <= 1) {
+  const activeModal = getLastModalOverlay();
+  const foregroundTooltipHosts: HTMLElement[] = [];
+  const backgroundTooltipEntries: Array<{ host: HTMLElement; parentId: symbol | null }> = [];
+  for (const [tooltipHost, parentId] of tooltipPortalMap) {
+    if (parentId !== null && exposedIds.has(parentId)) {
+      foregroundTooltipHosts.push(tooltipHost);
+    } else if (parentId === null && !activeModal) {
+      foregroundTooltipHosts.push(tooltipHost);
+    } else {
+      backgroundTooltipEntries.push({ host: tooltipHost, parentId });
+    }
+  }
+
+  if (
+    background.length === 0 &&
+    backgroundTooltipEntries.length === 0 &&
+    exposed.length <= 1 &&
+    foregroundTooltipHosts.length === 0
+  ) {
     for (const host of Array.from(managedPortalHosts)) {
       applyPortalHostPresentation(host, null, false);
     }
@@ -223,47 +282,52 @@ function syncOverlayStackZIndex(): void {
     return;
   }
 
-  let minExposedCap = Infinity;
-  const exposedRoots = new Set<Element | null>();
   const customAncestorsToObserve = new Set<HTMLElement>();
+  const exposedHosts: HTMLElement[] = [];
   for (const entry of exposed) {
     const portalHost = entry.contentEl?.closest<HTMLElement>('[data-uis-portal-host]') ?? null;
-    minExposedCap = Math.min(minExposedCap, getTrappingCeiling(portalHost));
-    exposedRoots.add(getPortalAncestorRoot(portalHost));
-    for (
-      let el = portalHost?.parentElement ?? null;
-      el && el !== document.body && el !== document.documentElement;
-      el = el.parentElement
-    ) {
-      customAncestorsToObserve.add(el);
+    if (portalHost) {
+      exposedHosts.push(portalHost);
+      collectCustomAncestors(portalHost, customAncestorsToObserve);
     }
   }
+  for (const tipHost of foregroundTooltipHosts) {
+    collectCustomAncestors(tipHost, customAncestorsToObserve);
+  }
+  const allForegroundHosts = [...exposedHosts, ...foregroundTooltipHosts];
 
   let maxUnoccludedBgCeiling = 50;
   const bgLayerById = new Map<symbol, { zIndex: string; occluded: boolean }>();
   for (let i = 0; i < background.length; i += 1) {
     const entry = background[i]!;
     const portalHost = entry.contentEl?.closest<HTMLElement>('[data-uis-portal-host]') ?? null;
-    const bgRoot = getPortalAncestorRoot(portalHost);
-    const bgCeiling = getBackgroundCeiling(entry);
-    const sameStackingHost = bgRoot !== null && exposedRoots.size === 1 && exposedRoots.has(bgRoot);
-    const occluded = !sameStackingHost && bgCeiling >= minExposedCap;
+    const occluded =
+      portalHost !== null &&
+      allForegroundHosts.some((fgHost) => wouldBackgroundPaintOverForeground(portalHost, fgHost));
     const bgZ = String(50 + i);
     bgLayerById.set(entry.id, { zIndex: bgZ, occluded });
     if (!occluded) {
-      maxUnoccludedBgCeiling = Math.max(maxUnoccludedBgCeiling, 50 + i, bgCeiling);
+      maxUnoccludedBgCeiling = Math.max(maxUnoccludedBgCeiling, 50 + i, getHostCeiling(portalHost));
     }
     applyPortalHostPresentation(portalHost, bgZ, occluded);
-    for (
-      let el = portalHost?.parentElement ?? null;
-      el && el !== document.body && el !== document.documentElement;
-      el = el.parentElement
-    ) {
-      customAncestorsToObserve.add(el);
-    }
+    collectCustomAncestors(portalHost, customAncestorsToObserve);
   }
 
-  const baseExposedZ = background.length > 0 ? maxUnoccludedBgCeiling + 1 : 50;
+  for (const { host: tipHost, parentId } of backgroundTooltipEntries) {
+    const parentBgLayer = parentId !== null ? bgLayerById.get(parentId) : undefined;
+    const occluded =
+      Boolean(parentBgLayer?.occluded) ||
+      allForegroundHosts.some((fgHost) => wouldBackgroundPaintOverForeground(tipHost, fgHost));
+    const tipZ = parentBgLayer?.zIndex ?? '50';
+    if (!occluded) {
+      maxUnoccludedBgCeiling = Math.max(maxUnoccludedBgCeiling, 50, getHostCeiling(tipHost));
+    }
+    applyPortalHostPresentation(tipHost, tipZ, occluded);
+    collectCustomAncestors(tipHost, customAncestorsToObserve);
+  }
+
+  const hasBackground = background.length > 0 || backgroundTooltipEntries.length > 0;
+  const baseExposedZ = hasBackground ? maxUnoccludedBgCeiling + 1 : 50;
   for (let i = 0; i < exposed.length; i += 1) {
     const portalHost =
       exposed[i]!.contentEl?.closest<HTMLElement>('[data-uis-portal-host]') ?? null;
@@ -271,22 +335,8 @@ function syncOverlayStackZIndex(): void {
   }
 
   const topLayerZ = String(baseExposedZ + Math.max(1, exposed.length));
-  const activeModal = getLastActiveModal() || getLastModalOverlay();
-  for (const [tooltipHost, parentId] of tooltipPortalMap) {
-    if (!tooltipHost.isConnected) continue;
-    const isParentExposed = parentId !== null && exposedIds.has(parentId);
-    if (isParentExposed || (parentId === null && !activeModal)) {
-      applyPortalHostPresentation(tooltipHost, topLayerZ, false);
-    } else if (parentId !== null) {
-      const parentBgLayer = bgLayerById.get(parentId);
-      if (parentBgLayer) {
-        applyPortalHostPresentation(tooltipHost, parentBgLayer.zIndex, parentBgLayer.occluded);
-      } else {
-        applyPortalHostPresentation(tooltipHost, null, Boolean(activeModal));
-      }
-    } else {
-      applyPortalHostPresentation(tooltipHost, null, Boolean(activeModal));
-    }
+  for (const tipHost of foregroundTooltipHosts) {
+    applyPortalHostPresentation(tipHost, topLayerZ, false);
   }
 
   for (const viewport of document.querySelectorAll<HTMLElement>('[data-slot="toast-viewport"]')) {
@@ -1569,13 +1619,11 @@ export function isHiddenBehindActiveModal(
  * global controls (such as Toast F8 shortcut labels) stay accurate.
  */
 export function useHasActiveModal(): boolean {
-  const [hasModal, setHasModal] = useState(() =>
-    Boolean(getLastActiveModal() || getLastModalOverlay()),
-  );
+  const [hasModal, setHasModal] = useState(() => Boolean(getLastModalOverlay()));
 
   useLayoutEffect(() => {
     const sync = () => {
-      const next = Boolean(getLastActiveModal() || getLastModalOverlay());
+      const next = Boolean(getLastModalOverlay());
       setHasModal((prev) => (prev === next ? prev : next));
     };
     sync();

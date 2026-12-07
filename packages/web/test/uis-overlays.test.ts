@@ -3800,20 +3800,29 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     cleanup();
     delayedSection.remove();
 
-    // Toaster does not advertise (F8) shortcut while an active modal traps focus, and restores it when closed.
-    function ModalToastF8Harness({ modalOpen }: { modalOpen: boolean }): ReactElement {
+    // Toaster keeps (F8) active when an open Dialog root has not mounted content yet,
+    // suppresses (F8) once DialogContent mounts, and restores it when closed.
+    function ModalToastF8Harness({
+      modalOpen,
+      mountContent = true,
+    }: {
+      modalOpen: boolean;
+      mountContent?: boolean;
+    }): ReactElement {
       return h(
         Providers,
         null,
         h(
           Dialog,
           { open: modalOpen },
-          h(DialogContent, null, h(DialogTitle, null, 'Modal Guard'), h(Button, null, 'Close')),
+          mountContent
+            ? h(DialogContent, null, h(DialogTitle, null, 'Modal Guard'), h(Button, null, 'Close'))
+            : null,
         ),
         h(Toaster),
       );
     }
-    const f8View = render(h(ModalToastF8Harness, { modalOpen: true }));
+    const f8View = render(h(ModalToastF8Harness, { modalOpen: true, mountContent: false }));
     act(() => {
       toast.success('Background notice');
     });
@@ -3821,12 +3830,18 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       .querySelector('[data-slot="toast-viewport"]')
       ?.closest('[role="region"]');
     assert.ok(toastRegionDuringModal);
+    assert.match(
+      toastRegionDuringModal.getAttribute('aria-label') ?? '',
+      /F8/,
+      'Toast region must keep F8 shortcut active while Dialog root has no mounted content',
+    );
+    f8View.rerender(h(ModalToastF8Harness, { modalOpen: true, mountContent: true }));
     assert.equal(
       (toastRegionDuringModal.getAttribute('aria-label') ?? '').includes('F8'),
       false,
-      'Toast region must not advertise F8 while modal dialog blocks shortcut',
+      'Toast region must not advertise F8 while modal DialogContent blocks shortcut',
     );
-    f8View.rerender(h(ModalToastF8Harness, { modalOpen: false }));
+    f8View.rerender(h(ModalToastF8Harness, { modalOpen: false, mountContent: false }));
     assert.match(
       toastRegionDuringModal.getAttribute('aria-label') ?? '',
       /F8/,
@@ -3834,6 +3849,194 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     );
     toast.dismiss();
     cleanup();
+
+    // Dialog B portaled inside Dialog A stays visible and exposed (parent A host is not hidden).
+    function PortalInsideParentHarness(): ReactElement {
+      const [insideHost, setInsideHost] = useState<HTMLDivElement | null>(null);
+      return h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Parent Container Modal'),
+            h('div', { ref: setInsideHost }),
+          ),
+        ),
+        insideHost
+          ? h(
+              Dialog,
+              { open: true },
+              h(
+                DialogContent,
+                { portalContainer: insideHost },
+                h(DialogTitle, null, 'Child In Parent Portal'),
+                h(Button, null, 'Reachable Child Button'),
+              ),
+            )
+          : null,
+      );
+    }
+    render(h(PortalInsideParentHarness));
+    const parentHostEl = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Parent Container Modal'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    const childBtn = screen.getByRole('button', { name: 'Reachable Child Button' });
+    const childHostEl = childBtn.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.ok(parentHostEl && childHostEl);
+    assert.notEqual(parentHostEl.style.visibility, 'hidden');
+    assert.notEqual(childHostEl.style.visibility, 'hidden');
+    assert.ok(
+      Number(childHostEl.style.zIndex || '50') > Number(parentHostEl.style.zIndex || '50'),
+      'Nested portal Dialog B inside Dialog A must outrank Dialog A visually without hiding itself',
+    );
+    cleanup();
+
+    // Separate positioned z-index 60 and 40 containers under a shared app root still hide A behind B.
+    const sharedRoot = document.createElement('div');
+    const sharedSubA = document.createElement('div');
+    sharedSubA.style.position = 'relative';
+    sharedSubA.style.zIndex = '60';
+    const sharedSubB = document.createElement('div');
+    sharedSubB.style.position = 'relative';
+    sharedSubB.style.zIndex = '40';
+    sharedRoot.append(sharedSubA, sharedSubB);
+    document.body.appendChild(sharedRoot);
+
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: sharedSubA },
+            h(DialogTitle, null, 'Shared Sub A'),
+            h(Button, null, 'Sub A'),
+          ),
+        ),
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { portalContainer: sharedSubB },
+            h(DialogTitle, null, 'Shared Sub B'),
+            h(Button, null, 'Sub B'),
+          ),
+        ),
+      ),
+    );
+    const subAHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Shared Sub A'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.equal(
+      subAHost?.style.visibility,
+      'hidden',
+      'Background Dialog A in a z-60 branch under a shared root must hide behind B in a z-40 branch',
+    );
+    cleanup();
+    sharedRoot.remove();
+
+    // Single modal Dialog outranks a page-level tooltip in the default portal,
+    // and covered Dialog A custom-hosted tooltip (z-100) is occluded/outranked behind Dialog B + Tooltip B (z-20).
+    function SingleModalPageTooltipHarness(): ReactElement {
+      return h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(DialogContent, null, h(DialogTitle, null, 'Sole Modal'), h(Button, null, 'Ok')),
+        ),
+        h(
+          Tooltip,
+          { open: true },
+          h(TooltipTrigger, { asChild: true }, h(Button, null, 'PageTipTrigger')),
+          h(TooltipContent, null, 'Page background tooltip'),
+        ),
+      );
+    }
+    render(h(SingleModalPageTooltipHarness));
+    const soleModalHost = document
+      .querySelector('[data-slot="dialog-content"]')
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    const pageTipHost = document
+      .querySelector('[data-slot="tooltip-content"]')
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.ok(soleModalHost && pageTipHost);
+    assert.ok(
+      Number(soleModalHost.style.zIndex || '50') > Number(pageTipHost.style.zIndex || '50'),
+      'Single open modal must stack above an unexposed page-level tooltip',
+    );
+    cleanup();
+
+    const tipHost100 = document.createElement('div');
+    tipHost100.style.position = 'relative';
+    tipHost100.style.zIndex = '100';
+    const tipHost20 = document.createElement('div');
+    tipHost20.style.position = 'relative';
+    tipHost20.style.zIndex = '20';
+    document.body.append(tipHost100, tipHost20);
+
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Covered Dialog A'),
+            h(
+              Tooltip,
+              { open: true },
+              h(TooltipTrigger, { asChild: true }, h(Button, null, 'TipA')),
+              h(TooltipContent, { portalContainer: tipHost100 }, 'High custom tooltip A'),
+            ),
+          ),
+        ),
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Active Dialog B'),
+            h(
+              Tooltip,
+              { open: true },
+              h(TooltipTrigger, { asChild: true }, h(Button, null, 'TipB')),
+              h(TooltipContent, { portalContainer: tipHost20 }, 'Low custom tooltip B'),
+            ),
+          ),
+        ),
+      ),
+    );
+    const highTipAHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
+    )
+      .find((el) => el.textContent?.includes('High custom tooltip A'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.equal(
+      highTipAHost?.style.visibility,
+      'hidden',
+      'Covered Dialog A z-100 custom tooltip must be hidden so it cannot paint over B or Tooltip B',
+    );
+    cleanup();
+    tipHost100.remove();
+    tipHost20.remove();
   });
 });
 
