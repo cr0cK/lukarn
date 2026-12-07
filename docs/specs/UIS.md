@@ -218,14 +218,17 @@ name="theme-color">`, checks `--color-ink-*` ordering, and asserts numerical WCA
     `DropdownMenuContent` / `PopoverContent` call `e.stopPropagation()` on `Escape`, navigation
     keys (`Arrow*`, `Home`, `End`, `Enter`, `' '`), and single-letter lightbox shortcuts so
     `Lightbox`'s `window` keydown listener never navigates or closes the viewer underneath (`GAL`).
-  - Strict `portalContainer` containment: when a caller passes an explicit `portalContainer` to a
-    tooltip (`TooltipContent`, `IconButton`) or modal primitive (`Dialog`, `AlertDialog`, `Sheet`,
-    `ResponsiveDialog`), the primitive mounts strictly inside that container without reparenting to
-    `document.body` or mutating external page chrome such as `BottomTabs` (`z-30`). Active
-    body-portaled modals stay at `>= z-50` above `BottomTabs`, default-portaled and
-    enclosing/shared-parent tooltips layer above their dialog, and callers passing an explicit
-    `portalContainer` (such as `Lightbox`'s `z-50` `.theme-dark` island) provide a stacking context
-    at or above surrounding page chrome when overlays should paint above it.
+  - Strict `portalContainer` containment: when a caller passes a concrete non-null `HTMLElement` as
+    `portalContainer` to a tooltip (`TooltipContent`, `IconButton`) or modal primitive
+    (`DialogContent`, `AlertDialogContent`, `ui/sheet.tsx` `SheetContent`, `ResponsiveDialog`), the
+    primitive mounts strictly inside that container without reparenting to `document.body` or
+    mutating external page chrome's layout or stacking styles (temporary modal `aria-hidden`
+    background masking remains allowed; `null` or `undefined` resolves to `document.body`). Active
+    body-portaled modals stay at `>= z-50` above `BottomTabs` (`z-30`), foreground tooltips nested
+    under an active modal's overlay parent context layer above their dialog when default-portaled or
+    portaled into a stacking-compatible enclosing/shared container, and callers passing a concrete
+    `portalContainer` are responsible for ensuring its effective stacking context paints above
+    surrounding page chrome (as `Lightbox`'s `.theme-dark` island does inside its `z-50` viewer).
   - `Tabs`: horizontal tab list with clear active state and keyboard arrow navigation.
   - `Table` (`Table`, `TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell`): uniform
     `54px` minimum row heights, `--color-border` hairlines, and `--color-tint` row hover.
