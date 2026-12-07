@@ -423,7 +423,7 @@ function getSlotInlineWrapper(node: Element): Element | null {
 function reachesSlotContainer(
   node: Element,
   selfSlotContainer: Element,
-  selfSlotId?: string,
+  selfSlotIds?: ReadonlySet<string>,
   seen: Set<Element> = new Set(),
 ): boolean {
   if (node === selfSlotContainer) return true;
@@ -437,10 +437,10 @@ function reachesSlotContainer(
     if (labelledBy) {
       for (const token of labelledBy.split(/\s+/)) {
         if (!token) continue;
-        if (selfSlotId && token === selfSlotId) return true;
+        if (selfSlotIds?.has(token)) return true;
         const nextTarget = doc.getElementById(token);
         if (!nextTarget) continue;
-        if (reachesSlotContainer(nextTarget, selfSlotContainer, selfSlotId, seen)) return true;
+        if (reachesSlotContainer(nextTarget, selfSlotContainer, selfSlotIds, seen)) return true;
       }
     }
     for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
@@ -457,23 +457,24 @@ function reachesSlotContainer(
 function isMeasurementWrapper(
   node: Element,
   selfSlotContainer?: Element,
-  selfSlotId?: string,
+  selfSlotIds?: ReadonlySet<string>,
 ): boolean {
   if (node.hasAttribute('data-field-inline')) return true;
   if (selfSlotContainer === undefined) return false;
   if (node === selfSlotContainer) return true;
   return (
-    getSlotInlineWrapper(node) !== null && reachesSlotContainer(node, selfSlotContainer, selfSlotId)
+    getSlotInlineWrapper(node) !== null &&
+    reachesSlotContainer(node, selfSlotContainer, selfSlotIds)
   );
 }
 
 function isElementHiddenForAccName(
   el: Element,
   selfSlotContainer?: Element,
-  selfSlotId?: string,
+  selfSlotIds?: ReadonlySet<string>,
 ): boolean {
   if (
-    !isMeasurementWrapper(el, selfSlotContainer, selfSlotId) &&
+    !isMeasurementWrapper(el, selfSlotContainer, selfSlotIds) &&
     (isSubtreeCollapsed(el) || isSelfInvisible(el))
   ) {
     return true;
@@ -482,7 +483,7 @@ function isElementHiddenForAccName(
   let visibilityOverridden =
     canUseComputed || ('style' in el && (el as HTMLElement).style?.visibility === 'visible');
   for (let anc = el.parentElement; anc; anc = anc.parentElement) {
-    if (isMeasurementWrapper(anc, selfSlotContainer, selfSlotId)) continue;
+    if (isMeasurementWrapper(anc, selfSlotContainer, selfSlotIds)) continue;
     if (isSubtreeCollapsed(anc)) return true;
     if (!visibilityOverridden) {
       const vis = 'style' in anc ? (anc as HTMLElement).style?.visibility : undefined;
@@ -498,10 +499,10 @@ function hasLabelledByTargetContent(
   visited: Set<Element>,
   includeHiddenSubtree: boolean,
   selfSlotContainer?: Element,
-  selfSlotId?: string,
+  selfSlotIds?: ReadonlySet<string>,
 ): boolean {
   if (visited.has(target)) return false;
-  if (!includeHiddenSubtree && isElementHiddenForAccName(target, selfSlotContainer, selfSlotId)) {
+  if (!includeHiddenSubtree && isElementHiddenForAccName(target, selfSlotContainer, selfSlotIds)) {
     return false;
   }
   visited.add(target);
@@ -514,7 +515,7 @@ function hasLabelledByTargetContent(
   const ignoreSlotFallback =
     inlineWrapper !== null &&
     selfSlotContainer !== undefined &&
-    reachesSlotContainer(target, selfSlotContainer, selfSlotId);
+    reachesSlotContainer(target, selfSlotContainer, selfSlotIds);
   for (let child = target.firstChild; child; child = child.nextSibling) {
     // Ignore transient fallback siblings only on self or cyclic slots referencing back to
     // `selfSlotContainer` so independent fallback labels still satisfy external `aria-labelledby`.
@@ -528,7 +529,7 @@ function hasLabelledByTargetContent(
           visited,
           includeHiddenSubtree,
           selfSlotContainer,
-          selfSlotId,
+          selfSlotIds,
         )
       ) {
         return true;
@@ -542,7 +543,7 @@ function hasResolvedAccessibleLabel(
   el: Element,
   visited: Set<Element>,
   selfSlotContainer?: Element,
-  selfSlotId?: string,
+  selfSlotIds?: ReadonlySet<string>,
 ): boolean {
   if (el.getAttribute('aria-label')?.trim()) return true;
   const labelledBy = el.getAttribute('aria-labelledby')?.trim();
@@ -557,9 +558,9 @@ function hasResolvedAccessibleLabel(
       hasLabelledByTargetContent(
         target,
         visited,
-        isElementHiddenForAccName(target, selfSlotContainer, selfSlotId),
+        isElementHiddenForAccName(target, selfSlotContainer, selfSlotIds),
         selfSlotContainer,
-        selfSlotId,
+        selfSlotIds,
       )
     ) {
       return true;
@@ -616,7 +617,7 @@ function hasVisibleDomContent(
   selfSlotContainer: Element | undefined = root.nodeType === 1
     ? ((root as Element).parentElement ?? undefined)
     : undefined,
-  selfSlotId?: string,
+  selfSlotIds?: ReadonlySet<string>,
 ): boolean {
   const selfEl = root.nodeType === 1 ? (root as Element) : null;
   const currentInvisible = selfEl ? isSelfInvisible(selfEl) : parentInvisible;
@@ -629,13 +630,13 @@ function hasVisibleDomContent(
       const childInvisible = isSelfInvisible(el);
       if (
         !childInvisible &&
-        (hasResolvedAccessibleLabel(el, visited, selfSlotContainer, selfSlotId) ||
+        (hasResolvedAccessibleLabel(el, visited, selfSlotContainer, selfSlotIds) ||
           (el.localName === 'svg' && Boolean(el.querySelector('title')?.textContent?.trim())) ||
           (el.localName === 'img' && Boolean(el.getAttribute('alt')?.trim())))
       ) {
         return true;
       }
-      if (hasVisibleDomContent(el, childInvisible, visited, selfSlotContainer, selfSlotId)) {
+      if (hasVisibleDomContent(el, childInvisible, visited, selfSlotContainer, selfSlotIds)) {
         return true;
       }
     }
@@ -647,6 +648,7 @@ function useRenderedElementPresence(
   active: boolean,
   hasElement: boolean,
   selfSlotId?: string,
+  propsIdentity?: object,
 ): {
   present: boolean;
   ref: (node: HTMLSpanElement | null) => void;
@@ -655,23 +657,39 @@ function useRenderedElementPresence(
   const nodeRef = useRef<HTMLSpanElement | null>(null);
   const selfSlotIdRef = useRef<string | undefined>(selfSlotId);
   selfSlotIdRef.current = selfSlotId;
+  const lastPropsRef = useRef<object | undefined>(propsIdentity);
+  const recentSelfIdsRef = useRef<Set<string>>(new Set());
+  if (propsIdentity !== undefined && lastPropsRef.current !== propsIdentity) {
+    lastPropsRef.current = propsIdentity;
+    recentSelfIdsRef.current.clear();
+  }
+  if (selfSlotId) recentSelfIdsRef.current.add(selfSlotId);
   const [domPresent, setDomPresent] = useState(false);
 
   const measure = () => {
     const currentNode = nodeRef.current;
     if (!currentNode) return;
     const el: HTMLSpanElement = currentNode;
+    const activeIds = new Set(recentSelfIdsRef.current);
+    if (selfSlotIdRef.current) activeIds.add(selfSlotIdRef.current);
     const next = hasVisibleDomContent(
       el,
       false,
       new Set(),
       el.parentElement ?? undefined,
-      selfSlotIdRef.current,
+      activeIds,
     );
     setDomPresent((prev) => (prev === next ? prev : next));
   };
 
   useLayoutEffect(() => {
+    const recent = recentSelfIdsRef.current;
+    const clearStale = () => {
+      recent.clear();
+      if (selfSlotIdRef.current) recent.add(selfSlotIdRef.current);
+    };
+    if (typeof queueMicrotask === 'function') queueMicrotask(clearStale);
+    else void Promise.resolve().then(clearStale);
     if (!active || !hasElement) return;
     const currentNode = nodeRef.current;
     if (!currentNode) return;
@@ -846,7 +864,12 @@ export function FieldDescription(allProps: FieldDescriptionProps): ReactElement 
   const hasElement = hasStaticContent && containsElementNode(normalized.node);
   const effectiveId = id ?? ctx.resolvedDescriptionIds.get(slotId) ?? ctx.descriptionId;
   const candidateSlotId = ctx.predictDescriptionId(slotId, id);
-  const elementPresence = useRenderedElementPresence(hasStaticContent, hasElement, candidateSlotId);
+  const elementPresence = useRenderedElementPresence(
+    hasStaticContent,
+    hasElement,
+    candidateSlotId,
+    allProps,
+  );
   const hasContent = elementPresence.present;
 
   useLayoutEffect(() => {
@@ -1168,7 +1191,12 @@ export function FieldError(allProps: FieldErrorProps): ReactElement | null {
   const hasElement = hasStaticInline && containsElementNode(normalizedInline.node);
   const effectiveId = id ?? ctx.resolvedErrorIds.get(slotId) ?? ctx.errorId;
   const candidateSlotId = ctx.predictErrorId(slotId, id);
-  const inlinePresence = useRenderedElementPresence(hasStaticInline, hasElement, candidateSlotId);
+  const inlinePresence = useRenderedElementPresence(
+    hasStaticInline,
+    hasElement,
+    candidateSlotId,
+    allProps,
+  );
   const hasInlineChildren = inlinePresence.present;
   const fallback = normalizeRenderableNode(ctx.error);
   const hasContent = hasInlineChildren || fallback.hasContent;

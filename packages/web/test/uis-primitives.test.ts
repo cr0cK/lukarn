@@ -2638,6 +2638,44 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           moveArena.remove();
           visOverrideStyle.remove();
         }
+
+        // Moving an inline error reference between two keyed slots must not trigger an
+        // anti-phase description ID ping-pong loop when descriptions lose and regain IDs.
+        const buildOscProbe = (errors: [string, string]) =>
+          wrapTree(
+            h(
+              Field,
+              { id: 'osc-swap', error: 'fallback' },
+              h(FieldLabel, null, 'Osc swap'),
+              h(FieldControl, null, h(Input)),
+              h(
+                FieldDescription,
+                { key: 'd1' },
+                h('span', { role: 'img', 'aria-labelledby': 'osc-swap-error-2' }),
+              ),
+              h(
+                FieldDescription,
+                { key: 'd2' },
+                h('span', { role: 'img', 'aria-labelledby': 'osc-swap-error-2' }),
+              ),
+              h(
+                FieldError,
+                { key: 'e1' },
+                errors[0] ? h('span', { role: 'img', 'aria-labelledby': errors[0] }) : '',
+              ),
+              h(
+                FieldError,
+                { key: 'e2' },
+                errors[1] ? h('span', { role: 'img', 'aria-labelledby': errors[1] }) : '',
+              ),
+            ),
+          );
+        wrappedRetryView.rerender(buildOscProbe(['osc-swap-description', '']));
+        wrappedRetryView.rerender(buildOscProbe(['', 'osc-swap-description']));
+        assert.equal(
+          wrappedRetryView.getByLabelText('Osc swap').getAttribute('aria-describedby'),
+          'osc-swap-error osc-swap-error-2',
+        );
       } finally {
         Object.defineProperty(Object, 'hasOwn', { value: savedHasOwn, configurable: true });
       }
