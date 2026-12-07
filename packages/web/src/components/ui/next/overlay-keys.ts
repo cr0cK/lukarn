@@ -74,6 +74,7 @@ interface TooltipPortalMeta {
 const tooltipPortalMap = new Map<HTMLElement, TooltipPortalMeta>();
 const visibilitySubscribers = new Set<() => void>();
 const originalToastViewportZIndex = new WeakMap<HTMLElement, string>();
+const promotedThemeRestore = new WeakMap<HTMLElement, () => void>();
 let preEffectAriaObserver: MutationObserver | null = null;
 let modalFocusTrapListener: ((event: FocusEvent) => void) | null = null;
 let lastModalFocusTarget: HTMLElement | null = null;
@@ -98,7 +99,11 @@ function setToastViewportZIndex(viewport: HTMLElement, zIndex: string | null): v
 }
 
 function getParsedZIndex(el: HTMLElement): number | null {
-  const raw = el.style.zIndex || getComputedStyle(el).zIndex;
+  const computedRaw = getComputedStyle(el).zIndex;
+  const raw =
+    typeof computedRaw === 'string' && computedRaw.trim() !== ''
+      ? computedRaw.trim()
+      : el.style.zIndex;
   const parsed = Number.parseInt(raw, 10);
   return Number.isNaN(parsed) ? null : parsed;
 }
@@ -109,19 +114,21 @@ function readCssProp(
   prop: keyof CSSStyleDeclaration,
   cssName?: string,
 ): string {
-  const inlineVal = inline[prop];
-  if (typeof inlineVal === 'string' && inlineVal.trim() !== '') {
-    return inlineVal.trim();
-  }
   const computedVal = computed[prop];
   if (typeof computedVal === 'string' && computedVal.trim() !== '') {
     return computedVal.trim();
   }
   if (cssName) {
-    const inlineP = inline.getPropertyValue(cssName).trim();
-    if (inlineP !== '') return inlineP;
     const computedP = computed.getPropertyValue(cssName).trim();
     if (computedP !== '') return computedP;
+  }
+  const inlineVal = inline[prop];
+  if (typeof inlineVal === 'string' && inlineVal.trim() !== '') {
+    return inlineVal.trim();
+  }
+  if (cssName) {
+    const inlineP = inline.getPropertyValue(cssName).trim();
+    if (inlineP !== '') return inlineP;
   }
   return '';
 }
@@ -345,8 +352,98 @@ function wouldExposedCoverTargetContainer(
   return false;
 }
 
-function reparentHostPreservingFocus(host: HTMLElement, target: HTMLElement | null): void {
-  if (!target || !target.isConnected || host.parentElement === target) return;
+const PROMOTED_THEME_CLASSES = ['theme-dark', 'theme-light'] as const;
+
+function clearPromotedThemeScope(tipHost: HTMLElement): void {
+  const restore = promotedThemeRestore.get(tipHost);
+  if (restore) {
+    promotedThemeRestore.delete(tipHost);
+    restore();
+  }
+}
+
+function applyPromotedThemeScope(tipHost: HTMLElement, requestedTarget: HTMLElement): void {
+  clearPromotedThemeScope(tipHost);
+  let themeEl: HTMLElement | null = null;
+  const ancestors: HTMLElement[] = [];
+  for (
+    let el: HTMLElement | null = requestedTarget;
+    el && el !== document.body && el !== document.documentElement;
+    el = el.parentElement
+  ) {
+    if (
+      !themeEl &&
+      (PROMOTED_THEME_CLASSES.some((cls) => el!.classList.contains(cls)) ||
+        el.hasAttribute('data-theme'))
+    ) {
+      themeEl = el;
+    }
+    ancestors.push(el);
+  }
+  ancestors.reverse();
+
+  const addedClasses: string[] = [];
+  let prevDataTheme: string | null | undefined;
+  const savedCustomProps: Array<[string, string, string]> = [];
+
+  if (themeEl) {
+    for (const cls of PROMOTED_THEME_CLASSES) {
+      if (themeEl.classList.contains(cls) && !tipHost.classList.contains(cls)) {
+        tipHost.classList.add(cls);
+        addedClasses.push(cls);
+      }
+    }
+    if (themeEl.hasAttribute('data-theme')) {
+      prevDataTheme = tipHost.getAttribute('data-theme');
+      tipHost.setAttribute('data-theme', themeEl.getAttribute('data-theme')!);
+    }
+  }
+
+  for (const el of ancestors) {
+    for (let i = 0; i < el.style.length; i += 1) {
+      const prop = el.style[i];
+      if (!prop || !prop.startsWith('--')) continue;
+      savedCustomProps.push([
+        prop,
+        tipHost.style.getPropertyValue(prop),
+        tipHost.style.getPropertyPriority(prop),
+      ]);
+      tipHost.style.setProperty(
+        prop,
+        el.style.getPropertyValue(prop),
+        el.style.getPropertyPriority(prop),
+      );
+    }
+  }
+
+  if (addedClasses.length === 0 && prevDataTheme === undefined && savedCustomProps.length === 0) {
+    return;
+  }
+
+  promotedThemeRestore.set(tipHost, () => {
+    for (const cls of addedClasses) {
+      tipHost.classList.remove(cls);
+    }
+    if (prevDataTheme !== undefined) {
+      if (prevDataTheme === null) {
+        tipHost.removeAttribute('data-theme');
+      } else {
+        tipHost.setAttribute('data-theme', prevDataTheme);
+      }
+    }
+    for (let i = savedCustomProps.length - 1; i >= 0; i -= 1) {
+      const [prop, oldVal, oldPrio] = savedCustomProps[i]!;
+      if (oldVal === '') {
+        tipHost.style.removeProperty(prop);
+      } else {
+        tipHost.style.setProperty(prop, oldVal, oldPrio);
+      }
+    }
+  });
+}
+
+function reparentHostPreservingFocus(host: HTMLElement, target: HTMLElement | null): boolean {
+  if (!target || !target.isConnected || host.parentElement === target) return false;
   const activeEl = host.ownerDocument.activeElement;
   const preserveFocus =
     activeEl instanceof HTMLElement && host.contains(activeEl) ? activeEl : null;
@@ -354,6 +451,7 @@ function reparentHostPreservingFocus(host: HTMLElement, target: HTMLElement | nu
   if (preserveFocus && host.ownerDocument.activeElement !== preserveFocus) {
     preserveFocus.focus({ preventScroll: true });
   }
+  return true;
 }
 
 function collectCustomAncestors(
@@ -460,10 +558,8 @@ function syncOverlayStackZIndex(): void {
     exposed.length <= 1 &&
     foregroundTooltipEntries.length === 0
   ) {
-    for (const { host, requestedTarget } of foregroundTooltipEntries) {
-      reparentHostPreservingFocus(host, requestedTarget);
-    }
     for (const host of Array.from(managedPortalHosts)) {
+      clearPromotedThemeScope(host);
       applyPortalHostPresentation(host, null, false);
     }
     for (const viewport of document.querySelectorAll<HTMLElement>('[data-slot="toast-viewport"]')) {
@@ -474,7 +570,6 @@ function syncOverlayStackZIndex(): void {
 
   const customAncestorsToObserve = new Set<HTMLElement>();
   const exposedHosts: HTMLElement[] = [];
-  let maxExposedCeiling = 50;
   for (let i = 0; i < background.length; i += 1) {
     const portalHost =
       background[i]!.contentEl?.closest<HTMLElement>('[data-uis-portal-host]') ?? null;
@@ -486,94 +581,119 @@ function syncOverlayStackZIndex(): void {
     if (portalHost) {
       exposedHosts.push(portalHost);
       applyPortalHostPresentation(portalHost, String(50 + background.length + i), false);
-      maxExposedCeiling = Math.max(maxExposedCeiling, getHostCeiling(portalHost));
       collectCustomAncestors(portalHost, customAncestorsToObserve);
     }
   }
 
   const defaultContainer = getDefaultPortalContainer() ?? document.body;
-  const foregroundTooltipHosts: HTMLElement[] = [];
-  for (const { host: tipHost, requestedTarget } of foregroundTooltipEntries) {
-    collectCustomAncestors(requestedTarget, customAncestorsToObserve, true);
-    const shouldFallback =
-      Boolean(requestedTarget) &&
-      requestedTarget !== defaultContainer &&
-      requestedTarget!.isConnected &&
-      wouldExposedCoverTargetContainer(exposedHosts, requestedTarget!);
-    reparentHostPreservingFocus(
-      tipHost,
-      shouldFallback ? defaultContainer : (requestedTarget ?? defaultContainer),
-    );
-    applyPortalHostPresentation(tipHost, String(Math.max(51, maxExposedCeiling + 1)), false);
-    collectCustomAncestors(tipHost, customAncestorsToObserve);
-    foregroundTooltipHosts.push(tipHost);
-  }
-  const allForegroundHosts = [...exposedHosts, ...foregroundTooltipHosts];
-
   const exposedZOffset = Math.max(1, exposed.length);
-
-  let maxUnoccludedBgCeiling = 0;
-  let hasUnoccludedBg = false;
-  const bgLayerById = new Map<symbol, { zIndex: string; occluded: boolean }>();
-  for (let i = 0; i < background.length; i += 1) {
-    const entry = background[i]!;
-    const portalHost = entry.contentEl?.closest<HTMLElement>('[data-uis-portal-host]') ?? null;
-    const containsAnyForeground =
-      portalHost !== null && allForegroundHosts.some((fgHost) => portalHost.contains(fgHost));
-    const defaultBgZ = 50 + i;
-    const bgZ = String(defaultBgZ);
-    applyPortalHostPresentation(portalHost, bgZ, false);
-    const occluded =
-      !containsAnyForeground &&
-      portalHost !== null &&
-      allForegroundHosts.some((fgHost) => wouldBackgroundPaintOverForeground(portalHost, fgHost));
-    bgLayerById.set(entry.id, { zIndex: bgZ, occluded });
-    if (!occluded && !containsAnyForeground) {
-      hasUnoccludedBg = true;
-      maxUnoccludedBgCeiling = Math.max(
-        maxUnoccludedBgCeiling,
-        defaultBgZ,
-        getHostCeiling(portalHost),
-      );
-    } else if (occluded) {
-      applyPortalHostPresentation(portalHost, bgZ, true);
+  const foregroundTooltipHosts = foregroundTooltipEntries.map((entry) => entry.host);
+  const syncForegroundTooltipPlacement = (): boolean => {
+    let changed = false;
+    for (const { host: tipHost, requestedTarget } of foregroundTooltipEntries) {
+      collectCustomAncestors(requestedTarget, customAncestorsToObserve, true);
+      const shouldFallback =
+        Boolean(requestedTarget) &&
+        requestedTarget !== defaultContainer &&
+        requestedTarget!.isConnected &&
+        wouldExposedCoverTargetContainer(exposedHosts, requestedTarget!);
+      if (shouldFallback && requestedTarget) {
+        if (reparentHostPreservingFocus(tipHost, defaultContainer)) {
+          changed = true;
+        }
+        applyPromotedThemeScope(tipHost, requestedTarget);
+      } else {
+        if (reparentHostPreservingFocus(tipHost, requestedTarget ?? defaultContainer)) {
+          changed = true;
+        }
+        clearPromotedThemeScope(tipHost);
+      }
+      collectCustomAncestors(tipHost, customAncestorsToObserve);
     }
-    collectCustomAncestors(portalHost, customAncestorsToObserve);
-  }
+    return changed;
+  };
 
-  for (let i = 0; i < backgroundTooltipEntries.length; i += 1) {
-    const { host: tipHost, parentId } = backgroundTooltipEntries[i]!;
-    const parentBgLayer = parentId !== null ? bgLayerById.get(parentId) : undefined;
-    const tipZ = parentBgLayer?.zIndex ?? '50';
-    applyPortalHostPresentation(tipHost, tipZ, false);
-    const occluded =
-      Boolean(parentBgLayer?.occluded) ||
-      allForegroundHosts.some((fgHost) => wouldBackgroundPaintOverForeground(tipHost, fgHost));
-    if (!occluded) {
-      hasUnoccludedBg = true;
-      maxUnoccludedBgCeiling = Math.max(
-        maxUnoccludedBgCeiling,
-        Number.parseInt(tipZ, 10) || 50,
-        getHostCeiling(tipHost),
-      );
-    } else {
-      applyPortalHostPresentation(tipHost, tipZ, true);
+  syncForegroundTooltipPlacement();
+
+  let desiredBaseExposedZ = 50;
+  let maxFinalExposedZ = 50;
+  for (let pass = 0; pass < 2; pass += 1) {
+    const allForegroundHosts = [...exposedHosts, ...foregroundTooltipHosts];
+    for (const tipHost of foregroundTooltipHosts) {
+      applyPortalHostPresentation(tipHost, String(Math.max(51, maxFinalExposedZ + 1)), false);
     }
-    collectCustomAncestors(tipHost, customAncestorsToObserve);
-  }
 
-  const desiredBaseExposedZ = hasUnoccludedBg ? Math.max(50, maxUnoccludedBgCeiling + 1) : 50;
+    let maxUnoccludedBgCeiling = 0;
+    let hasUnoccludedBg = false;
+    const bgLayerById = new Map<symbol, { zIndex: string; occluded: boolean }>();
+    for (let i = 0; i < background.length; i += 1) {
+      const entry = background[i]!;
+      const portalHost = entry.contentEl?.closest<HTMLElement>('[data-uis-portal-host]') ?? null;
+      const containsAnyForeground =
+        portalHost !== null && allForegroundHosts.some((fgHost) => portalHost.contains(fgHost));
+      const defaultBgZ = 50 + i;
+      const bgZ = String(defaultBgZ);
+      applyPortalHostPresentation(portalHost, bgZ, false);
+      const occluded =
+        !containsAnyForeground &&
+        portalHost !== null &&
+        allForegroundHosts.some((fgHost) => wouldBackgroundPaintOverForeground(portalHost, fgHost));
+      bgLayerById.set(entry.id, { zIndex: bgZ, occluded });
+      if (!occluded && !containsAnyForeground) {
+        hasUnoccludedBg = true;
+        maxUnoccludedBgCeiling = Math.max(
+          maxUnoccludedBgCeiling,
+          defaultBgZ,
+          getHostCeiling(portalHost),
+        );
+      } else if (occluded) {
+        applyPortalHostPresentation(portalHost, bgZ, true);
+      }
+      collectCustomAncestors(portalHost, customAncestorsToObserve);
+    }
 
-  let maxFinalExposedZ = desiredBaseExposedZ + exposedZOffset - 1;
-  for (let i = 0; i < exposed.length; i += 1) {
-    const portalHost =
-      exposed[i]!.contentEl?.closest<HTMLElement>('[data-uis-portal-host]') ?? null;
-    const enclosedInBg =
-      portalHost !== null &&
-      background.some((b) => b.contentEl?.closest('[data-uis-portal-host]')?.contains(portalHost));
-    const exposedZ = enclosedInBg ? Math.max(51, desiredBaseExposedZ + i) : desiredBaseExposedZ + i;
-    applyPortalHostPresentation(portalHost, String(exposedZ), false);
-    maxFinalExposedZ = Math.max(maxFinalExposedZ, exposedZ, getHostCeiling(portalHost));
+    for (let i = 0; i < backgroundTooltipEntries.length; i += 1) {
+      const { host: tipHost, parentId } = backgroundTooltipEntries[i]!;
+      const parentBgLayer = parentId !== null ? bgLayerById.get(parentId) : undefined;
+      const tipZ = parentBgLayer?.zIndex ?? '50';
+      applyPortalHostPresentation(tipHost, tipZ, false);
+      const occluded =
+        Boolean(parentBgLayer?.occluded) ||
+        allForegroundHosts.some((fgHost) => wouldBackgroundPaintOverForeground(tipHost, fgHost));
+      if (!occluded) {
+        hasUnoccludedBg = true;
+        maxUnoccludedBgCeiling = Math.max(
+          maxUnoccludedBgCeiling,
+          Number.parseInt(tipZ, 10) || 50,
+          getHostCeiling(tipHost),
+        );
+      } else {
+        applyPortalHostPresentation(tipHost, tipZ, true);
+      }
+      collectCustomAncestors(tipHost, customAncestorsToObserve);
+    }
+
+    desiredBaseExposedZ = hasUnoccludedBg ? Math.max(50, maxUnoccludedBgCeiling + 1) : 50;
+    maxFinalExposedZ = desiredBaseExposedZ + exposedZOffset - 1;
+    for (let i = 0; i < exposed.length; i += 1) {
+      const portalHost =
+        exposed[i]!.contentEl?.closest<HTMLElement>('[data-uis-portal-host]') ?? null;
+      const enclosedInBg =
+        portalHost !== null &&
+        background.some((b) =>
+          b.contentEl?.closest('[data-uis-portal-host]')?.contains(portalHost),
+        );
+      const exposedZ = enclosedInBg
+        ? Math.max(51, desiredBaseExposedZ + i)
+        : desiredBaseExposedZ + i;
+      applyPortalHostPresentation(portalHost, String(exposedZ), false);
+      maxFinalExposedZ = Math.max(maxFinalExposedZ, exposedZ, getHostCeiling(portalHost));
+    }
+
+    const placementChanged = syncForegroundTooltipPlacement();
+    if (!placementChanged) {
+      break;
+    }
   }
 
   const topLayerZ = String(
@@ -612,6 +732,7 @@ export function unregisterTooltipPortalHost(portalHost: HTMLElement | null | und
   if (!portalHost) return;
   const meta = tooltipPortalMap.get(portalHost);
   tooltipPortalMap.delete(portalHost);
+  clearPromotedThemeScope(portalHost);
   if (meta?.requestedTarget && meta.requestedTarget.isConnected && portalHost.isConnected) {
     reparentHostPreservingFocus(portalHost, meta.requestedTarget);
   }

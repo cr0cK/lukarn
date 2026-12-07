@@ -4212,61 +4212,180 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     outerModal40.style.position = 'relative';
     outerModal40.style.zIndex = '40';
     const separateTip20 = document.createElement('div');
+    separateTip20.className = 'theme-dark';
     separateTip20.style.position = 'relative';
     separateTip20.style.zIndex = '20';
+    separateTip20.style.setProperty('--color-ring', '#22d3ee');
+    document.documentElement.classList.add('theme-light');
     document.body.append(outerModal40, separateTip20);
 
-    function Outer40TipHarness({ showModal }: { showModal: boolean }): ReactElement {
+    function Outer40TipHarness({ showCover }: { showCover: boolean }): ReactElement {
       return h(
         Providers,
         null,
-        showModal
+        showCover
           ? h(
-              Dialog,
+              Popover,
               { open: true },
-              h(
-                DialogContent,
-                { portalContainer: outerModal40 },
-                h(DialogTitle, null, 'Outer 40 Dialog'),
-                h(
-                  Tooltip,
-                  { open: true },
-                  h(TooltipTrigger, { asChild: true }, h(Button, null, 'TipTrigger40')),
-                  h(TooltipContent, { portalContainer: separateTip20 }, 'Tip Above Outer 40'),
-                ),
-              ),
+              h(PopoverTrigger, { asChild: true }, h(Button, null, 'CoverPopoverTrigger')),
+              h(PopoverContent, { portalContainer: outerModal40 }, 'Outer 40 Cover Popover'),
             )
-          : h(
-              Tooltip,
-              { open: true },
-              h(TooltipTrigger, { asChild: true }, h(Button, null, 'StandaloneTip')),
-              h(TooltipContent, { portalContainer: separateTip20 }, 'Standalone Restored Tip'),
-            ),
+          : null,
+        h(
+          Tooltip,
+          { open: true },
+          h(TooltipTrigger, { asChild: true }, h(Button, null, 'PersistentTipBtn')),
+          h(TooltipContent, { portalContainer: separateTip20 }, 'Persistent Dark Tip'),
+        ),
       );
     }
-    const outer40View = render(h(Outer40TipHarness, { showModal: true }));
-    const outer40TipHost = Array.from(
+    const outer40View = render(h(Outer40TipHarness, { showCover: true }));
+    const persistentTipEl = Array.from(
       document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
-    )
-      .find((el) => el.textContent?.includes('Tip Above Outer 40'))
-      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    ).find((el) => el.textContent?.includes('Persistent Dark Tip'));
+    const outer40TipHost = persistentTipEl?.closest<HTMLElement>('[data-uis-portal-host]');
     assert.ok(
-      outer40TipHost &&
+      persistentTipEl &&
+        outer40TipHost &&
         outer40TipHost.parentElement === document.body &&
-        Number(outer40TipHost.style.zIndex || '0') > 40,
-      'Tooltip B requested in z-20 must promote onto document.body above outer z-40 Dialog B scrim',
+        Number(outer40TipHost.style.zIndex || '0') > 40 &&
+        persistentTipEl.closest('.theme-dark') === outer40TipHost &&
+        outer40TipHost.style.getPropertyValue('--color-ring') === '#22d3ee',
+      'Promoted dark-island tooltip must stay visually isolated inside .theme-dark tokens above outer-40 overlay',
     );
-    outer40View.rerender(h(Outer40TipHarness, { showModal: false }));
+    outer40View.rerender(h(Outer40TipHarness, { showCover: false }));
     const restoredTipEl = Array.from(
       document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
-    ).find((el) => el.textContent?.includes('Standalone Restored Tip'));
+    ).find((el) => el.textContent?.includes('Persistent Dark Tip'));
     assert.ok(
-      restoredTipEl && separateTip20.contains(restoredTipEl),
-      'Tooltip portal restores to its requested container once covering Dialog B closes',
+      restoredTipEl === persistentTipEl &&
+        outer40TipHost.parentElement === separateTip20 &&
+        separateTip20.contains(restoredTipEl) &&
+        !outer40TipHost.classList.contains('theme-dark'),
+      'Same mounted tooltip host must restore back into its requested container and shed mirrored theme classes once covering overlay closes',
     );
     cleanup();
+    document.documentElement.classList.remove('theme-light');
     outerModal40.remove();
     separateTip20.remove();
+
+    // Final desiredBaseExposedZ (Dialog A z-110 -> Dialog B 111) still promotes Tooltip B from a z-60 container.
+    const midTipHost60 = document.createElement('div');
+    midTipHost60.style.position = 'relative';
+    midTipHost60.style.zIndex = '60';
+    document.body.appendChild(midTipHost60);
+    render(
+      h(
+        Providers,
+        null,
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            { style: { zIndex: 110 } },
+            h(DialogTitle, null, 'High Z 110 Covered A'),
+            h(Button, null, 'A110'),
+          ),
+        ),
+        h(
+          Dialog,
+          { open: true },
+          h(
+            DialogContent,
+            null,
+            h(DialogTitle, null, 'Raised Dialog B Over 110'),
+            h(
+              Tooltip,
+              { open: true },
+              h(TooltipTrigger, { asChild: true }, h(Button, null, 'Tip60Btn')),
+              h(TooltipContent, { portalContainer: midTipHost60 }, 'Tooltip Raised Above 111'),
+            ),
+          ),
+        ),
+      ),
+    );
+    const raisedBHost = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Raised Dialog B Over 110'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    const raisedTip60Host = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
+    )
+      .find((el) => el.textContent?.includes('Tooltip Raised Above 111'))
+      ?.closest<HTMLElement>('[data-uis-portal-host]');
+    assert.ok(
+      raisedBHost &&
+        raisedTip60Host &&
+        Number(raisedBHost.style.zIndex || '50') > 110 &&
+        raisedTip60Host.parentElement === document.body &&
+        Number(raisedTip60Host.style.zIndex || '0') > Number(raisedBHost.style.zIndex || '50'),
+      'Tooltip B in z-60 container must still promote above Dialog B when Dialog B rises to 111 over z-110 Dialog A',
+    );
+    cleanup();
+    midTipHost60.remove();
+
+    // Inline CSS variable z-index (`z-index: var(--level)`) resolves computed z-index BEFORE raw inline text.
+    const varHost = document.createElement('div');
+    varHost.style.position = 'relative';
+    varHost.style.setProperty('--level', '20');
+    varHost.style.zIndex = 'var(--level)';
+    document.body.appendChild(varHost);
+    const origGetComputedStyle = window.getComputedStyle.bind(window);
+    const origGlobalGetComputedStyle = globalThis.getComputedStyle;
+    const patchedGetComputedStyle = (elt: Element, pseudoElt?: string | null) => {
+      const res = origGetComputedStyle(elt, pseudoElt);
+      if (elt === varHost) {
+        res.zIndex = '20';
+      }
+      return res;
+    };
+    globalThis.getComputedStyle = patchedGetComputedStyle as typeof getComputedStyle;
+    window.getComputedStyle = patchedGetComputedStyle as typeof getComputedStyle;
+    try {
+      render(
+        h(
+          Providers,
+          null,
+          h(
+            Dialog,
+            { open: true },
+            h(
+              DialogContent,
+              null,
+              h(DialogTitle, null, 'Body Before VarZ'),
+              h(Button, null, 'Avar'),
+            ),
+          ),
+          h(
+            Dialog,
+            { open: true },
+            h(
+              DialogContent,
+              { portalContainer: varHost },
+              h(DialogTitle, null, 'VarZ Modal B'),
+              h(Button, null, 'Bvar'),
+            ),
+          ),
+        ),
+      );
+      const bodyBeforeVarZHost = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+      )
+        .find((el) => el.textContent?.includes('Body Before VarZ'))
+        ?.closest<HTMLElement>('[data-uis-portal-host]');
+      assert.equal(
+        bodyBeforeVarZHost?.style.visibility,
+        'hidden',
+        'Resolved computed z-index from CSS var(--level) on B wrapper must hide body-portaled A',
+      );
+      cleanup();
+    } finally {
+      window.getComputedStyle = origGetComputedStyle;
+      globalThis.getComputedStyle = origGlobalGetComputedStyle;
+      varHost.remove();
+    }
 
     // Plain container control stays visible; transform / individual translate / stylesheet flex z-20
     // stacking contexts hide body-portaled A; static non-flex z-20 does not create a stacking context.
