@@ -163,6 +163,7 @@ describe('stylesheet lowering', () => {
       '@supports not ((color:color-mix(in lab,red,red)) and (display:grid)){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@container style(--brand:red){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '.demo{--swatch:éurl(color-mix(in srgb,var(--brand),blue))}',
+      '.demo{--swatch:x\\@url(color-mix(in srgb,var(--brand),blue))}',
       '@supports (--custom:color-mix(in lab,red,red)){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@supports (color:color-mix(in srgb,var(--tone),blue)){.a{color:color-mix(in srgb,var(--red),blue)}}',
       '@supports (color:color-mix(in srgb,v\\61r(--tone),blue)){.a{color:color-mix(in srgb,var(--red),blue)}}',

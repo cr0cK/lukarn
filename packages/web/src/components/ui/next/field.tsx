@@ -373,7 +373,26 @@ function isSelfInvisible(el: Element): boolean {
   return false;
 }
 
-function hasVisibleDomContent(root: Node, parentInvisible = false): boolean {
+function hasResolvedAccessibleLabel(el: Element, visited: Set<Element>): boolean {
+  if (el.getAttribute('aria-label')?.trim()) return true;
+  const labelledBy = el.getAttribute('aria-labelledby')?.trim();
+  if (!labelledBy || !el.ownerDocument) return false;
+  for (const token of labelledBy.split(/\s+/)) {
+    if (!token) continue;
+    const target = el.ownerDocument.getElementById(token);
+    if (!target || visited.has(target) || isSubtreeCollapsed(target)) continue;
+    visited.add(target);
+    if ((target.textContent?.trim().length ?? 0) > 0 && !isSelfInvisible(target)) return true;
+    if (hasVisibleDomContent(target, false, visited)) return true;
+  }
+  return false;
+}
+
+function hasVisibleDomContent(
+  root: Node,
+  parentInvisible = false,
+  visited: Set<Element> = new Set(),
+): boolean {
   const selfEl = root.nodeType === 1 ? (root as Element) : null;
   const currentInvisible = selfEl ? isSelfInvisible(selfEl) : parentInvisible;
   for (let child = root.firstChild; child; child = child.nextSibling) {
@@ -385,15 +404,13 @@ function hasVisibleDomContent(root: Node, parentInvisible = false): boolean {
       const childInvisible = isSelfInvisible(el);
       if (
         !childInvisible &&
-        (Boolean(
-          el.getAttribute('aria-label')?.trim() || el.getAttribute('aria-labelledby')?.trim(),
-        ) ||
+        (hasResolvedAccessibleLabel(el, visited) ||
           (el.localName === 'svg' && Boolean(el.querySelector('title')?.textContent?.trim())) ||
           (el.localName === 'img' && Boolean(el.getAttribute('alt')?.trim())))
       ) {
         return true;
       }
-      if (hasVisibleDomContent(el, childInvisible)) return true;
+      if (hasVisibleDomContent(el, childInvisible, visited)) return true;
     }
   }
   return false;
@@ -709,14 +726,16 @@ function normalizeRenderableNode(
   }
   if (typeof value !== 'string' && isIterableNode(value)) {
     const iterator = value[Symbol.iterator]();
-    let isSinglePassIterator = (iterator as unknown) === value;
-    if (!isSinglePassIterator && !(value instanceof Set || value instanceof Map)) {
-      const secondIterator = value[Symbol.iterator]();
-      isSinglePassIterator =
-        (secondIterator as unknown) === iterator ||
-        (Object.prototype.hasOwnProperty.call(iterator, 'next') &&
-          secondIterator.next === iterator.next);
-    }
+    const iteratorFn = (iterator as unknown as { [Symbol.iterator]?: () => unknown })?.[
+      Symbol.iterator
+    ];
+    // Preserve 1-call `[Symbol.iterator]()` semantics (never re-acquiring cursors) while
+    // tracking self-iterators and non-Set/Map wrapped ES iterators (`Generator`, `arr.values()`).
+    const isSinglePassIterator =
+      (iterator as unknown) === value ||
+      (!(value instanceof Set || value instanceof Map) &&
+        typeof iteratorFn === 'function' &&
+        iteratorFn.call(iterator) === iterator);
     if (isSinglePassIterator) seenIterables?.add(value);
     const items: ReactNode[] = [];
     for (;;) {

@@ -262,6 +262,32 @@ function readCssIdentChar(css: string, i: number): { ch: string; next: number } 
   return { ch: css[j]!.toLowerCase(), next: j + 1 };
 }
 
+function hasOddBackslashesBefore(css: string, pos: number): boolean {
+  let count = 0;
+  for (let i = pos - 1; i >= 0 && css[i] === '\\'; i--) count++;
+  return count % 2 === 1;
+}
+
+function isPrecededByCssIdentChar(css: string, start: number): boolean {
+  if (start <= 0) return false;
+  const prev = css[start - 1]!;
+  if (/[a-zA-Z0-9_-]/.test(prev) || prev.charCodeAt(0) >= 0x80) return true;
+  if (prev !== '\n' && prev !== '\r' && prev !== '\f' && hasOddBackslashesBefore(css, start - 1)) {
+    return true;
+  }
+  if (prev === ' ' || prev === '\t' || prev === '\n' || prev === '\r' || prev === '\f') {
+    let k = start - 1;
+    if (prev === '\n' && k > 0 && css[k - 1] === '\r') k--;
+    let hexCount = 0;
+    while (k > 0 && hexCount < 6 && /[0-9a-fA-F]/.test(css[k - 1]!)) {
+      k--;
+      hexCount++;
+    }
+    if (hexCount > 0 && hasOddBackslashesBefore(css, k)) return true;
+  }
+  return false;
+}
+
 /**
  * If `start` begins an unquoted CSS `url(...)` token (including escaped keywords
  * such as `u\72l(...)`), returns the index of its closing `)` (or `css.length` if
@@ -269,10 +295,7 @@ function readCssIdentChar(css: string, i: number): { ch: string; next: number } 
  * `finDeChaine` handle the string.
  */
 function endOfUnquotedUrl(css: string, start: number): number | null {
-  if (start > 0) {
-    const prev = css[start - 1]!;
-    if (/[a-zA-Z0-9_-]/.test(prev) || prev.charCodeAt(0) >= 0x80) return null;
-  }
+  if (isPrecededByCssIdentChar(css, start)) return null;
   let i = start;
   for (const target of ['u', 'r', 'l']) {
     const step = readCssIdentChar(css, i);

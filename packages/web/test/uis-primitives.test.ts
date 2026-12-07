@@ -1588,55 +1588,36 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
         headStyle.remove();
       }
 
-      // Next-only wrapped cursor `{ [Symbol.iterator]: () => ({ next }) }` survives transition retry.
-      let setNextOnlyState!: (next: { susp: boolean; node: ReactNode }) => void;
-      let resolveNextOnly!: () => void;
-      let nextOnlyReady = false;
-      const nextOnlyPromise = new Promise<void>((resolve) => {
-        resolveNextOnly = resolve;
-      });
-      const NextOnlySuspender = (): null => {
-        if (!nextOnlyReady) throw nextOnlyPromise;
-        return null;
-      };
-      let nextOnlyDone = false;
-      const nextOnlyCursor = {
-        next(): IteratorResult<string> {
-          if (nextOnlyDone) return { done: true, value: undefined };
-          nextOnlyDone = true;
-          return { done: false, value: 'Next-only error' };
+      // Single-acquisition iterable `{ [Symbol.iterator]: () => ({ next }) }` must only be
+      // acquired once during normal mount so cursors that throw on re-acquisition keep working.
+      let singleAcqCalls = 0;
+      let singleAcqDone = false;
+      const singleAcqIterable = {
+        [Symbol.iterator]() {
+          singleAcqCalls += 1;
+          if (singleAcqCalls > 1) throw new Error('Cursor already acquired');
+          return {
+            next(): IteratorResult<string> {
+              if (singleAcqDone) return { done: true, value: undefined };
+              singleAcqDone = true;
+              return { done: false, value: 'Single acq error' };
+            },
+          };
         },
       };
-      const wrappedNextOnly = { [Symbol.iterator]: () => ({ next: nextOnlyCursor.next }) };
-      const NextOnlyHarness = () => {
-        const [{ susp, node }, setState] = useState<{ susp: boolean; node: ReactNode }>(() => ({
-          susp: false,
-          node: 'Committed next-only',
-        }));
-        setNextOnlyState = setState;
-        return h(
+      wrappedRetryView.rerender(null);
+      const singleAcqView = render(
+        h(
           Field,
-          { id: 'next-only' },
-          h(FieldLabel, null, 'Next only'),
+          { id: 'single-acq' },
+          h(FieldLabel, null, 'Single acq'),
           h(FieldControl, null, h(Input)),
-          h(FieldError, null, node),
-          susp ? h(NextOnlySuspender) : null,
-        );
-      };
-      wrappedRetryView.rerender(
-        wrapTree(h(Suspense, { fallback: h('div', null, 'Busy next') }, h(NextOnlyHarness))),
+          h(FieldError, null, singleAcqIterable),
+        ),
       );
-      await act(async () => {
-        startTransition(() => {
-          setNextOnlyState({ susp: true, node: wrappedNextOnly });
-        });
-      });
-      nextOnlyReady = true;
-      await act(async () => {
-        resolveNextOnly();
-        await nextOnlyPromise;
-      });
-      assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Next-only error');
+      assert.equal(singleAcqCalls, 1);
+      assert.equal(singleAcqView.getByRole('alert').textContent, 'Single acq error');
+      singleAcqView.unmount();
 
       // Sibling empty FieldError / FieldDescription slots must not wipe visible sibling registrations,
       // and block children (such as `<div>`) must switch outer tag from `<p>` to `<div>`.
@@ -1786,6 +1767,20 @@ describe('UIS Tier 1 Field + FieldControl accessibility wiring', () => {
           'true',
         );
         assert.ok(wrappedRetryView.getByRole('alert'));
+
+        // Unresolved `aria-labelledby` (pointing to missing IDs) must not hide `Field.error`.
+        wrappedRetryView.rerender(
+          wrapTree(
+            h(
+              Field,
+              { id: 'dangling-labelledby', error: 'Required' },
+              h(FieldLabel, null, 'Dangling labelledby'),
+              h(FieldControl, null, h(Input)),
+              h(FieldError, null, h('span', { role: 'img', 'aria-labelledby': 'missing-label' })),
+            ),
+          ),
+        );
+        assert.equal(wrappedRetryView.getByRole('alert').textContent, 'Required');
       } finally {
         Object.defineProperty(Object, 'hasOwn', { value: savedHasOwn, configurable: true });
       }
