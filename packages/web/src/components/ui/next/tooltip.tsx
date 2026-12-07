@@ -11,7 +11,6 @@ import {
 import { cn } from '@/lib/cn';
 import {
   dispatchEscapeToTopOverlay,
-  getDefaultPortalContainer,
   registerTooltipPortalHost,
   stopOverlayKeyPropagation,
   unregisterTooltipPortalHost,
@@ -88,15 +87,11 @@ export const TooltipContent = forwardRef<
 
   useLayoutEffect(() => {
     if (!contentEl || !portalHost) return;
-    registerTooltipPortalHost(
-      portalHost,
-      parentOverlayId,
-      portalContainer ?? getDefaultPortalContainer() ?? null,
-    );
+    registerTooltipPortalHost(portalHost, parentOverlayId);
     return () => {
       unregisterTooltipPortalHost(portalHost);
     };
-  }, [contentEl, portalHost, parentOverlayId, portalContainer]);
+  }, [contentEl, portalHost, parentOverlayId]);
 
   return (
     <>
