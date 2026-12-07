@@ -41,6 +41,7 @@ import {
   SelectTrigger,
   SelectValue,
   Tabs,
+  TabsContent,
   TabsList,
   TabsTrigger,
   toast,
@@ -889,17 +890,17 @@ function ShareForm({
       onSubmit={submit}
       className="grid gap-4 border-b border-ink-850 bg-ink-900/40 px-4 py-4 sm:grid-cols-2"
     >
-      <div className="sm:col-span-2">
-        <Tabs value={mode} onValueChange={(next) => setMode(next as ShareMode)}>
-          <TabsList>
-            <TabsTrigger value="album">{t('shares.modeWholeAlbum')}</TabsTrigger>
-            <TabsTrigger value="selection">{t('shares.modePhotoSelection')}</TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </div>
+      <Tabs
+        value={mode}
+        onValueChange={(next) => setMode(next as ShareMode)}
+        className="sm:col-span-2"
+      >
+        <TabsList>
+          <TabsTrigger value="album">{t('shares.modeWholeAlbum')}</TabsTrigger>
+          <TabsTrigger value="selection">{t('shares.modePhotoSelection')}</TabsTrigger>
+        </TabsList>
 
-      {mode === 'album' ? (
-        <>
+        <TabsContent value="album" className="mt-4 grid gap-4 sm:grid-cols-2">
           <SettingSelectField
             id="share-album"
             label={t('shares.album')}
@@ -916,9 +917,9 @@ function ShareForm({
             hint={t('shares.mediaHint')}
             disabled={create.isPending}
           />
-        </>
-      ) : (
-        <div className="space-y-3 sm:col-span-2">
+        </TabsContent>
+
+        <TabsContent value="selection" className="mt-4 space-y-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div className="flex flex-wrap items-end gap-2">
               <Field className="w-full min-w-0 sm:w-64">
@@ -1048,8 +1049,8 @@ function ShareForm({
               </div>
             )}
           </div>
-        </div>
-      )}
+        </TabsContent>
+      </Tabs>
 
       <SettingTextField
         id="share-label"

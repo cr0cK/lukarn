@@ -135,6 +135,8 @@ export default function AlbumPage(): ReactElement {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showShare, setShowShare] = useState(false);
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
+  const actionsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const skipMenuReturnFocusRef = useRef(false);
   const [isSelecting, setIsSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [shareSelectionItems, setShareSelectionItems] = useState<CreateShareItemInput[] | null>(
@@ -409,6 +411,7 @@ export default function AlbumPage(): ReactElement {
             <DropdownMenu open={albumMenuOpen} onOpenChange={setAlbumMenuOpen}>
               <DropdownMenuTrigger asChild>
                 <IconButton
+                  ref={actionsTriggerRef}
                   surface="ghost"
                   label={t('album.actions')}
                   hideTooltip={albumMenuOpen}
@@ -417,7 +420,15 @@ export default function AlbumPage(): ReactElement {
                   <MoreVertical className="size-5" aria-hidden="true" />
                 </IconButton>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              <DropdownMenuContent
+                align="end"
+                onCloseAutoFocus={(event) => {
+                  if (skipMenuReturnFocusRef.current) {
+                    event.preventDefault();
+                    skipMenuReturnFocusRef.current = false;
+                  }
+                }}
+              >
                 <DropdownMenuItem
                   onSelect={() => {
                     if (isSelecting) cancelSelection();
@@ -427,7 +438,12 @@ export default function AlbumPage(): ReactElement {
                   <CheckSquare className="size-4" aria-hidden="true" />
                   <span>{isSelecting ? t('album.cancelSelection') : t('album.selectPhotos')}</span>
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setEditingDescription(true)}>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    skipMenuReturnFocusRef.current = true;
+                    setEditingDescription(true);
+                  }}
+                >
                   <Pencil className="size-4" aria-hidden="true" />
                   <span>{t('album.editDescription')}</span>
                 </DropdownMenuItem>
@@ -439,7 +455,15 @@ export default function AlbumPage(): ReactElement {
                     <span>{t('album.resetCover')}</span>
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuItem onSelect={() => setShowShare(true)}>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    skipMenuReturnFocusRef.current = true;
+                    // Move focus onto the persistent trigger before mounting ShareModal so
+                    // closing the dialog returns focus to the button rather than an unmounted item.
+                    actionsTriggerRef.current?.focus();
+                    setShowShare(true);
+                  }}
+                >
                   <Share2 className="size-4" aria-hidden="true" />
                   <span>{t('shares.shareAlbum')}</span>
                 </DropdownMenuItem>

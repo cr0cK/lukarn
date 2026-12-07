@@ -3,7 +3,7 @@ import {
   type AdminShareLink,
   type CreateShareItemInput,
 } from '@lukarn/shared';
-import { type FormEvent, type ReactElement, useEffect, useState } from 'react';
+import { type FormEvent, type ReactElement, useEffect, useRef, useState } from 'react';
 import { errorText } from '../api/client';
 import { useAddShareItems, useAdminAlbums, useAdminShares, useCreateShare } from '../api/hooks';
 import { useT } from '../lib/i18n';
@@ -23,6 +23,7 @@ import {
   SelectTrigger,
   SelectValue,
   Tabs,
+  TabsContent,
   TabsList,
   TabsTrigger,
 } from './ui';
@@ -74,9 +75,13 @@ export function ShareModal({
   const [created, setCreated] = useState<AdminShareLink | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isOpenRef = useRef(isOpen);
+  const submitEpochRef = useRef(0);
+  isOpenRef.current = isOpen;
 
   useEffect(() => {
     if (!isOpen) {
+      submitEpochRef.current += 1;
       setMode(initialMode);
       setLabel('');
       setExpiry('30d');
@@ -146,13 +151,16 @@ export function ShareModal({
           : albumId
             ? { albumIds: [albumId] }
             : {};
+      const requestEpoch = submitEpochRef.current;
       addItems.mutate(
         { token: shareToken, body },
         {
           onSuccess: () => {
+            if (!isOpenRef.current || requestEpoch !== submitEpochRef.current) return;
             onClose();
           },
           onError: (err) => {
+            if (!isOpenRef.current || requestEpoch !== submitEpochRef.current) return;
             setError(errorText(err, t('shares.updateFailed')));
           },
         },
@@ -178,18 +186,25 @@ export function ShareModal({
           requireIdentity,
         };
 
+    const requestEpoch = submitEpochRef.current;
     create.mutate(body, {
       onSuccess: (link) => {
+        if (!isOpenRef.current || requestEpoch !== submitEpochRef.current) return;
         setCreated(link);
         void copyUrl(link.token);
       },
       onError: (err) => {
+        if (!isOpenRef.current || requestEpoch !== submitEpochRef.current) return;
         setError(errorText(err, t('shares.createFailed')));
       },
     });
   };
 
   const isPending = create.isPending || addItems.isPending;
+  const handleClose = (): void => {
+    if (isPending) return;
+    onClose();
+  };
   const shareUrl = created ? `${window.location.origin}/s/${created.token}` : '';
   const resolvedTargetToken = targetShareToken || activeShares[0]?.token || '';
   const resolvedAlbumSelectId = selectedAlbumId || adminAlbums[0]?.id || '';
@@ -197,7 +212,7 @@ export function ShareModal({
   return (
     <ResponsiveDialog
       open={isOpen}
-      onClose={onClose}
+      onClose={handleClose}
       title={modalTitle}
       description={targetName ?? undefined}
       maxWidthClass="md:max-w-md"
@@ -235,138 +250,154 @@ export function ShareModal({
             </Field>
 
             <div className="flex justify-end pt-2">
-              <Button type="button" variant="outline" onClick={onClose}>
+              <Button type="button" variant="outline" onClick={handleClose}>
                 {t('common.cancel')}
               </Button>
             </div>
           </div>
         ) : (
           <form onSubmit={submit} className="space-y-4">
-            {hasContextTarget && activeShares.length > 0 && (
-              <Tabs value={mode} onValueChange={(next) => setMode(next as 'new' | 'existing')}>
-                <TabsList className="grid w-full grid-cols-2">
-                  <TabsTrigger value="new">{t('shares.modeCreateNew')}</TabsTrigger>
-                  <TabsTrigger value="existing">{t('shares.modeAddToExisting')}</TabsTrigger>
-                </TabsList>
-              </Tabs>
-            )}
-
-            {mode === 'existing' && hasContextTarget ? (
-              <Field>
-                <FieldLabel htmlFor="share-modal-target">{t('shares.targetShare')}</FieldLabel>
-                <Select
-                  value={resolvedTargetToken}
-                  onValueChange={setTargetShareToken}
-                  disabled={isPending}
-                >
-                  <FieldControl>
-                    <SelectTrigger id="share-modal-target">
-                      <SelectValue />
-                    </SelectTrigger>
-                  </FieldControl>
-                  <SelectContent>
-                    {activeShares.map((s) => (
-                      <SelectItem key={s.token} value={s.token}>
-                        {s.label || s.albumTitle || t('shares.selectionDefaultTitle')}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-            ) : (
-              <>
-                <p className="text-xs text-ink-400">{t('shares.shareDialogIntro')}</p>
-
-                {!hasContextTarget && adminAlbums.length > 0 && (
-                  <Field>
-                    <FieldLabel htmlFor="share-modal-album">{t('shares.album')}</FieldLabel>
-                    <Select
-                      value={resolvedAlbumSelectId}
-                      onValueChange={setSelectedAlbumId}
-                      disabled={isPending}
-                    >
-                      <FieldControl>
-                        <SelectTrigger id="share-modal-album">
-                          <SelectValue />
-                        </SelectTrigger>
-                      </FieldControl>
-                      <SelectContent>
-                        {adminAlbums.map((a) => (
-                          <SelectItem key={a.id} value={a.id}>
-                            {a.title}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                )}
-
+            {(() => {
+              const existingPanel = (
                 <Field>
-                  <FieldLabel htmlFor="share-modal-label">{t('shares.label')}</FieldLabel>
-                  <FieldControl>
-                    <Input
-                      id="share-modal-label"
-                      type="text"
-                      value={label}
-                      onChange={(e) => setLabel(e.target.value.slice(0, SHARE_LABEL_MAX_LENGTH))}
-                      placeholder={t('shares.labelHint')}
-                      disabled={isPending}
-                    />
-                  </FieldControl>
+                  <FieldLabel htmlFor="share-modal-target">{t('shares.targetShare')}</FieldLabel>
+                  <Select
+                    value={resolvedTargetToken}
+                    onValueChange={setTargetShareToken}
+                    disabled={isPending}
+                  >
+                    <FieldControl>
+                      <SelectTrigger id="share-modal-target">
+                        <SelectValue />
+                      </SelectTrigger>
+                    </FieldControl>
+                    <SelectContent>
+                      {activeShares.map((s) => (
+                        <SelectItem key={s.token} value={s.token}>
+                          {s.label || s.albumTitle || t('shares.selectionDefaultTitle')}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </Field>
+              );
 
-                <Field>
-                  <FieldLabel>{t('shares.expiresAt')}</FieldLabel>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(
-                      [
-                        ['7d', 'shares.expiry7Days'],
-                        ['30d', 'shares.expiry30Days'],
-                        ['never', 'shares.expiryNever'],
-                      ] as const
-                    ).map(([key, labelKey]) => (
-                      <Button
-                        key={key}
-                        type="button"
-                        variant={expiry === key ? 'secondary' : 'outline'}
-                        onClick={() => setExpiry(key)}
+              const newPanel = (
+                <>
+                  <p className="text-xs text-ink-400">{t('shares.shareDialogIntro')}</p>
+
+                  {!hasContextTarget && adminAlbums.length > 0 && (
+                    <Field>
+                      <FieldLabel htmlFor="share-modal-album">{t('shares.album')}</FieldLabel>
+                      <Select
+                        value={resolvedAlbumSelectId}
+                        onValueChange={setSelectedAlbumId}
                         disabled={isPending}
-                        aria-pressed={expiry === key}
-                        className={
-                          expiry === key ? 'border-primary bg-primary-soft text-primary' : undefined
-                        }
                       >
-                        {t(labelKey)}
-                      </Button>
-                    ))}
-                  </div>
-                </Field>
+                        <FieldControl>
+                          <SelectTrigger id="share-modal-album">
+                            <SelectValue />
+                          </SelectTrigger>
+                        </FieldControl>
+                        <SelectContent>
+                          {adminAlbums.map((a) => (
+                            <SelectItem key={a.id} value={a.id}>
+                              {a.title}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                  )}
 
-                <div className="divide-y divide-ink-800 rounded-xl border border-ink-800 bg-surface-elevated px-4 py-1">
-                  <div className="py-2">
-                    <LabeledSwitch
-                      checked={allowComments}
-                      onChange={setAllowComments}
-                      label={t('shares.allowComments')}
-                      hint={t('shares.allowCommentsHint')}
-                      disabled={isPending}
-                    />
+                  <Field>
+                    <FieldLabel htmlFor="share-modal-label">{t('shares.label')}</FieldLabel>
+                    <FieldControl>
+                      <Input
+                        id="share-modal-label"
+                        type="text"
+                        value={label}
+                        onChange={(e) => setLabel(e.target.value.slice(0, SHARE_LABEL_MAX_LENGTH))}
+                        placeholder={t('shares.labelHint')}
+                        disabled={isPending}
+                      />
+                    </FieldControl>
+                  </Field>
+
+                  <Field>
+                    <FieldLabel>{t('shares.expiresAt')}</FieldLabel>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          ['7d', 'shares.expiry7Days'],
+                          ['30d', 'shares.expiry30Days'],
+                          ['never', 'shares.expiryNever'],
+                        ] as const
+                      ).map(([key, labelKey]) => (
+                        <Button
+                          key={key}
+                          type="button"
+                          variant={expiry === key ? 'secondary' : 'outline'}
+                          onClick={() => setExpiry(key)}
+                          disabled={isPending}
+                          aria-pressed={expiry === key}
+                          className={
+                            expiry === key
+                              ? 'border-primary bg-primary-soft text-primary'
+                              : undefined
+                          }
+                        >
+                          {t(labelKey)}
+                        </Button>
+                      ))}
+                    </div>
+                  </Field>
+
+                  <div className="divide-y divide-ink-800 rounded-xl border border-ink-800 bg-surface-elevated px-4 py-1">
+                    <div className="py-2">
+                      <LabeledSwitch
+                        checked={allowComments}
+                        onChange={setAllowComments}
+                        label={t('shares.allowComments')}
+                        hint={t('shares.allowCommentsHint')}
+                        disabled={isPending}
+                      />
+                    </div>
+                    <div className="py-2">
+                      <LabeledSwitch
+                        checked={requireIdentity}
+                        onChange={setRequireIdentity}
+                        label={t('shares.requireIdentity')}
+                        hint={t('shares.requireIdentityHint')}
+                        disabled={isPending}
+                      />
+                    </div>
                   </div>
-                  <div className="py-2">
-                    <LabeledSwitch
-                      checked={requireIdentity}
-                      onChange={setRequireIdentity}
-                      label={t('shares.requireIdentity')}
-                      hint={t('shares.requireIdentityHint')}
-                      disabled={isPending}
-                    />
-                  </div>
-                </div>
-              </>
-            )}
+                </>
+              );
+
+              if (hasContextTarget && activeShares.length > 0) {
+                return (
+                  <Tabs value={mode} onValueChange={(next) => setMode(next as 'new' | 'existing')}>
+                    <TabsList className="grid w-full grid-cols-2">
+                      <TabsTrigger value="new">{t('shares.modeCreateNew')}</TabsTrigger>
+                      <TabsTrigger value="existing">{t('shares.modeAddToExisting')}</TabsTrigger>
+                    </TabsList>
+                    <TabsContent value="new" className="mt-4 space-y-4">
+                      {newPanel}
+                    </TabsContent>
+                    <TabsContent value="existing" className="mt-4 space-y-4">
+                      {existingPanel}
+                    </TabsContent>
+                  </Tabs>
+                );
+              }
+
+              return newPanel;
+            })()}
 
             <div className="flex justify-end gap-3 pt-3">
-              <Button type="button" variant="outline" onClick={onClose} disabled={isPending}>
+              <Button type="button" variant="outline" onClick={handleClose} disabled={isPending}>
                 {t('common.cancel')}
               </Button>
               <Button type="submit" disabled={isPending}>

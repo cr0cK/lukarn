@@ -4,9 +4,24 @@ import { errorText } from '../../api/client';
 import { useInviteMember } from '../../api/hooks';
 import { validateEmail } from '../../lib/adminForm';
 import { localeOptions, useT } from '../../lib/i18n';
-import { SettingSelectField, SettingTextField } from '../FormControls';
 import { FormError } from '../FormError';
-import { Button, Checkbox, ResponsiveDialog, toast } from '../ui';
+import {
+  Button,
+  Checkbox,
+  Field,
+  FieldControl,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+  Input,
+  ResponsiveDialog,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  toast,
+} from '../ui';
 import { InviteLinkModal } from './InviteLinkModal';
 
 interface InviteMemberModalProps {
@@ -92,36 +107,59 @@ export function InviteMemberModal({ albums, onClose }: InviteMemberModalProps): 
         )}
 
         <form onSubmit={submit} className="space-y-4">
-          <SettingTextField
-            id="member-email"
-            label={t('adminUsers.memberEmail')}
-            type="email"
-            value={email}
-            onChange={setEmail}
-            autoFocus
-            disabled={invite.isPending}
-            placeholder={t('adminUsers.memberEmailPlaceholder')}
-            error={touched ? emailError : null}
-          />
+          <Field error={touched ? emailError : null}>
+            <FieldLabel htmlFor="member-email">{t('adminUsers.memberEmail')}</FieldLabel>
+            <FieldControl>
+              <Input
+                id="member-email"
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                autoFocus
+                disabled={invite.isPending}
+                placeholder={t('adminUsers.memberEmailPlaceholder')}
+              />
+            </FieldControl>
+            <FieldError />
+          </Field>
 
-          <SettingTextField
-            id="member-display-name"
-            label={t('adminUsers.memberDisplayName')}
-            value={displayName}
-            onChange={setDisplayName}
-            disabled={invite.isPending}
-            placeholder={t('adminUsers.memberDisplayNamePlaceholder')}
-          />
+          <Field>
+            <FieldLabel htmlFor="member-display-name">
+              {t('adminUsers.memberDisplayName')}
+            </FieldLabel>
+            <FieldControl>
+              <Input
+                id="member-display-name"
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+                disabled={invite.isPending}
+                placeholder={t('adminUsers.memberDisplayNamePlaceholder')}
+              />
+            </FieldControl>
+          </Field>
 
-          <SettingSelectField
-            id="member-locale"
-            label={t('userForm.locale')}
-            value={locale}
-            options={localeOptions()}
-            onChange={(value) => isLocale(value) && setLocale(value)}
-            disabled={invite.isPending}
-            hint={t('userForm.localeHint')}
-          />
+          <Field>
+            <FieldLabel htmlFor="member-locale">{t('userForm.locale')}</FieldLabel>
+            <Select
+              value={locale}
+              onValueChange={(value) => isLocale(value) && setLocale(value)}
+              disabled={invite.isPending}
+            >
+              <FieldControl>
+                <SelectTrigger id="member-locale">
+                  <SelectValue />
+                </SelectTrigger>
+              </FieldControl>
+              <SelectContent>
+                {localeOptions().map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FieldDescription>{t('userForm.localeHint')}</FieldDescription>
+          </Field>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">

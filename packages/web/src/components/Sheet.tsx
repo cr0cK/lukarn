@@ -282,7 +282,7 @@ export function Sheet({
         // press closes only the topmost layer (`menu -> sheet -> viewer`).
         if (
           document.querySelector(
-            '[data-radix-popper-content-wrapper], [role="menu"][data-state="open"], [role="listbox"][data-state="open"], [data-slot="dialog-content"][data-state="open"], [data-slot="alert-dialog-content"][data-state="open"], [data-slot="responsive-dialog"][data-state="open"], [data-slot="sheet-content"][data-state="open"]',
+            '[role="menu"][data-state="open"], [role="listbox"][data-state="open"], [data-slot="popover-content"][data-state="open"], [data-slot="dialog-content"][data-state="open"], [data-slot="alert-dialog-content"][data-state="open"], [data-slot="responsive-dialog"][data-state="open"], [data-slot="sheet-content"][data-state="open"]',
           )
         ) {
           return;

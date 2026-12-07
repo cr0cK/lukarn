@@ -5474,4 +5474,55 @@ describe('UIS-P3 Sheet.tsx Escape precedence and reduced-motion settlement', () 
       observer.disconnect();
     }
   });
+
+  it('does not let an open Tooltip allow Escape past expanded GallerySheet to the viewer', async () => {
+    let viewerClosedCount = 0;
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        viewerClosedCount += 1;
+      }
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+
+    function Harness(): ReactElement {
+      const [stop, setStop] = useState(1);
+      return h(
+        Providers,
+        null,
+        h(
+          Tooltip,
+          { open: true },
+          h(TooltipTrigger, { asChild: true }, h(Button, null, 'Trigger')),
+          h(TooltipContent, null, 'Hint'),
+        ),
+        h(GallerySheet, {
+          stop,
+          onStopChange: setStop,
+          stops: [60, 300],
+          layerFrom: 1,
+          label: 'Caption sheet',
+          children: h('span', { 'data-testid': 'sheet-stop' }, String(stop)),
+        }),
+      );
+    }
+
+    try {
+      const view = render(h(Harness));
+      assert.ok(document.body.querySelector('[data-slot="tooltip-content"]'));
+
+      document.dispatchEvent(
+        new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+      await flushMicrotasks();
+
+      assert.equal(
+        view.getByTestId('sheet-stop').textContent,
+        '0',
+        'Escape with only a Tooltip open must still close the expanded Sheet',
+      );
+      assert.equal(viewerClosedCount, 0, 'Sheet Escape must stop propagation away from viewer');
+    } finally {
+      window.removeEventListener('keydown', onWindowKeyDown);
+    }
+  });
 });

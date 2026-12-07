@@ -32,6 +32,7 @@ export const fr: Messages = {
   'common.tryAgain': 'Réessayer',
   'common.hide': 'masquer',
   'common.menu': 'Menu',
+  'common.emailPlaceholder': 'nom@exemple.com',
   'toast.providerLabel': 'Notification',
   'toast.viewportLabel': 'Notifications (touche {hotkey})',
 

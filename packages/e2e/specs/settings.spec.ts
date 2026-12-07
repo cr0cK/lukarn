@@ -154,6 +154,16 @@ test.describe('Settings, on a phone', () => {
       'background-color',
       'rgb(255, 255, 255)',
     );
+
+    // Header icon tooltip must portal inside the dark stage rather than document.body.
+    await viewer.getByRole('button', { name: 'Close (Esc)' }).focus();
+    const headerTooltip = darkStage.locator('[data-slot="tooltip-content"]');
+    await expect(headerTooltip).toBeVisible();
+    await expect(headerTooltip).toHaveCSS('background-color', 'rgb(23, 23, 27)');
+    const tooltipRing = await headerTooltip.evaluate((el) =>
+      getComputedStyle(el).getPropertyValue('--color-ring').trim(),
+    );
+    expect(tooltipRing).toBe(rings.expectedDarkRing);
   });
 
   test('household account without commenter identity does not show profile section', async ({
@@ -185,6 +195,7 @@ test.describe('Settings, on a phone', () => {
       previewRing: getComputedStyle(el).getPropertyValue('--color-ring').trim(),
     }));
     expect(updatedRings.previewRing).not.toBe('');
+    expect(updatedRings.previewRing).not.toBe(initialRings.previewRing);
     expect(updatedRings.previewRing).not.toBe(updatedRings.rootRing);
 
     await page.goto('/admin/server');

@@ -1,4 +1,4 @@
-import { type ReactElement, type ReactNode } from 'react';
+import { type ReactElement, type ReactNode, useId } from 'react';
 import {
   Checkbox,
   Field,
@@ -236,11 +236,13 @@ export function LabeledSwitch({
   ariaLabel?: string;
   disabled?: boolean;
 }): ReactElement {
-  const hintId = id && hint ? `${id}-hint` : undefined;
+  const generatedId = useId();
+  const switchId = id ?? generatedId;
+  const hintId = hint ? `${switchId}-hint` : undefined;
 
   const control = (
     <Switch
-      id={id}
+      id={switchId}
       checked={checked}
       disabled={disabled}
       aria-label={ariaLabel}
@@ -254,16 +256,12 @@ export function LabeledSwitch({
   return (
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0">
-        {id ? (
-          <Label
-            htmlFor={id}
-            className={disabled ? 'cursor-not-allowed text-muted-foreground' : 'cursor-pointer'}
-          >
-            {label}
-          </Label>
-        ) : (
-          <span className="block text-sm font-medium text-foreground">{label}</span>
-        )}
+        <Label
+          htmlFor={switchId}
+          className={disabled ? 'cursor-not-allowed text-muted-foreground' : 'cursor-pointer'}
+        >
+          {label}
+        </Label>
         {hint && (
           <p id={hintId} className="mt-0.5 text-sm text-muted-foreground">
             {hint}

@@ -111,7 +111,7 @@ export function IdentityForm({ onDone }: { onDone?: () => void }): ReactElement 
         onChange={(event) => setEmail(event.target.value)}
         type="email"
         autoComplete="email"
-        placeholder="you@example.com"
+        placeholder={t('common.emailPlaceholder')}
         aria-label={t('identity.emailLabel')}
       />
 

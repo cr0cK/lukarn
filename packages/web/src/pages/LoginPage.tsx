@@ -350,7 +350,7 @@ export default function LoginPage(): ReactElement {
                     required
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
-                    placeholder="you@example.com"
+                    placeholder={t('common.emailPlaceholder')}
                   />
                 </FieldControl>
                 <FieldDescription>{t('login.emailHint')}</FieldDescription>
