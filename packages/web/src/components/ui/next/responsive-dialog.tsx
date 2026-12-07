@@ -68,7 +68,7 @@ export function ResponsiveDialog({
   const restoreOpenerFocus = useRestoreOpenerFocus(open, openerRef);
   const parentId = useOverlayParentId();
   const [overlayId] = useState(() => Symbol('responsive-dialog'));
-  const parentOverlayReady = useWaitForParentOverlay(parentId);
+  const parentOverlayReady = useWaitForParentOverlay(parentId, overlayId);
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
 
   useRegisterOverlayEscape(

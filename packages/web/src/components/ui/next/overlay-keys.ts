@@ -64,10 +64,17 @@ const managedRevealedEls = new Set<Element>();
 const appOwnedAriaHiddenEls = new Set<Element>();
 const managedHostObservers: MutationObserver[] = [];
 const visibilitySubscribers = new Set<() => void>();
+const parentRemountSubscribers = new Set<(mountedId: symbol) => void>();
 
 function notifyOverlayVisibility(): void {
   for (const listener of Array.from(visibilitySubscribers)) {
     listener();
+  }
+}
+
+function notifyParentOverlayMount(mountedId: symbol): void {
+  for (const listener of Array.from(parentRemountSubscribers)) {
+    listener(mountedId);
   }
 }
 
@@ -90,59 +97,121 @@ function getLastActiveModal(): { id: symbol; ancestorIds: readonly symbol[] } | 
   return { id: entry.id, ancestorIds: ancestors };
 }
 
-function isBodyLiveRegionContainer(el: Element): boolean {
-  if (
+const LIVE_REGION_SELECTOR = '[aria-live], [role="status"], [role="alert"]';
+const INTERACTIVE_CONTROL_SELECTOR =
+  'button, a, input, select, textarea, [tabindex], [role="button"], [role="link"]';
+
+function isLiveRegionEl(el: Element): boolean {
+  return (
     el.hasAttribute('aria-live') ||
     el.getAttribute('role') === 'status' ||
     el.getAttribute('role') === 'alert'
-  ) {
-    return true;
-  }
-  return (
-    (el.localName === 'span' || el.localName === 'div') &&
-    el.querySelector('[aria-live], [role="status"], [role="alert"]') !== null &&
-    el.querySelector(
-      'button, a, input, select, textarea, [tabindex], [role="button"], [role="link"]',
-    ) === null
   );
 }
 
-function releaseExternalAriaHidden(mutations: MutationRecord[], fromTakeRecords = false): boolean {
+function hasLiveRegionDescendant(el: Element): boolean {
+  return isLiveRegionEl(el) || el.querySelector(LIVE_REGION_SELECTOR) !== null;
+}
+
+function isInteractiveControlSubtree(el: Element): boolean {
+  return (
+    el.matches(INTERACTIVE_CONTROL_SELECTOR) ||
+    el.querySelector(INTERACTIVE_CONTROL_SELECTOR) !== null
+  );
+}
+
+function maskElement(el: Element): void {
+  if (el.localName === 'script' || el.localName === 'style') return;
+  if (el.getAttribute('aria-hidden') !== 'true') {
+    el.setAttribute('aria-hidden', 'true');
+    el.setAttribute('data-uis-hidden', 'true');
+    managedHiddenEls.add(el);
+  }
+}
+
+function maskNonLiveDescendants(
+  el: Element,
+  insideLiveRegion: boolean,
+  revealedChain: Set<Element>,
+): void {
+  for (const child of Array.from(el.children)) {
+    if (revealedChain.has(child)) continue;
+    if (child.localName === 'script' || child.localName === 'style') continue;
+    const childIsLive = isLiveRegionEl(child);
+    const childHasLive = childIsLive || child.querySelector(LIVE_REGION_SELECTOR) !== null;
+    if (childHasLive) {
+      maskNonLiveDescendants(child, insideLiveRegion || childIsLive, revealedChain);
+    } else if (!insideLiveRegion || isInteractiveControlSubtree(child)) {
+      maskElement(child);
+    }
+  }
+}
+
+function releaseExternalAriaHidden(mutations: MutationRecord[]): boolean {
   let changed = false;
-  const oldTrueCounts = new Map<Element, number>();
-  const touchedTargets = new Set<Element>();
+  const touched = new Set<Element>();
+  const byTarget = new Map<Element, MutationRecord[]>();
 
   for (const mutation of mutations) {
     if (mutation.addedNodes.length > 0) {
       changed = true;
     }
-    if (
-      mutation.type === 'attributes' &&
-      mutation.attributeName === 'aria-hidden' &&
-      mutation.target instanceof Element
-    ) {
-      changed = true;
-      touchedTargets.add(mutation.target);
-      if (mutation.oldValue === 'true') {
-        oldTrueCounts.set(mutation.target, (oldTrueCounts.get(mutation.target) ?? 0) + 1);
+    if (mutation.type === 'attributes' && mutation.target instanceof Element) {
+      const attr = mutation.attributeName;
+      if (
+        attr === 'aria-hidden' ||
+        attr === 'role' ||
+        attr === 'tabindex' ||
+        attr === 'aria-live'
+      ) {
+        changed = true;
+      }
+      if (attr === 'aria-hidden' || attr === 'data-aria-hidden') {
+        touched.add(mutation.target);
+        let list = byTarget.get(mutation.target);
+        if (!list) {
+          list = [];
+          byTarget.set(mutation.target, list);
+        }
+        list.push(mutation);
       }
     }
   }
 
-  for (const el of touchedTargets) {
-    const liveVal = el.getAttribute('aria-hidden');
-    const priorTrueCount = oldTrueCounts.get(el) ?? 0;
-    if (liveVal === 'true' && priorTrueCount >= 1) {
-      // External code explicitly wrote aria-hidden="true" on an already-masked element.
+  for (const el of touched) {
+    const list = byTarget.get(el)!;
+    const ariaRecords = list.filter((m) => m.attributeName === 'aria-hidden');
+    if (ariaRecords.length === 0) continue;
+
+    const liveAria = el.getAttribute('aria-hidden');
+    const liveDataAria = el.getAttribute('data-aria-hidden');
+    let appOwned = appOwnedAriaHiddenEls.has(el);
+
+    for (let i = 0; i < ariaRecords.length; i += 1) {
+      const rec = ariaRecords[i]!;
+      const nextAria = i + 1 < ariaRecords.length ? ariaRecords[i + 1]!.oldValue : liveAria;
+      if (rec.oldValue === 'true' && nextAria === 'true') {
+        appOwned = true;
+      } else if (nextAria === 'false') {
+        appOwned = false;
+      } else if (rec.oldValue === 'true' && nextAria === null) {
+        const recIdx = list.indexOf(rec);
+        const nextAll = list[recIdx + 1];
+        const isRadixCleanupPair =
+          nextAll?.attributeName === 'data-aria-hidden' &&
+          nextAll.oldValue === 'true' &&
+          liveDataAria !== 'true';
+        if (!isRadixCleanupPair) {
+          appOwned = false;
+        }
+      }
+    }
+
+    if (appOwned) {
       el.removeAttribute('data-uis-hidden');
       managedHiddenEls.delete(el);
       appOwnedAriaHiddenEls.add(el);
-    } else if (liveVal !== 'true' && priorTrueCount >= 2) {
-      // External write of aria-hidden="true" followed immediately by Radix cleanup removal.
-      el.removeAttribute('data-uis-hidden');
-      managedHiddenEls.delete(el);
-      appOwnedAriaHiddenEls.add(el);
-    } else if (liveVal === 'false' || (liveVal === null && !fromTakeRecords)) {
+    } else {
       appOwnedAriaHiddenEls.delete(el);
     }
   }
@@ -201,7 +270,7 @@ function getExposedOverlays(): ActiveOverlayEntry[] {
 
 function syncOverlayAriaVisibility(): void {
   for (const observer of managedHostObservers) {
-    releaseExternalAriaHidden(observer.takeRecords(), true);
+    releaseExternalAriaHidden(observer.takeRecords());
     observer.disconnect();
   }
   managedHostObservers.length = 0;
@@ -335,7 +404,7 @@ function syncOverlayAriaVisibility(): void {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['aria-hidden'],
+        attributeFilter: ['aria-hidden', 'data-aria-hidden'],
         attributeOldValue: true,
       });
       managedHostObservers.push(observer);
@@ -356,7 +425,7 @@ function syncOverlayAriaVisibility(): void {
     const bodyLiveObserver =
       typeof ObserverCtor === 'function'
         ? new ObserverCtor((mutations) => {
-            if (mutations.some((mutation) => mutation.addedNodes.length > 0)) {
+            if (releaseExternalAriaHidden(mutations)) {
               syncOverlayAriaVisibility();
             }
           })
@@ -365,18 +434,21 @@ function syncOverlayAriaVisibility(): void {
     for (const child of Array.from(document.body.children)) {
       if (revealedChain.has(child)) continue;
       if (child.localName === 'script' || child.localName === 'style') continue;
-      if (isBodyLiveRegionContainer(child)) {
-        bodyLiveObserver?.observe(child, { childList: true, subtree: true });
+      if (hasLiveRegionDescendant(child)) {
+        maskNonLiveDescendants(child, isLiveRegionEl(child), revealedChain);
+        bodyLiveObserver?.observe(child, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['aria-hidden', 'data-aria-hidden', 'role', 'tabindex', 'aria-live'],
+          attributeOldValue: true,
+        });
         continue;
       }
-      if (child.getAttribute('aria-hidden') !== 'true') {
-        child.setAttribute('aria-hidden', 'true');
-        child.setAttribute('data-uis-hidden', 'true');
-        managedHiddenEls.add(child);
-      }
+      maskElement(child);
       bodyAttrObserver?.observe(child, {
         attributes: true,
-        attributeFilter: ['aria-hidden'],
+        attributeFilter: ['aria-hidden', 'data-aria-hidden'],
         attributeOldValue: true,
       });
     }
@@ -714,6 +786,7 @@ export function useRegisterOverlayEscape(
   useEffect(() => {
     if (!isEnabled || !contentEl) return;
     syncOverlayAriaVisibility();
+    notifyParentOverlayMount(id);
     return () => {
       syncOverlayAriaVisibility();
     };
@@ -798,14 +871,39 @@ export function useHiddenBehindActiveModal(
  * when its enclosing overlay mounts in the same React commit so the child
  * modal's FocusScope and DismissableLayer stack cleanly on top of the parent's.
  */
-export function useWaitForParentOverlay(parentId: symbol | null | undefined): boolean {
+export function useWaitForParentOverlay(
+  parentId: symbol | null | undefined,
+  selfId?: symbol,
+): boolean {
+  const ancestorChain = useContext(OverlayParentChainContext);
   const [ready, setReady] = useState(
     () => !parentId || activeOverlays.some((entry) => entry.id === parentId),
   );
+  const readyRef = useRef(ready);
+  readyRef.current = ready;
 
   useEffect(() => {
-    setReady(true);
-  }, []);
+    if (!readyRef.current) {
+      setReady(true);
+    }
+  });
+
+  useLayoutEffect(() => {
+    const strictAncestors = selfId
+      ? ancestorChain.filter((item) => item !== selfId)
+      : ancestorChain;
+    if (strictAncestors.length === 0) return;
+
+    const onAncestorRemount = (mountedId: symbol) => {
+      if (strictAncestors.includes(mountedId) && readyRef.current) {
+        setReady(false);
+      }
+    };
+    parentRemountSubscribers.add(onAncestorRemount);
+    return () => {
+      parentRemountSubscribers.delete(onAncestorRemount);
+    };
+  }, [ancestorChain, selfId]);
 
   return ready;
 }

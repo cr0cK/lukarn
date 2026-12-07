@@ -131,7 +131,7 @@ export const SheetContent = forwardRef<
 ): ReactElement | null {
   const t = useT();
   const overlay = useOverlayClose();
-  const parentOverlayReady = useWaitForParentOverlay(overlay?.parentId);
+  const parentOverlayReady = useWaitForParentOverlay(overlay?.parentId, overlay?.overlayId);
   const [contentEl, attachContentRef] = useOverlayContentRef<HTMLDivElement>();
   const mergedRef = useMergedRef(ref, attachContentRef);
 

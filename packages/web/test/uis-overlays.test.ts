@@ -2749,7 +2749,50 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       'Same-commit child Dialog FocusScope must trap background focus inside nonmodal DropdownMenu',
     );
 
-    // Body-level live region wrapper loses exemption as soon as an interactive button is added.
+    // Switching parent Popover portalContainer while child Dialog is open preserves Dialog focus trap.
+    cleanup();
+    const portalHost1 = document.createElement('div');
+    const portalHost2 = document.createElement('div');
+    const trapTestBg = document.createElement('button');
+    trapTestBg.type = 'button';
+    trapTestBg.textContent = 'Trap BG After Remount';
+    document.body.append(portalHost1, portalHost2, trapTestBg);
+    let currentPopHost = portalHost1;
+    const renderPortalSwapHarness = () =>
+      h(
+        Providers,
+        null,
+        h(
+          Popover,
+          { open: true, modal: false },
+          h(PopoverTrigger, null, 'Swap Trigger'),
+          h(
+            PopoverContent,
+            { portalContainer: currentPopHost },
+            h(Button, null, 'Parent Pop Button'),
+            h(
+              Dialog,
+              { open: true },
+              h(
+                DialogContent,
+                null,
+                h(DialogTitle, null, 'Nested Dialog'),
+                h(Button, null, 'Nested Dialog Action'),
+              ),
+            ),
+          ),
+        ),
+      );
+    const swapView = render(renderPortalSwapHarness());
+    currentPopHost = portalHost2;
+    swapView.rerender(renderPortalSwapHarness());
+    trapTestBg.focus();
+    assert.ok(
+      document.activeElement?.closest('[data-slot="dialog-content"]') !== null,
+      'Child Dialog FocusScope must remain topmost after parent Popover switches portalContainer',
+    );
+
+    // Live-region containers keep status exposed while masking appended or role-mutated controls.
     cleanup();
     render(
       h(
@@ -2766,7 +2809,9 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     const liveSpan = document.createElement('span');
     liveSpan.setAttribute('role', 'status');
     liveSpan.textContent = 'Initial status';
-    liveWrapper.appendChild(liveSpan);
+    const mutableSpan = document.createElement('span');
+    mutableSpan.textContent = 'Converted button';
+    liveWrapper.append(liveSpan, mutableSpan);
     document.body.appendChild(liveWrapper);
     await act(async () => {
       await Promise.resolve();
@@ -2776,16 +2821,48 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
     lateMixedBtn.type = 'button';
     lateMixedBtn.textContent = 'Late Live Sibling Button';
     liveWrapper.appendChild(lateMixedBtn);
+    mutableSpan.setAttribute('role', 'button');
+    mutableSpan.setAttribute('tabindex', '0');
     await act(async () => {
       await Promise.resolve();
     });
+    assert.ok(
+      screen.getByRole('status'),
+      'Status live region inside wrapper must remain exposed after sibling button append',
+    );
     assert.equal(
       screen.queryByRole('button', { name: 'Late Live Sibling Button' }) === null,
       true,
       'Interactive button appended to a body live-region wrapper during modal must be masked',
     );
+    assert.equal(
+      screen.queryByRole('button', { name: 'Converted button' }) === null,
+      true,
+      'Descendant converted to role="button" tabindex="0" in live wrapper must be masked',
+    );
 
-    // Pre-Dialog body host masked by Radix preserves app-owned aria-hidden="true" on close.
+    const directLive = document.createElement('div');
+    directLive.setAttribute('role', 'status');
+    directLive.textContent = 'Direct status ';
+    document.body.appendChild(directLive);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const innerLiveBtn = document.createElement('button');
+    innerLiveBtn.type = 'button';
+    innerLiveBtn.textContent = 'Inner Status Button';
+    directLive.appendChild(innerLiveBtn);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(screen.getAllByRole('status').length, 2);
+    assert.equal(
+      screen.queryByRole('button', { name: 'Inner Status Button' }) === null,
+      true,
+      'Button appended inside a body-level role="status" container must be masked',
+    );
+
+    // Same-tick true->false and immediate removeAttribute before close both leave host visible.
     cleanup();
     const preHost = document.createElement('main');
     const preHostBtn = document.createElement('button');
@@ -2825,6 +2902,34 @@ describe('UIS-P2 IconButton, portalContainer, and Lightbox key isolation', () =>
       screen.queryByRole('button', { name: 'Pre-Dialog App Control' }) === null,
       true,
       'App-owned aria-hidden="true" written to Radix-masked body host must survive modal close',
+    );
+
+    // Clearing previously recorded app-owned aria-hidden right before close exposes the host.
+    preModalOpen = true;
+    preHostView.rerender(renderPreHostModal());
+    preHost.setAttribute('aria-hidden', 'true');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    preHost.removeAttribute('aria-hidden');
+    preModalOpen = false;
+    preHostView.rerender(renderPreHostModal());
+    assert.ok(
+      screen.getByRole('button', { name: 'Pre-Dialog App Control' }),
+      'Clearing app-owned aria-hidden right before modal close must keep host visible',
+    );
+
+    // Same-tick true followed by false before close must also leave the host visible.
+    preHost.removeAttribute('aria-hidden');
+    preModalOpen = true;
+    preHostView.rerender(renderPreHostModal());
+    preHost.setAttribute('aria-hidden', 'true');
+    preHost.setAttribute('aria-hidden', 'false');
+    preModalOpen = false;
+    preHostView.rerender(renderPreHostModal());
+    assert.ok(
+      screen.getByRole('button', { name: 'Pre-Dialog App Control' }),
+      'Same-tick aria-hidden="true" then "false" must keep host visible after modal close',
     );
   });
 });
